@@ -71,9 +71,15 @@ On the OPNsense web GUI:
    ```
 
 The control node reaches the API at `lab_opnsense_url` (by default the
-resource VLAN gateway, `https://192.168.8.1`). If the control node does not
-trust the firewall's certificate, add the firewall's CA to its trust store, or
-set `lab_opnsense_validate_certs: false` in `local.yml`.
+resource VLAN gateway, `https://192.168.8.1`). Keep certificate checks on:
+
+- If the web GUI uses a certificate from a public CA (Let's Encrypt, for
+  example), set `lab_opnsense_url` to the firewall's DNS name that the
+  certificate covers. The control node already trusts public CAs.
+- If it uses a certificate from your own CA, add that CA to the control
+  node's trust store (as AAP01's bootstrap does for vCenter).
+
+`lab_opnsense_validate_certs: false` exists only as a last resort.
 
 ## Run it
 
