@@ -134,10 +134,12 @@ try {
         }
         $isoPaths = foreach ($iso in $RhelIso, $KickstartIso) {
             if (Test-Path -Path $iso -PathType Leaf) {
-                # A file on this PC: upload it unless the same size is already there.
+                # A file on this PC: upload it unless the same size is already
+                # there. Small files (the OEMDRV disc) are always uploaded,
+                # because a rebuilt disc is usually the same size.
                 $local  = Get-Item -Path $iso
                 $remote = Get-Item -Path "LabDs:\$IsoFolder\$($local.Name)" -ErrorAction SilentlyContinue
-                if ($remote -and $remote.Length -eq $local.Length) {
+                if ($remote -and $remote.Length -eq $local.Length -and $local.Length -ge 100MB) {
                     Write-Host "ISO $($local.Name) is already on the datastore."
                 } elseif ($PSCmdlet.ShouldProcess("[$Datastore] $IsoFolder", "Upload $($local.Name) ($([math]::Round($local.Length / 1GB, 2)) GB)")) {
                     Write-Host "Uploading $($local.Name)..."

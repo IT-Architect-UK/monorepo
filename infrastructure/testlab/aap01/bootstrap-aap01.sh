@@ -14,7 +14,7 @@
 #
 # Then it installs Ansible and the lab's collections in a Python virtual
 # environment, clones the monorepo, puts local.yml in place and runs the
-# first two lab playbooks (vCenter foundation and the ISO library check).
+# vCenter foundation playbook, which proves the token and vCenter login work.
 # =============================================================================
 set -euo pipefail
 
@@ -110,12 +110,8 @@ export BWS_ACCESS_TOKEN
 # ── 7. First lab run ─────────────────────────────────────────────────────────
 step "First lab run"
 cd "$REPO_DIR/automation/ansible"
+# Proves the whole chain: Bitwarden token, vCenter login, local.yml values.
+# The ISO library check (check-sources.yml) runs later, with the template step.
 ansible-playbook -i inventory/testlab playbooks/testlab/testlab-foundation.yml
-if ! ansible-playbook -i inventory/testlab playbooks/testlab/check-sources.yml; then
-  echo
-  echo "   vCenter is set up, but the ISO library is not complete yet (see above)."
-  echo "   Upload the missing ISO(s), then run this script again."
-  exit 1
-fi
 
 step "AAP01 is ready as the lab control node"

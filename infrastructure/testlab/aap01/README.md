@@ -13,7 +13,7 @@ so `testlab-destroy.yml` never removes the machine that runs it.
 |------|------------|
 | `ks.cfg.template` | Kickstart: unattended RHEL 9 install, static IP, SSH key only, root locked |
 | `make-kickstart-iso.py` | Renders the kickstart and writes it, with the two files below, to a small disc labelled `OEMDRV` |
-| `bootstrap-aap01.sh` | First login: registers the subscription, installs Ansible, clones this repo, places `local.yml` and the Bitwarden token, runs the first lab checks |
+| `bootstrap-aap01.sh` | First login: registers the subscription, installs Ansible, clones this repo, places `local.yml` and the Bitwarden token, runs the vCenter foundation playbook |
 | `../scripts/New-TestLabAap01.ps1` | From a Windows PC: uploads any ISO not yet on the datastore, creates the VM, powers it on |
 
 The RHEL installer reads a kickstart from any disc labelled `OEMDRV`
