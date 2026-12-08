@@ -28,11 +28,14 @@ LOCAL_YML="$REPO_DIR/automation/ansible/inventory/testlab/group_vars/all/local.y
 step() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 ok()   { printf '   \033[32mOK\033[0m %s\n' "$*"; }
 
-# Value of a flat "key: value" line in the seeded local.yml, quotes removed.
-# Prints nothing if the key is missing.
+# Value of a flat "key: value" line in local.yml (the repo copy once it is in
+# place, else the one from the install disc), quotes removed. Prints nothing
+# if the key is missing.
 seed_value() {
+  local file="$SEED_DIR/local.yml"
+  [[ -f "$LOCAL_YML" ]] && file="$LOCAL_YML"
   sed -nE "s/^$1:[[:space:]]*[\"']?([^\"'#]*[^\"'#[:space:]])[\"']?[[:space:]]*(#.*)?$/\1/p" \
-    "$SEED_DIR/local.yml" 2>/dev/null | head -n 1
+    "$file" 2>/dev/null | head -n 1
 }
 
 # ── 1. Red Hat subscription ──────────────────────────────────────────────────
@@ -107,7 +110,47 @@ grep -qxF "$venv_line" "$HOME/.bashrc" || echo "$venv_line" >> "$HOME/.bashrc"
 BWS_ACCESS_TOKEN="$(cat "$TOKEN_FILE")"
 export BWS_ACCESS_TOKEN
 
-# ── 7. First lab run ─────────────────────────────────────────────────────────
+# ── 7. Trust vCenter's certificate authority ─────────────────────────────────
+# vCenter publishes its root CA certificates at /certs/download.zip. They are
+# fetched once without verification (trust on first use; the fingerprints are
+# printed so you can compare them with the vSphere Client's Certificate
+# Management page) and added to the system trust store, which Python's ssl
+# module uses. requests, used by some VMware modules, ships its own CA list,
+# so it is pointed at the system bundle too.
+step "vCenter certificate authority"
+vcenter="$(seed_value lab_vcenter_server)"
+if [[ -z "$vcenter" ]]; then
+  echo "   lab_vcenter_server is not set in local.yml." >&2
+  exit 1
+fi
+if curl -fsS -o /dev/null "https://$vcenter/" 2>/dev/null; then
+  ok "$vcenter is already trusted"
+else
+  ca_zip="$(mktemp)"
+  curl -fsSk -o "$ca_zip" "https://$vcenter/certs/download.zip"
+  # Linux-format roots are certs/lin/<hash>.<n>; .r<n> files are CRLs.
+  python3 - "$ca_zip" <<'PY'
+import re, subprocess, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for n in z.namelist():
+        if re.fullmatch(r"certs/lin/[0-9a-f]{8}\.\d+", n):
+            pem = z.read(n)
+            dest = "/etc/pki/ca-trust/source/anchors/testlab-vcenter-" + n.split("/")[-1].replace(".", "-") + ".crt"
+            subprocess.run(["sudo", "install", "-m", "0644", "/dev/stdin", dest], input=pem, check=True)
+            info = subprocess.run(["openssl", "x509", "-noout", "-subject", "-fingerprint", "-sha256"],
+                                  input=pem, capture_output=True).stdout.decode()
+            print("   " + info.strip().replace("\n", "\n   "))
+PY
+  rm -f "$ca_zip"
+  sudo update-ca-trust
+  curl -fsS -o /dev/null "https://$vcenter/"
+  ok "$vcenter is trusted"
+fi
+bundle_line='export REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt'
+grep -qxF "$bundle_line" "$HOME/.bashrc" || echo "$bundle_line" >> "$HOME/.bashrc"
+export REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
+
+# ── 8. First lab run ─────────────────────────────────────────────────────────
 step "First lab run"
 cd "$REPO_DIR/automation/ansible"
 # Proves the whole chain: Bitwarden token, vCenter login, local.yml values.

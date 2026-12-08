@@ -43,10 +43,12 @@ not change, so nothing else needs editing.
 
 ### 1.3 vCenter certificate
 
-- [ ] The control node trusts vCenter's certificate. Download the root CA from
-      `https://<vcenter>/certs/download.zip` and add it to the control node's
-      trust store (`/usr/local/share/ca-certificates/` then
-      `sudo update-ca-certificates`). Until then you can set
+- [ ] The control node trusts vCenter's certificate. On AAP01 the bootstrap
+      does this. Elsewhere, take the files in `certs/lin/` of
+      `https://<vcenter>/certs/download.zip`, copy them into
+      `/etc/pki/ca-trust/source/anchors/` as `.crt` files and run
+      `sudo update-ca-trust` (RHEL), and set
+      `REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt`. Until then you can set
       `lab_vcenter_validate_certs: false` in `local.yml`, but only on the lab
       network.
 
