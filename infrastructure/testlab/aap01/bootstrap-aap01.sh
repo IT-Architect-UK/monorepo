@@ -101,12 +101,18 @@ else
   unset token
   ok "token saved to $TOKEN_FILE"
 fi
-# Load the token and the virtual environment in every new shell.
-# shellcheck disable=SC2016  # written literally to .bashrc, expanded there
-profile_line='[ -f ~/.config/testlab/bws-token ] && export BWS_ACCESS_TOKEN="$(cat ~/.config/testlab/bws-token)"'
-grep -qxF "$profile_line" "$HOME/.bashrc" || echo "$profile_line" >> "$HOME/.bashrc"
-venv_line="source $VENV_DIR/bin/activate"
-grep -qxF "$venv_line" "$HOME/.bashrc" || echo "$venv_line" >> "$HOME/.bashrc"
+# Load the virtual environment, the token and the CA bundle in every new
+# shell. RHEL's default ~/.bashrc sources every file in ~/.bashrc.d/.
+install -d -m 0700 "$HOME/.bashrc.d"
+cat > "$HOME/.bashrc.d/testlab.sh" <<PROFILE
+# Written by bootstrap-aap01.sh: the lab's Ansible environment.
+source "$VENV_DIR/bin/activate"
+[ -f "$TOKEN_FILE" ] && export BWS_ACCESS_TOKEN="\$(cat "$TOKEN_FILE")"
+export REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
+PROFILE
+# shellcheck disable=SC2016  # written literally, expanded by .bashrc
+grep -q 'bashrc.d' "$HOME/.bashrc" || echo 'for f in ~/.bashrc.d/*; do [ -r "$f" ] && . "$f"; done' >> "$HOME/.bashrc"
+ok "ansible-playbook is on PATH in every new shell (~/.bashrc.d/testlab.sh)"
 BWS_ACCESS_TOKEN="$(cat "$TOKEN_FILE")"
 export BWS_ACCESS_TOKEN
 
@@ -146,8 +152,6 @@ PY
   curl -fsS -o /dev/null "https://$vcenter/"
   ok "$vcenter is trusted"
 fi
-bundle_line='export REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt'
-grep -qxF "$bundle_line" "$HOME/.bashrc" || echo "$bundle_line" >> "$HOME/.bashrc"
 export REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
 
 # ── 8. First lab run ─────────────────────────────────────────────────────────
