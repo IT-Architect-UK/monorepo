@@ -70,6 +70,7 @@ fi
 
 # ── 4. Ansible and collections ───────────────────────────────────────────────
 step "Ansible"
+export PYTHONWARNINGS="ignore:DSA is deprecated"
 [[ -d "$VENV_DIR" ]] || python3.12 -m venv "$VENV_DIR"
 # shellcheck source=/dev/null
 source "$VENV_DIR/bin/activate"
@@ -106,10 +107,19 @@ fi
 install -d -m 0700 "$HOME/.bashrc.d"
 cat > "$HOME/.bashrc.d/testlab.sh" <<PROFILE
 # Written by bootstrap-aap01.sh: the lab's Ansible environment.
-source "$VENV_DIR/bin/activate"
+# RHEL's Python 3.12 venv prompt renders as "((testlab) )", so the prompt
+# prefix is set here instead, once.
+VIRTUAL_ENV_DISABLE_PROMPT=1 source "$VENV_DIR/bin/activate"
+case "\$PS1" in "(testlab) "*) ;; *) PS1="(testlab) \$PS1" ;; esac
 [ -f "$TOKEN_FILE" ] && export BWS_ACCESS_TOKEN="\$(cat "$TOKEN_FILE")"
 export REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt
+# ansible-core imports cryptography's DSA support, which warns on every run.
+export PYTHONWARNINGS="ignore:DSA is deprecated"
 PROFILE
+# Earlier versions of this script appended these lines to ~/.bashrc instead.
+sed -i -e '\#^source .*/venvs/testlab/bin/activate$#d' \
+       -e '\#^\[ -f ~/.config/testlab/bws-token \] && export BWS_ACCESS_TOKEN=#d' \
+       -e '\#^export REQUESTS_CA_BUNDLE=/etc/pki/tls/certs/ca-bundle.crt$#d' "$HOME/.bashrc"
 # shellcheck disable=SC2016  # written literally, expanded by .bashrc
 grep -q 'bashrc.d' "$HOME/.bashrc" || echo 'for f in ~/.bashrc.d/*; do [ -r "$f" ] && . "$f"; done' >> "$HOME/.bashrc"
 ok "ansible-playbook is on PATH in every new shell (~/.bashrc.d/testlab.sh)"
