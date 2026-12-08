@@ -10,11 +10,7 @@
 #   - Generated answer-file ISOs in the build media folder on the datastore
 #     (the empty folder itself stays: vSphere cannot delete datastore folders
 #     through this API, and an empty folder costs nothing).
-#   - The empty subfolders of TestLab.
-#
-# The TestLab folder, the tag and the tag category stay. They are created once
-# by Initialize-TestLabVCenter.ps1, and the lab's vCenter account holds its
-# permissions on the folder, so it never needs rights anywhere above it.
+#   - The empty TestLab folders, then the tag and tag category.
 #
 # It never touches the ISO library, the seed store, the binary repository's
 # source files, git, or anything outside the TestLab folder.
@@ -125,7 +121,7 @@
       loop: [core, desktop]
 
     # ── Remove the fence, only if nothing else is inside it ─────────────────
-    - name: Remove the lab subfolders
+    - name: Remove the lab folders and tag
       when: lab_destroy_others | default([]) | length == 0
       block:
         - name: Remove the lab VM subfolders
@@ -139,10 +135,31 @@
             state: absent
           loop: "{{ lab_vcenter_subfolders }}"
 
+        - name: Remove the lab VM folder
+          vmware.vmware.folder:
+            datacenter: "{{ lab_vcenter_datacenter }}"
+            folder_type: vm
+            relative_path: "{{ lab_vcenter_folder }}"
+            remove_vm_data: false
+            state: absent
+
+        - name: Remove the lab tag
+          vmware.vmware.tags:
+            tags:
+              - name: "{{ lab_vcenter_tag }}"
+                category_name: "{{ lab_vcenter_tag_category }}"
+            state: absent
+
+        - name: Remove the lab tag category
+          vmware.vmware.tag_categories:
+            tag_categories:
+              - name: "{{ lab_vcenter_tag_category }}"
+            state: absent
+
     - name: Explain why the folders were kept
       ansible.builtin.debug:
         msg: >-
-          Kept the {{ lab_vcenter_folder }} subfolders because untagged
+          Kept the {{ lab_vcenter_folder }} folders and the tag because untagged
           objects are still inside: {{ lab_destroy_others | map(attribute='guest_name') | join(', ') }}.
           Move or delete them, then run this playbook again.
       when: lab_destroy_others | default([]) | length > 0

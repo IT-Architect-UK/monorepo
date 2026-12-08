@@ -3,18 +3,17 @@
 # roles/lab_vcenter_foundation — the vCenter objects every other lab step uses
 # =============================================================================
 # Creates, idempotently:
-#   - the subfolders of the lab VM folder   (e.g. /Datacenter/vm/TestLab/Templates)
-#   - the datastore folder for generated build media
+#   - the lab VM folder and its subfolders   (e.g. /Datacenter/vm/TestLab/Templates)
+#   - the tag category and tag that mark lab objects
+#   - the datastore folders for generated build media and the ISO library
+#     (the ISO folder is only created if missing, and never removed)
 #
-# The lab VM folder, the tag category and the tag are the "fence" around the
-# lab: testlab-destroy.yml removes only objects inside the folder that carry
-# the tag. infrastructure/testlab/scripts/Initialize-TestLabVCenter.ps1 creates
-# them once, as an administrator, so the lab's own account needs no rights to
-# create or delete tags. This role only checks they are in place.
+# These are the "fence" around the lab: testlab-destroy.yml removes only
+# objects inside the folder that also carry the tag.
 # Runs on the control node; needs pyvmomi and vcf-sdk (control-node-requirements.txt).
 # =============================================================================
 
-- name: Make sure the lab VM folder exists
+- name: Create the lab VM folder
   vmware.vmware.folder:
     datacenter: "{{ lab_vcenter_datacenter }}"
     folder_type: vm
@@ -28,6 +27,25 @@
     relative_path: "{{ lab_vcenter_folder }}/{{ item }}"
     state: present
   loop: "{{ lab_vcenter_subfolders }}"
+
+- name: Create the tag category for lab objects
+  vmware.vmware.tag_categories:
+    tag_categories:
+      - name: "{{ lab_vcenter_tag_category }}"
+        description: Objects created and owned by the test lab automation
+        cardinality: MULTIPLE
+        associable_types:
+          - VirtualMachine
+          - Folder
+    state: present
+
+- name: Create the lab tag
+  vmware.vmware.tags:
+    tags:
+      - name: "{{ lab_vcenter_tag }}"
+        category_name: "{{ lab_vcenter_tag_category }}"
+        description: "Created by the {{ lab_name }} automation. testlab-destroy.yml removes tagged objects."
+    state: present
 
 - name: Tag the lab VM folder
   vmware.vmware.tag_associations:
@@ -43,5 +61,13 @@
     datacenter: "{{ lab_vcenter_datacenter }}"
     datastore: "{{ lab_vcenter_datastore }}"
     path: "{{ lab_build_media_folder }}"
+    state: directory
+    timeout: 60
+
+- name: Create the ISO library folder
+  community.vmware.vsphere_file:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    datastore: "{{ lab_iso_datastore }}"
+    path: "{{ lab_iso_folder }}"
     state: directory
     timeout: 60

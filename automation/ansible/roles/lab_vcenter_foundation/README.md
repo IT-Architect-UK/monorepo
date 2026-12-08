@@ -7,12 +7,11 @@ that `testlab-destroy.yml` uses to know what it is allowed to delete.
 
 1. **VM folders.** Creates `<lab_vcenter_folder>` (default `TestLab`) and its
    subfolders (`Templates`, `Build`, `Resources`, `Servers`).
-2. **Tag.** Makes sure the lab folder carries the `testlab` tag. The tag
-   category and tag themselves are created once by
-   `infrastructure/testlab/scripts/Initialize-TestLabVCenter.ps1`, so the lab's
-   account never needs rights to create or delete tags.
-3. **Build media folder.** Creates `testlab/build-media` on the lab datastore,
-   for the answer-file ISOs that template builds generate.
+2. **Tag.** Creates the tag category `lab-managed` and the tag `testlab`, and
+   tags the lab folder with it.
+3. **Datastore folders.** Creates `testlab/build-media` on the lab datastore,
+   for the answer-file ISOs that template builds generate, and the ISO library
+   folder (`ISO`) if it is missing. The ISO folder is never removed.
 
 Every step is idempotent: running it again changes nothing.
 
