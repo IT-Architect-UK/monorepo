@@ -30,7 +30,8 @@ python3 make-kickstart-iso.py \
 ```
 
 ```powershell
-# 2. The VM (Windows, PowerShell 7 with VCF.PowerCLI)
+# 2. The VM (Windows, PowerShell 7). -AllowClobber: Hyper-V also has Get-VM etc.
+Install-Module VCF.PowerCLI -Scope CurrentUser -AllowClobber
 .\New-TestLabAap01.ps1 -Server <vcenter> -Datacenter <dc> -Datastore <datastore> `
     -KickstartIso aap01-oemdrv.iso
 ```

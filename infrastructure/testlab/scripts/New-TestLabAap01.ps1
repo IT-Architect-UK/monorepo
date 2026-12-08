@@ -20,7 +20,11 @@
     Use -WhatIf to see what would happen.
 
     Needs PowerShell 7.2+ and VCF PowerCLI:
-        Install-Module VCF.PowerCLI -Scope CurrentUser
+        Install-Module VCF.PowerCLI -Scope CurrentUser -AllowClobber
+
+    -AllowClobber is needed where Hyper-V's module is installed: both have
+    Get-VM, New-VM and others. This script names the VMware ones in full
+    (VMware.VimAutomation.Core\Get-VM), so it never calls Hyper-V's.
 
 .EXAMPLE
     .\New-TestLabAap01.ps1 -Server vcenter.home.example -Datacenter Datacenter -Datastore datastore1 `
@@ -96,7 +100,7 @@ function Find-PortGroupByVlan {
 }
 
 if (-not (Get-Module -ListAvailable -Name VMware.VimAutomation.Core)) {
-    throw 'PowerCLI is missing. Run: Install-Module VCF.PowerCLI -Scope CurrentUser'
+    throw 'PowerCLI is missing. Run: Install-Module VCF.PowerCLI -Scope CurrentUser -AllowClobber'
 }
 Import-Module VMware.VimAutomation.Core -Verbose:$false
 
@@ -109,7 +113,7 @@ try {
     $dc = Get-Datacenter -Name $Datacenter
     $ds = Get-Datastore -Name $Datastore -Location $dc
 
-    if (Get-VM -Name $Name -Location $dc -ErrorAction SilentlyContinue) {
+    if (VMware.VimAutomation.Core\Get-VM -Name $Name -Location $dc -ErrorAction SilentlyContinue) {
         Write-Host "$Name already exists; nothing changed." -ForegroundColor Yellow
         return
     }
@@ -121,7 +125,7 @@ try {
     } else {
         Find-PortGroupByVlan -DatacenterView $dcView -Id $VlanId
     }
-    $targetHost = if ($VMHost) { Get-VMHost -Name $VMHost -Location $dc } else { @(Get-VMHost -Location $dc) }
+    $targetHost = if ($VMHost) { VMware.VimAutomation.Core\Get-VMHost -Name $VMHost -Location $dc } else { @(VMware.VimAutomation.Core\Get-VMHost -Location $dc) }
     if (@($targetHost).Count -ne 1) {
         throw "Found $(@($targetHost).Count) hosts. Name the one for $Name with -VMHost."
     }
@@ -183,7 +187,7 @@ try {
         CD                = $true
     }
     if ($network.Distributed) { $vmArgs.Portgroup = Get-VDPortgroup -Name $network.Name } else { $vmArgs.NetworkName = $network.Name }
-    $vm = New-VM @vmArgs
+    $vm = VMware.VimAutomation.Core\New-VM @vmArgs
 
     # UEFI firmware, VMXNET3 network adapter and paravirtual SCSI: the modern
     # defaults RHEL 9 drives natively.
@@ -197,7 +201,7 @@ try {
     Get-CDDrive -VM $vm | Set-CDDrive -IsoPath $rhelPath -StartConnected:$true -Confirm:$false | Out-Null
     New-CDDrive -VM $vm -IsoPath $ksPath -StartConnected | Out-Null
 
-    Start-VM -VM $vm | Out-Null
+    VMware.VimAutomation.Core\Start-VM -VM $vm | Out-Null
     Write-Host "$Name is installing RHEL. It reboots when done (about 15 minutes)." -ForegroundColor Green
 } finally {
     Disconnect-VIServer -Server $vi -Confirm:$false -WhatIf:$false
