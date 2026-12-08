@@ -60,9 +60,10 @@ not change, so nothing else needs editing.
 
 ## 3. Ansible control node
 
-Any Linux machine that can reach vCenter and both lab VLANs:
-WSL on your PC, a small VM, or an existing automation VM. AAP takes over this
-role once it is built.
+The lab's control node is **AAP01**, built first with an unattended
+install and a one-shot bootstrap: [aap01/README.md](../aap01/README.md).
+The bootstrap does everything in this section for you. To use another Linux
+machine instead, do these by hand:
 
 - [ ] Python virtual environment and packages:
 

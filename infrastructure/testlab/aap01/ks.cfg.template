@@ -1,0 +1,71 @@
+# =============================================================================
+# ks.cfg.template — unattended RHEL 9 install for AAP01, the lab control node
+# =============================================================================
+# make-kickstart-iso.py fills in the placeholders and writes the result to a
+# small CD labelled OEMDRV. The RHEL installer reads ks.cfg from any disc with
+# that label automatically, so booting the VM from the RHEL DVD with the
+# OEMDRV disc also attached installs everything with no keyboard input.
+#
+# Sign-in is by SSH key only: root is locked and the admin user has no
+# password. Subscription registration happens later, in bootstrap-aap01.sh,
+# so no Red Hat credential is ever stored here.
+# =============================================================================
+
+text
+cdrom
+eula --agreed
+reboot --eject
+
+# ── Locale ───────────────────────────────────────────────────────────────────
+lang ${LANG}
+keyboard --xlayouts=${KEYBOARD}
+timezone ${TIMEZONE} --utc
+
+# ── Network: static, no DHCP on the lab VLANs ────────────────────────────────
+network --device=link --bootproto=static --ip=${IP} --netmask=${NETMASK} --gateway=${GATEWAY} --nameserver=${DNS} --hostname=${HOSTNAME} --activate --onboot=yes
+
+# ── Disk: whole disk, LVM, sensible defaults ─────────────────────────────────
+zerombr
+clearpart --all --initlabel
+autopart --type=lvm
+
+# ── Accounts: SSH key only ───────────────────────────────────────────────────
+rootpw --lock
+user --name=${ADMIN_USER} --groups=wheel --gecos="Lab administrator" --lock
+sshkey --username=${ADMIN_USER} "${SSH_PUBLIC_KEY}"
+
+# ── Security ─────────────────────────────────────────────────────────────────
+selinux --enforcing
+firewall --enabled --service=ssh
+
+%packages
+@^minimal-environment
+open-vm-tools
+git
+tar
+python3.12
+python3.12-pip
+%end
+
+# Copy the extra files on the OEMDRV disc (bootstrap script, local.yml) into
+# the admin user's home, ready for the first sign-in.
+%post --nochroot --log=/mnt/sysroot/root/ks-post-nochroot.log
+set -e
+mkdir -p /mnt/oemdrv
+mount -o ro /dev/disk/by-label/OEMDRV /mnt/oemdrv
+install -d -m 0700 /mnt/sysroot/home/${ADMIN_USER}/testlab-seed
+cp /mnt/oemdrv/bootstrap-aap01.sh /mnt/oemdrv/local.yml /mnt/sysroot/home/${ADMIN_USER}/testlab-seed/
+umount /mnt/oemdrv
+%end
+
+%post --log=/root/ks-post.log
+set -e
+# Passwordless sudo for the key-only admin user.
+echo '${ADMIN_USER} ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/${ADMIN_USER}
+chmod 0440 /etc/sudoers.d/${ADMIN_USER}
+# Key-only SSH.
+printf 'PasswordAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/10-testlab.conf
+chown -R ${ADMIN_USER}:${ADMIN_USER} /home/${ADMIN_USER}/testlab-seed
+chmod 0700 /home/${ADMIN_USER}/testlab-seed/bootstrap-aap01.sh
+restorecon -R /home/${ADMIN_USER}
+%end

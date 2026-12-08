@@ -25,6 +25,7 @@ is ever stored in this repository.
 | Shared server names and addresses | `infrastructure/testlab/data/resource-servers.csv` |
 | Source files (ISOs, GPOs, installers) | The ISO library and the seed store, outside the lab: [docs/source-files.md](docs/source-files.md) |
 | One-time setup | [docs/phase-0-prerequisites.md](docs/phase-0-prerequisites.md) |
+| Control node (AAP01, built first) | [aap01/README.md](aap01/README.md) |
 
 ## Network
 
@@ -69,5 +70,6 @@ ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
 Destroy deletes only VMs and templates that are both inside the `TestLab`
 VM folder **and** tagged `testlab`, then the empty folders and the tag.
 Anything else in that folder is reported
-and left alone. The ISO library and the seed store are never touched. A
+and left alone. The ISO library, the seed store and AAP01 (the control
+node, kept outside the folder) are never touched. A
 rebuild is simply destroy, then create.

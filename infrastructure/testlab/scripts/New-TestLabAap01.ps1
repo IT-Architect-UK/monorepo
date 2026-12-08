@@ -1,0 +1,181 @@
+#Requires -Version 7.2
+<#
+.SYNOPSIS
+    Creates the AAP01 VM and starts its unattended RHEL 9 install.
+
+.DESCRIPTION
+    AAP01 is the lab's control node: Ansible runs there, and later Ansible
+    Automation Platform. This script, run from a Windows PC:
+
+      1. uploads the RHEL 9 DVD and the AAP01 OEMDRV disc to the datastore's
+         ISO folder (skipped when the same file is already there);
+      2. creates AAP01 (4 vCPU, 16 GB, 120 GB thin disk, UEFI, VMXNET3 on the
+         VLAN 8 port group, both discs attached);
+      3. powers it on. The installer finds the kickstart on the OEMDRV disc and
+         installs RHEL with no further input, then reboots.
+
+    It never changes an existing VM: if AAP01 is already there it says so and
+    stops. Your vCenter credential is asked for at run time and never saved.
+    Use -WhatIf to see what would happen.
+
+    Needs PowerShell 7.2+ and VCF PowerCLI:
+        Install-Module VCF.PowerCLI -Scope CurrentUser
+
+.EXAMPLE
+    .\New-TestLabAap01.ps1 -Server vcenter.home.example -Datacenter Datacenter -Datastore datastore1 `
+        -RhelIso $HOME\Downloads\rhel-9.6-x86_64-dvd.iso -KickstartIso $HOME\Downloads\aap01-oemdrv.iso
+#>
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    # vCenter FQDN or IP.
+    [Parameter(Mandatory)]
+    [string] $Server,
+
+    # Datacenter that holds the lab.
+    [Parameter(Mandatory)]
+    [string] $Datacenter,
+
+    # Datastore for the VM and the ISO folder.
+    [Parameter(Mandatory)]
+    [string] $Datastore,
+
+    # RHEL 9 DVD ISO on this PC.
+    [Parameter(Mandatory)]
+    [ValidateScript({ Test-Path -Path $_ -PathType Leaf })]
+    [string] $RhelIso,
+
+    # AAP01 OEMDRV disc on this PC (built by infrastructure/testlab/aap01/make-kickstart-iso.py).
+    [Parameter(Mandatory)]
+    [ValidateScript({ Test-Path -Path $_ -PathType Leaf })]
+    [string] $KickstartIso,
+
+    # ISO library folder on the datastore (lab_iso_folder in lab.yml).
+    [string] $IsoFolder = 'ISO',
+
+    # VM name and size.
+    [string] $Name = 'AAP01',
+    [int] $NumCpu = 4,
+    [int] $MemoryGB = 16,
+    [int] $DiskGB = 120,
+
+    # Port group for VLAN 8. Found by VLAN ID unless named.
+    [int] $VlanId = 8,
+    [string] $PortGroup,
+
+    # Host to run on. Found automatically when the datacenter has only one.
+    [string] $VMHost,
+
+    # Accept vCenter's certificate even if this PC does not trust it yet.
+    [switch] $SkipCertificateCheck
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Find-PortGroupByVlan {
+    # Returns the one port group (standard or distributed) on the VLAN.
+    param([object] $DatacenterView, [int] $Id)
+    $found = @()
+    foreach ($h in Get-View -ViewType HostSystem -SearchRoot $DatacenterView.MoRef -Property Name, Config.Network.Portgroup) {
+        $found += @($h.Config.Network.Portgroup | Where-Object { $_.Spec.VlanId -eq $Id } |
+            ForEach-Object { [pscustomobject]@{ Name = $_.Spec.Name; Distributed = $false } })
+    }
+    foreach ($pg in Get-View -ViewType DistributedVirtualPortgroup -SearchRoot $DatacenterView.MoRef -Property Name, Config.DefaultPortConfig) {
+        $vlan = $pg.Config.DefaultPortConfig.Vlan
+        if ($vlan.PSObject.Properties['VlanId'] -and $vlan.VlanId -is [int] -and $vlan.VlanId -eq $Id) {
+            $found += [pscustomobject]@{ Name = $pg.Name; Distributed = $true }
+        }
+    }
+    $found = @($found | Sort-Object Name -Unique)
+    if ($found.Count -ne 1) {
+        throw "Found $($found.Count) port groups on VLAN $Id ($($found.Name -join ', ')). Name the right one with -PortGroup."
+    }
+    $found[0]
+}
+
+if (-not (Get-Module -ListAvailable -Name VMware.VimAutomation.Core)) {
+    throw 'PowerCLI is missing. Run: Install-Module VCF.PowerCLI -Scope CurrentUser'
+}
+Import-Module VMware.VimAutomation.Core -Verbose:$false
+
+$credential = Get-Credential -Message "vCenter account for $Server (used for this run only, never saved)"
+if ($SkipCertificateCheck) {
+    Set-PowerCLIConfiguration -InvalidCertificateAction Ignore -Scope Session -Confirm:$false -WhatIf:$false | Out-Null
+}
+$vi = Connect-VIServer -Server $Server -Credential $credential
+try {
+    $dc = Get-Datacenter -Name $Datacenter
+    $ds = Get-Datastore -Name $Datastore -Location $dc
+
+    if (Get-VM -Name $Name -Location $dc -ErrorAction SilentlyContinue) {
+        Write-Host "$Name already exists; nothing changed." -ForegroundColor Yellow
+        return
+    }
+
+    # -- 1. ISOs -------------------------------------------------------------
+    New-PSDrive -Name LabDs -PSProvider VimDatastore -Root '\' -Location $ds -Scope Script -WhatIf:$false | Out-Null
+    try {
+        if (-not (Test-Path "LabDs:\$IsoFolder") -and $PSCmdlet.ShouldProcess("[$Datastore]", "Create folder $IsoFolder")) {
+            New-Item -Path "LabDs:\$IsoFolder" -ItemType Directory | Out-Null
+        }
+        foreach ($local in Get-Item -Path $RhelIso, $KickstartIso) {
+            $remote = Get-Item -Path "LabDs:\$IsoFolder\$($local.Name)" -ErrorAction SilentlyContinue
+            if ($remote -and $remote.Length -eq $local.Length) {
+                Write-Host "ISO $($local.Name) is already on the datastore."
+            } elseif ($PSCmdlet.ShouldProcess("[$Datastore] $IsoFolder", "Upload $($local.Name) ($([math]::Round($local.Length / 1GB, 2)) GB)")) {
+                Write-Host "Uploading $($local.Name)..."
+                Copy-DatastoreItem -Item $local.FullName -Destination "LabDs:\$IsoFolder\" -Force
+            }
+        }
+    } finally {
+        Remove-PSDrive -Name LabDs -Scope Script -WhatIf:$false
+    }
+    $rhelPath = "[$Datastore] $IsoFolder/$(Split-Path -Leaf $RhelIso)"
+    $ksPath   = "[$Datastore] $IsoFolder/$(Split-Path -Leaf $KickstartIso)"
+
+    # -- 2. VM ---------------------------------------------------------------
+    $dcView = Get-View $dc.Id -Property Name
+    $network = if ($PortGroup) {
+        [pscustomobject]@{ Name = $PortGroup; Distributed = [bool](Get-VDPortgroup -Name $PortGroup -ErrorAction SilentlyContinue) }
+    } else {
+        Find-PortGroupByVlan -DatacenterView $dcView -Id $VlanId
+    }
+    $targetHost = if ($VMHost) { Get-VMHost -Name $VMHost -Location $dc } else { @(Get-VMHost -Location $dc) }
+    if (@($targetHost).Count -ne 1) {
+        throw "Found $(@($targetHost).Count) hosts. Name the one for $Name with -VMHost."
+    }
+
+    if (-not $PSCmdlet.ShouldProcess($Name, "Create VM ($NumCpu vCPU, $MemoryGB GB, $DiskGB GB) on $($network.Name) and start the RHEL install")) {
+        return
+    }
+    $vmArgs = @{
+        Name              = $Name
+        VMHost            = $targetHost
+        Datastore         = $ds
+        NumCpu            = $NumCpu
+        MemoryGB          = $MemoryGB
+        DiskGB            = $DiskGB
+        DiskStorageFormat = 'Thin'
+        GuestId           = 'rhel9_64Guest'
+        CD                = $true
+    }
+    if ($network.Distributed) { $vmArgs.Portgroup = Get-VDPortgroup -Name $network.Name } else { $vmArgs.NetworkName = $network.Name }
+    $vm = New-VM @vmArgs
+
+    # UEFI firmware, VMXNET3 network adapter and paravirtual SCSI: the modern
+    # defaults RHEL 9 drives natively.
+    $spec = [VMware.Vim.VirtualMachineConfigSpec]::new()
+    $spec.Firmware = 'efi'
+    $vm.ExtensionData.ReconfigVM($spec)
+    Get-NetworkAdapter -VM $vm | Set-NetworkAdapter -Type Vmxnet3 -Confirm:$false | Out-Null
+    Get-ScsiController -VM $vm | Set-ScsiController -Type ParaVirtual -Confirm:$false | Out-Null
+
+    # The RHEL DVD boots the installer; the OEMDRV disc supplies the kickstart.
+    Get-CDDrive -VM $vm | Set-CDDrive -IsoPath $rhelPath -StartConnected:$true -Confirm:$false | Out-Null
+    New-CDDrive -VM $vm -IsoPath $ksPath -StartConnected | Out-Null
+
+    Start-VM -VM $vm | Out-Null
+    Write-Host "$Name is installing RHEL. It reboots when done (about 15 minutes)." -ForegroundColor Green
+} finally {
+    Disconnect-VIServer -Server $vi -Confirm:$false -WhatIf:$false
+}
