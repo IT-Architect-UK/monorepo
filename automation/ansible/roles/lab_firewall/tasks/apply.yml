@@ -28,6 +28,14 @@
     lab_firewall_aliases: "{{ lab_firewall_plan.aliases | lab_firewall_diff(lab_firewall_current.results[1].json.rows, 'name', lab_firewall_prefix) }}"
     lab_firewall_rules: "{{ lab_firewall_plan.rules | lab_firewall_diff(lab_firewall_current.results[2].json.rows, 'description', lab_firewall_prefix) }}"
 
+- name: Count the changes
+  ansible.builtin.set_fact:
+    lab_firewall_change_count: >-
+      {{ [lab_firewall_categories, lab_firewall_aliases, lab_firewall_rules]
+         | map('dict2items') | flatten
+         | rejectattr('key', 'equalto', 'unchanged')
+         | map(attribute='value') | flatten | length }}
+
 - name: Report the changes (a preview only, with --check)
   ansible.builtin.debug:
     msg:
@@ -37,161 +45,33 @@
       - "Aliases changing: {{ (lab_firewall_aliases.add + lab_firewall_aliases.change) | map(attribute='key') | join(', ') or 'none' }}"
       - "Deleting: {{ ((lab_firewall_rules.delete | map(attribute='description') | list) + (lab_firewall_aliases.delete | map(attribute='name') | list) + (lab_firewall_categories.delete | map(attribute='name') | list)) | join(', ') or 'nothing' }}"
 
-# ── Categories and aliases first ──────────────────────────────────────────────
+# ── Changes, with automatic rollback ──────────────────────────────────────────
+# OPNsense keeps the previous configuration in its history every time it saves.
+# Note which history entries exist now; if any change below fails, revert to
+# the first entry saved during this run (the configuration as it was before
+# it), reload, and stop.
 
-- name: Add rule group categories
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/category/addItem"
-    method: POST
-    body_format: json
-    body: { category: "{{ item.payload }}" }
-  loop: "{{ lab_firewall_categories.add }}"
-  loop_control: { label: "{{ item.key }}" }
-  register: lab_firewall_result
-  changed_when: true
-  failed_when: lab_firewall_result.json.result | default('') != 'saved'
-  when: not ansible_check_mode
-
-- name: Read the category IDs
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/category/searchItem?current=1&rowCount=-1"
-    method: GET
-  register: lab_firewall_category_rows
-  check_mode: false
-
-- name: Map each category name to its ID
-  ansible.builtin.set_fact:
-    lab_firewall_category_ids: >-
-      {{ dict(lab_firewall_category_rows.json.rows | map(attribute='name')
-              | zip(lab_firewall_category_rows.json.rows | map(attribute='uuid'))) }}
-
-- name: Add aliases
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/alias/addItem"
-    method: POST
-    body_format: json
-    body: { alias: "{{ item.payload }}" }
-  loop: "{{ lab_firewall_aliases.add }}"
-  loop_control: { label: "{{ item.key }}" }
-  register: lab_firewall_result
-  changed_when: true
-  failed_when: lab_firewall_result.json.result | default('') != 'saved'
-  when: not ansible_check_mode
-
-- name: Update aliases whose members or ports changed
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/alias/setItem/{{ item.uuid }}"
-    method: POST
-    body_format: json
-    body: { alias: "{{ item.payload }}" }
-  loop: "{{ lab_firewall_aliases.change }}"
-  loop_control: { label: "{{ item.key }}" }
-  register: lab_firewall_result
-  changed_when: true
-  failed_when: lab_firewall_result.json.result | default('') != 'saved'
-  when: not ansible_check_mode
-
-- name: Load the alias changes into the firewall
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/alias/reconfigure"
-    method: POST
-    body_format: json
-    body: {}
-  changed_when: true
+- name: Make the changes
   when:
     - not ansible_check_mode
-    - (lab_firewall_aliases.add + lab_firewall_aliases.change) | length > 0
+    - lab_firewall_change_count | int > 0
+  block:
+    - name: Note the configuration history before changing anything
+      ansible.builtin.uri:
+        url: "{{ lab_opnsense_url }}/api/core/backup/backups/this"
+        method: GET
+      register: lab_firewall_history_before
 
-# ── Rules ─────────────────────────────────────────────────────────────────────
+    - name: Add, update and delete lab objects
+      ansible.builtin.include_tasks: changes.yml
 
-- name: Add rules
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/filter/addRule"
-    method: POST
-    body_format: json
-    body: { rule: "{{ item.payload | combine(lab_firewall_rule_extra) }}" }
-  vars:
-    lab_firewall_rule_extra:
-      description: "{{ item.description }}"
-      categories: "{{ lab_firewall_category_ids[item.category] | default('') }}"
-  loop: "{{ lab_firewall_rules.add }}"
-  loop_control: { label: "{{ item.key }}" }
-  register: lab_firewall_result
-  changed_when: true
-  failed_when: lab_firewall_result.json.result | default('') != 'saved'
-  when: not ansible_check_mode
+  rescue:
+    - name: Roll the firewall back
+      ansible.builtin.include_tasks: rollback.yml
 
-- name: Update rules that changed
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/filter/setRule/{{ item.uuid }}"
-    method: POST
-    body_format: json
-    body: { rule: "{{ item.payload | combine(lab_firewall_rule_extra) }}" }
-  vars:
-    lab_firewall_rule_extra:
-      description: "{{ item.description }}"
-      categories: "{{ lab_firewall_category_ids[item.category] | default('') }}"
-  loop: "{{ lab_firewall_rules.change }}"
-  loop_control: { label: "{{ item.key }}" }
-  register: lab_firewall_result
-  changed_when: true
-  failed_when: lab_firewall_result.json.result | default('') != 'saved'
-  when: not ansible_check_mode
-
-- name: Delete lab rules the policy no longer has
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/filter/delRule/{{ item.uuid }}"
-    method: POST
-    body_format: json
-    body: {}
-  loop: "{{ lab_firewall_rules.delete }}"
-  loop_control: { label: "{{ item.description }}" }
-  register: lab_firewall_result
-  changed_when: true
-  failed_when: lab_firewall_result.json.result | default('') != 'deleted'
-  when: not ansible_check_mode
-
-- name: Load the rule changes, with automatic rollback
-  ansible.builtin.import_tasks: apply_rules.yml
+- name: Report that nothing needed changing
+  ansible.builtin.debug:
+    msg: The firewall already matches the policy. Nothing was changed.
   when:
     - not ansible_check_mode
-    - (lab_firewall_rules.add + lab_firewall_rules.change + lab_firewall_rules.delete) | length > 0
-
-# ── Then remove aliases and categories nothing uses any more ──────────────────
-
-- name: Delete lab aliases the policy no longer has
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/alias/delItem/{{ item.uuid }}"
-    method: POST
-    body_format: json
-    body: {}
-  loop: "{{ lab_firewall_aliases.delete }}"
-  loop_control: { label: "{{ item.name }}" }
-  register: lab_firewall_result
-  changed_when: true
-  failed_when: lab_firewall_result.json.result | default('') != 'deleted'
-  when: not ansible_check_mode
-
-- name: Load the alias deletions into the firewall
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/alias/reconfigure"
-    method: POST
-    body_format: json
-    body: {}
-  changed_when: true
-  when:
-    - not ansible_check_mode
-    - lab_firewall_aliases.delete | length > 0
-
-- name: Delete lab categories the policy no longer has
-  ansible.builtin.uri:
-    url: "{{ lab_opnsense_url }}/api/firewall/category/delItem/{{ item.uuid }}"
-    method: POST
-    body_format: json
-    body: {}
-  loop: "{{ lab_firewall_categories.delete }}"
-  loop_control: { label: "{{ item.name }}" }
-  register: lab_firewall_result
-  changed_when: true
-  failed_when: lab_firewall_result.json.result | default('') != 'deleted'
-  when: not ansible_check_mode
+    - lab_firewall_change_count | int == 0

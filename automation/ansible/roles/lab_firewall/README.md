@@ -13,8 +13,8 @@ setup are in
 | Check API, sign-in, privileges and rule fields | `tasks/check.yml` | No |
 | Save `config.xml` to the control node | `tasks/backup.yml` | No |
 | Build the wanted objects from the policy and CSVs | `tasks/plan.yml` | No |
-| Add, update and delete `LAB_` objects to match | `tasks/apply.yml` | Yes (not in `--check`) |
-| Load rule changes with a 60-second rollback | `tasks/apply_rules.yml` | Yes |
+| Add, update and delete `LAB_` objects to match, then reload | `tasks/apply.yml`, `tasks/changes.yml` | Yes (not in `--check`) |
+| If any change fails: revert to the configuration from before the run | `tasks/rollback.yml` | Yes, only to undo this run |
 
 The planning and comparison logic is Python, in
 `filter_plugins/lab_firewall.py`, with unit tests in `tests/`

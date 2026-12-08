@@ -1,0 +1,66 @@
+---
+# Something failed part-way through the changes. Put the firewall back as it
+# was before this run, from its own configuration history, reload it, and
+# stop with a clear message. Nothing here touches anything but the firewall's
+# saved configuration, which only goes back to how it was a few seconds ago.
+
+- name: Read the configuration history again
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/core/backup/backups/this"
+    method: GET
+  register: lab_firewall_history_after
+  failed_when: false
+
+# OPNsense copies the configuration into its history every time it saves it,
+# so the newest entry from before this run IS the configuration as it was
+# before the run. It must still be in the history (a run that saves many
+# times can push old entries out on a small history size).
+- name: Find the configuration from before this run
+  ansible.builtin.set_fact:
+    lab_firewall_restore_id: >-
+      {{ (lab_firewall_history_before.json['items'] | default([])
+          | sort(attribute='time', reverse=true) | map(attribute='id') | list
+          | intersect(lab_firewall_history_after.json['items'] | default([]) | map(attribute='id') | list)
+          | first) | default('') }}
+
+- name: Revert to the configuration from before this run
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/core/backup/revertBackup/{{ lab_firewall_restore_id }}"
+    method: POST
+    body_format: json
+    body: {}
+  register: lab_firewall_revert
+  changed_when: true
+  failed_when: false
+  when: lab_firewall_restore_id | length > 0
+
+- name: Reload aliases and rules from the restored configuration
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/{{ item }}"
+    method: POST
+    body_format: json
+    body: {}
+  loop:
+    - firewall/alias/reconfigure
+    - firewall/filter/apply
+  register: lab_firewall_reload
+  changed_when: true
+  failed_when: false
+  when: lab_firewall_revert.json.status | default('') == 'reverted'
+
+- name: Stop and say what happened
+  ansible.builtin.fail:
+    msg: >-
+      A change failed: {{ ansible_failed_result.msg | default('see the task above') }}
+      {{ (ansible_failed_result.results | default([]) | selectattr('failed', 'defined')
+          | selectattr('failed') | map(attribute='item.key') | list) or '' }}.
+      {% if lab_firewall_revert.json.status | default('') == 'reverted'
+            and lab_firewall_reload.results | default([]) | selectattr('status', 'equalto', 200) | list | length == 2 %}
+      The firewall was rolled back to {{ lab_firewall_restore_id }}, its
+      configuration from before this run, and reloaded.
+      {% else %}
+      The automatic rollback did not complete. Restore by hand: System >
+      Configuration > History, revert to {{ lab_firewall_restore_id | default('the entry from before this run') }}
+      and apply the firewall rules, or restore the backup saved on this control
+      node under {{ lab_opnsense_backup_dir }}.
+      {% endif %}

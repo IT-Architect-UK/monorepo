@@ -1,0 +1,161 @@
+---
+# The writes, in a safe order: categories and aliases before the rules that
+# use them, and rules gone before the aliases they used are deleted. Called
+# from apply.yml inside a block that rolls the firewall back if any step fails.
+
+# ── Categories and aliases first ──────────────────────────────────────────────
+
+- name: Add rule group categories
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/category/addItem"
+    method: POST
+    body_format: json
+    body: { category: "{{ item.payload }}" }
+  loop: "{{ lab_firewall_categories.add }}"
+  loop_control: { label: "{{ item.key }}" }
+  register: lab_firewall_result
+  changed_when: true
+  failed_when: lab_firewall_result.json.result | default('') != 'saved'
+
+- name: Read the category IDs
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/category/searchItem?current=1&rowCount=-1"
+    method: GET
+  register: lab_firewall_category_rows
+  check_mode: false
+
+- name: Map each category name to its ID
+  ansible.builtin.set_fact:
+    lab_firewall_category_ids: >-
+      {{ dict(lab_firewall_category_rows.json.rows | map(attribute='name')
+              | zip(lab_firewall_category_rows.json.rows | map(attribute='uuid'))) }}
+
+- name: Add aliases
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/alias/addItem"
+    method: POST
+    body_format: json
+    body: { alias: "{{ item.payload }}" }
+  loop: "{{ lab_firewall_aliases.add }}"
+  loop_control: { label: "{{ item.key }}" }
+  register: lab_firewall_result
+  changed_when: true
+  failed_when: lab_firewall_result.json.result | default('') != 'saved'
+
+- name: Update aliases whose members or ports changed
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/alias/setItem/{{ item.uuid }}"
+    method: POST
+    body_format: json
+    body: { alias: "{{ item.payload }}" }
+  loop: "{{ lab_firewall_aliases.change }}"
+  loop_control: { label: "{{ item.key }}" }
+  register: lab_firewall_result
+  changed_when: true
+  failed_when: lab_firewall_result.json.result | default('') != 'saved'
+
+- name: Load the alias changes into the firewall
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/alias/reconfigure"
+    method: POST
+    body_format: json
+    body: {}
+  changed_when: true
+  when:
+    - (lab_firewall_aliases.add + lab_firewall_aliases.change) | length > 0
+
+# ── Rules ─────────────────────────────────────────────────────────────────────
+
+- name: Add rules
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/addRule"
+    method: POST
+    body_format: json
+    body: { rule: "{{ item.payload | combine(lab_firewall_rule_extra) }}" }
+  vars:
+    lab_firewall_rule_extra:
+      description: "{{ item.description }}"
+      categories: "{{ lab_firewall_category_ids[item.category] | default('') }}"
+  loop: "{{ lab_firewall_rules.add }}"
+  loop_control: { label: "{{ item.key }}" }
+  register: lab_firewall_result
+  changed_when: true
+  failed_when: lab_firewall_result.json.result | default('') != 'saved'
+
+- name: Update rules that changed
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/setRule/{{ item.uuid }}"
+    method: POST
+    body_format: json
+    body: { rule: "{{ item.payload | combine(lab_firewall_rule_extra) }}" }
+  vars:
+    lab_firewall_rule_extra:
+      description: "{{ item.description }}"
+      categories: "{{ lab_firewall_category_ids[item.category] | default('') }}"
+  loop: "{{ lab_firewall_rules.change }}"
+  loop_control: { label: "{{ item.key }}" }
+  register: lab_firewall_result
+  changed_when: true
+  failed_when: lab_firewall_result.json.result | default('') != 'saved'
+
+- name: Delete lab rules the policy no longer has
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/delRule/{{ item.uuid }}"
+    method: POST
+    body_format: json
+    body: {}
+  loop: "{{ lab_firewall_rules.delete }}"
+  loop_control: { label: "{{ item.description }}" }
+  register: lab_firewall_result
+  changed_when: true
+  failed_when: lab_firewall_result.json.result | default('') != 'deleted'
+
+- name: Load the rule changes into the firewall
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/apply"
+    method: POST
+    body_format: json
+    body: {}
+  changed_when: true
+  when: (lab_firewall_rules.add + lab_firewall_rules.change + lab_firewall_rules.delete) | length > 0
+
+- name: Check the API still answers after the change
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/searchRule?current=1&rowCount=1"
+    method: GET
+
+# ── Then remove aliases and categories nothing uses any more ──────────────────
+
+- name: Delete lab aliases the policy no longer has
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/alias/delItem/{{ item.uuid }}"
+    method: POST
+    body_format: json
+    body: {}
+  loop: "{{ lab_firewall_aliases.delete }}"
+  loop_control: { label: "{{ item.name }}" }
+  register: lab_firewall_result
+  changed_when: true
+  failed_when: lab_firewall_result.json.result | default('') != 'deleted'
+
+- name: Load the alias deletions into the firewall
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/alias/reconfigure"
+    method: POST
+    body_format: json
+    body: {}
+  changed_when: true
+  when:
+    - lab_firewall_aliases.delete | length > 0
+
+- name: Delete lab categories the policy no longer has
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/category/delItem/{{ item.uuid }}"
+    method: POST
+    body_format: json
+    body: {}
+  loop: "{{ lab_firewall_categories.delete }}"
+  loop_control: { label: "{{ item.name }}" }
+  register: lab_firewall_result
+  changed_when: true
+  failed_when: lab_firewall_result.json.result | default('') != 'deleted'

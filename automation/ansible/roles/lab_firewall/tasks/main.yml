@@ -3,10 +3,12 @@
 # roles/lab_firewall — lab rule groups on OPNsense, through its API
 # =============================================================================
 # Every run, in this order:
-#   1. check.yml    read-only: reachable, signed in, rights, API fields
-#   2. backup.yml   download config.xml to the control node
-#   3. plan.yml     build the wanted aliases and rules from the policy + CSVs
-#   4. apply.yml    add, update and delete LAB_ objects to match
+#   1. check.yml     read-only: reachable, signed in, rights, API fields
+#   2. backup.yml    download config.xml to the control node
+#   3. plan.yml      build the wanted aliases and rules from the policy + CSVs
+#   4. apply.yml     add, update and delete LAB_ objects to match (changes.yml);
+#                    if any change fails, rollback.yml reverts the firewall to
+#                    its configuration from before the run
 #
 # With --check, steps 1 to 3 run for real (they only read) and step 4 shows
 # what it would change without changing anything.

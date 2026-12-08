@@ -30,7 +30,8 @@ The router also serves the rest of the network, so the automation is fenced in:
 | Least privilege | A dedicated API user holds only the privileges below. |
 | Backup first | Every run saves the firewall's `config.xml` to `~/testlab-backups/opnsense/` on the control node before it changes anything. |
 | Preview | `--check` reads the firewall and lists what would change, without changing it. |
-| Automatic rollback | Rule changes are applied with an OPNsense savepoint. If the control node cannot reach the API straight afterwards, the firewall rolls back on its own after 60 seconds. |
+| Automatic rollback | If any change fails part-way, the run reverts the firewall to its configuration from just before the run (from OPNsense's own configuration history) and reloads it. |
+| Manual rollback | If the control node loses the firewall altogether, revert in **System › Configuration › History** on the firewall, or restore the saved `config.xml`. OPNsense 26.x has no API timer that rolls back on its own, so lab rules must never block the control node's path to the firewall. |
 | Clean removal | `testlab-destroy.yml` deletes every `LAB_` object and nothing else. |
 
 ## Rollout
