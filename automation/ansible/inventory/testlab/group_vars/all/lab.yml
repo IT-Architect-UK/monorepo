@@ -104,8 +104,9 @@ lab_upstream_dns: [192.0.2.53]
 # vCenter FQDN or IP (placeholder: set it in local.yml).
 lab_vcenter_server: vcenter.example.internal
 
-# Least-privilege vCenter account (see docs/phase-0-prerequisites.md).
-lab_vcenter_username: svc-testlab@vsphere.local
+# Least-privilege vCenter account, as user@sso-domain (see
+# docs/phase-0-prerequisites.md). Set your SSO domain in local.yml.
+lab_vcenter_username: vc-testlab-svc@vsphere.local
 
 # Its password, from the secret store.
 lab_vcenter_password: "{{ vault_lab_vcenter_password }}"

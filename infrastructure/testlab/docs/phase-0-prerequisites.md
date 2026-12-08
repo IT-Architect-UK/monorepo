@@ -27,12 +27,15 @@ on the lab's own objects. Nothing it can change lies outside the `TestLab`
 folder, the lab datastore and the two lab port groups.
 
 **Account.** Administration › Single Sign On › Users and Groups › Users,
-domain `vsphere.local` › **Add**:
+your SSO domain (`vsphere.local` unless you chose another) › **Add**:
 
-- [ ] Username `svc-testlab`, with a long random password stored in Bitwarden
-      as `vcenter-svc-testlab` ([secrets.md](secrets.md)).
+- [ ] Username `vc-testlab-svc`, with a long random password stored in
+      Bitwarden under the account's full name, for example
+      `vc-testlab-svc@vsphere.local` ([secrets.md](secrets.md)).
+- [ ] `lab_vcenter_username` in `local.yml` matches, if your SSO domain is
+      not `vsphere.local`.
 
-`vsphere.local` passwords expire under the SSO password policy (90 days by
+SSO passwords expire under the SSO password policy (90 days by
 default). Rotate the password in vCenter and Bitwarden before then; the
 secret ID does not change, so nothing else needs editing.
 
@@ -51,7 +54,7 @@ New VM and Template Folder:
       creates the subfolders inside it, and destroy never removes it.
 
 **Permissions.** Select each object › Permissions › **Add**, user
-`VSPHERE.LOCAL\svc-testlab`:
+`vc-testlab-svc` from your SSO domain:
 
 | Object | Role | Propagate to children | Why |
 |--------|------|-----------------------|-----|
