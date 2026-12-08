@@ -10,7 +10,11 @@
 #   - Generated answer-file ISOs in the build media folder on the datastore
 #     (the empty folder itself stays: vSphere cannot delete datastore folders
 #     through this API, and an empty folder costs nothing).
-#   - The empty TestLab folders, then the tag and tag category.
+#   - The empty subfolders of TestLab, then the tag and tag category.
+#
+# The TestLab folder itself stays. You create it once (Phase 0) and the lab's
+# vCenter account holds its permissions there, so the account never needs
+# rights anywhere above it. An empty folder costs nothing.
 #
 # It never touches the ISO library, the seed store, the binary repository's
 # source files, git, or anything outside the TestLab folder.
@@ -121,7 +125,7 @@
       loop: [core, desktop]
 
     # ── Remove the fence, only if nothing else is inside it ─────────────────
-    - name: Remove the lab folders and tag
+    - name: Remove the lab subfolders and tag
       when: lab_destroy_others | default([]) | length == 0
       block:
         - name: Remove the lab VM subfolders
@@ -134,14 +138,6 @@
             remove_vm_data: false
             state: absent
           loop: "{{ lab_vcenter_subfolders }}"
-
-        - name: Remove the lab VM folder
-          vmware.vmware.folder:
-            datacenter: "{{ lab_vcenter_datacenter }}"
-            folder_type: vm
-            relative_path: "{{ lab_vcenter_folder }}"
-            remove_vm_data: false
-            state: absent
 
         - name: Remove the lab tag
           vmware.vmware.tags:

@@ -130,7 +130,7 @@ On a Synology NAS, for example:
 
 1. **Control Panel › File Services › FTP › SFTP**: enable the SFTP service.
 2. **Control Panel › User & Group**: create `svc-testlab-seed` with a long
-   random password, and save it in Bitwarden as `seed-sftp-password`
+   random password, and save it in Bitwarden as `nas-svc-testlab-seed`
    ([secrets.md](secrets.md)).
 3. On the user's **Permissions** tab, give it **Read only** on the
    `testlab-seed` shared folder and **No access** on every other folder.

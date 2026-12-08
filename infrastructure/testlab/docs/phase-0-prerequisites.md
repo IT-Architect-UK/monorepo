@@ -20,35 +20,55 @@ The lab uses two VLANs (the `lab_resource_*` and `lab_servers_*` settings in `la
       physical uplink carries both VLANs.
 - [ ] The port group names are set in `local.yml` (`lab_resource_portgroup`, `lab_servers_portgroup`).
 
-### 1.2 Service account and role
+### 1.2 Service account, roles and permissions
 
-Create a dedicated account, for example `svc-testlab@vsphere.local`, and a role
-named `TestLab Automation` with these privileges:
+The lab runs as its own vCenter account with only the rights it needs, granted
+on the lab's own objects. Nothing it can change lies outside the `TestLab`
+folder, the lab datastore and the two lab port groups.
 
-| Area | Privileges | Needed for |
-|------|-----------|-----------|
-| Folder | Create folder, Delete folder | Lab VM folders |
-| vSphere Tagging | Create, Edit and Delete vSphere Tag and Tag Category; Assign or Unassign vSphere Tag | The `testlab` tag |
-| Datastore | Browse datastore, Low level file operations, Allocate space | ISOs, build media, VM disks |
-| Network | Assign network | Connecting VMs to the lab port groups |
-| Resource | Assign virtual machine to resource pool | Creating VMs |
-| Virtual machine › Inventory | Create new, Create from existing, Remove | Template builds and deployments |
-| Virtual machine › Configuration | All | Hardware, disks, CD drives, notes |
-| Virtual machine › Interaction | Power on, Power off, Reset, Console interaction, Configure CD media, Connect devices, Guest operating system management by VIX API | Boot keystrokes, media, power |
-| Virtual machine › Provisioning | Clone virtual machine, Clone template, Deploy template, Mark as template, Customize guest, Read customization specifications | Templates and deployments |
-| Virtual machine › Guest operations | All | Guest checks during builds |
+**Account.** Administration › Single Sign On › Users and Groups › Users,
+domain `vsphere.local` › **Add**:
 
-Then grant it:
+- [ ] Username `svc-testlab`, with a long random password stored in Bitwarden
+      as `vcenter-svc-testlab` ([secrets.md](secrets.md)).
 
-- [ ] The role on the **datacenter**, with **Propagate to children** ticked.
-- [ ] The role as a **Global Permission** (Administration › Access Control ›
-      Global Permissions). Tag categories are global objects, so tag creation
-      needs this.
+`vsphere.local` passwords expire under the SSO password policy (90 days by
+default). Rotate the password in vCenter and Bitwarden before then; the
+secret ID does not change, so nothing else needs editing.
 
-The playbooks only ever touch objects in the `TestLab` folder and the lab
-datastore folders. Once the lab has been created, you can narrow the
-datacenter grant to the `TestLab` folder, the lab datastore, the two port
-groups and the cluster.
+**Roles.** Administration › Access Control › Roles › **New**:
+
+| Role | Privileges |
+|------|-----------|
+| `TestLab Automation` | **Datastore:** Allocate space, Browse datastore, Low level file operations. **Folder:** Create folder, Delete folder. **Network:** Assign network. **vSphere Tagging:** Assign or Unassign vSphere Tag, Assign or Unassign vSphere Tag on Object. **Virtual machine:** all of Change Configuration, Edit Inventory and Guest operations; Interaction › Power on, Power off, Reset, Console interaction, Configure CD media, Connect devices, Guest operating system management by VIX API; Provisioning › Clone virtual machine, Clone template, Deploy template, Mark as template, Mark as virtual machine, Customize guest. |
+| `TestLab Tags` | **vSphere Tagging:** Create, Edit and Delete vSphere Tag; Create, Edit and Delete vSphere Tag Category. |
+| `TestLab Resource` | **Resource:** Assign virtual machine to resource pool. |
+
+**Folder.** VMs and Templates view, right-click the datacenter › New Folder ›
+New VM and Template Folder:
+
+- [ ] Create `TestLab` (the value of `lab_vcenter_folder`). The automation
+      creates the subfolders inside it, and destroy never removes it.
+
+**Permissions.** Select each object › Permissions › **Add**, user
+`VSPHERE.LOCAL\svc-testlab`:
+
+| Object | Role | Propagate to children | Why |
+|--------|------|-----------------------|-----|
+| The datacenter | Read-only | No | Find the datacenter and browse its datastores by path |
+| The `TestLab` VM folder | `TestLab Automation` | **Yes** | Everything the lab creates lives here |
+| The lab datastore | `TestLab Automation` | No | VM disks, build media, reading the ISO folder |
+| The VLAN 8 and VLAN 9 port groups | `TestLab Automation` | No | Connect lab VMs to the lab networks |
+| The cluster (or standalone host) | `TestLab Resource` | Yes | Place new VMs on the host. This role holds nothing else, so propagating it changes nothing for your other VMs |
+| **Global permission** (Administration › Access Control › Global Permissions) | `TestLab Tags` | Yes | Tag categories and tags are global objects. This role holds tag privileges only |
+
+- [ ] All six permissions are in place.
+
+If a playbook later reports that it cannot find the datacenter, add
+**Read-only** on the vCenter itself (top of the tree), again without
+propagation. Template deployment may need **Read customization
+specifications** at the vCenter level if the deploy step uses a saved
+customization spec; that step's README will say so.
 
 ### 1.3 vCenter certificate
 

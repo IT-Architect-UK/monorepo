@@ -47,10 +47,12 @@ values from the Bitwarden generator.
 
 | Secret name | What it is | Used from |
 |-------------|------------|-----------|
-| `vcenter-password` | Password of the lab vCenter account (`svc-testlab@vsphere.local`) | Step 1 |
-| `template-admin-password` | Built-in Administrator inside templates during a build (12+ characters) | Template step |
-| `seed-sftp-password` | Read-only SFTP account on the NAS (`svc-testlab-seed`) | Binary repository step |
-| `binary-repo-password` | Read-only download account (`svc-ansible`) | Binary repository step |
+| `vcenter-svc-testlab` | vCenter account `svc-testlab@vsphere.local` | Step 1 |
+| `template-administrator` | Built-in Administrator inside templates during a build (12+ characters) | Template step |
+| `nas-svc-testlab-seed` | Read-only SFTP account `svc-testlab-seed` on the NAS | Binary repository step |
+| `binary-repo-svc-ansible` | Read-only download account `svc-ansible` | Binary repository step |
+
+Each name is `<system>-<account>`, so it is clear what a secret unlocks.
 
 Each secret has an **ID** (a UUID) shown when you open it. Copy each into
 `local.yml`:

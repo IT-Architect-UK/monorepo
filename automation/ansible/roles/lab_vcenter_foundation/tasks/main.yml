@@ -12,7 +12,10 @@
 # Runs on the control node; needs pyvmomi and vcf-sdk (control-node-requirements.txt).
 # =============================================================================
 
-- name: Create the lab VM folder
+# You normally create this folder by hand in Phase 0, because the lab's vCenter
+# account holds its permissions on it. This task only confirms it is there
+# (and creates it when run with an administrator account).
+- name: Make sure the lab VM folder exists
   vmware.vmware.folder:
     datacenter: "{{ lab_vcenter_datacenter }}"
     folder_type: vm
