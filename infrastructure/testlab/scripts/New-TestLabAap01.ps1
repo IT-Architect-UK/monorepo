@@ -7,8 +7,9 @@
     AAP01 is the lab's control node: Ansible runs there, and later Ansible
     Automation Platform. This script, run from a Windows PC:
 
-      1. uploads the RHEL 9 DVD and the AAP01 OEMDRV disc to the datastore's
-         ISO folder (skipped when the same file is already there);
+      1. finds the RHEL 9 DVD and the AAP01 OEMDRV disc in the datastore's
+         ISO folder, uploading either one given as a local file that is not
+         there yet;
       2. creates AAP01 (4 vCPU, 16 GB, 120 GB thin disk, UEFI, VMXNET3 on the
          VLAN 8 port group, both discs attached);
       3. powers it on. The installer finds the kickstart on the OEMDRV disc and
@@ -23,7 +24,9 @@
 
 .EXAMPLE
     .\New-TestLabAap01.ps1 -Server vcenter.home.example -Datacenter Datacenter -Datastore datastore1 `
-        -RhelIso $HOME\Downloads\rhel-9.6-x86_64-dvd.iso -KickstartIso $HOME\Downloads\aap01-oemdrv.iso
+        -KickstartIso $HOME\Downloads\aap01-oemdrv.iso
+
+    Uses the one RHEL 9 DVD already in the ISO folder and uploads the OEMDRV disc.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -39,14 +42,13 @@ param(
     [Parameter(Mandatory)]
     [string] $Datastore,
 
-    # RHEL 9 DVD ISO on this PC.
-    [Parameter(Mandatory)]
-    [ValidateScript({ Test-Path -Path $_ -PathType Leaf })]
-    [string] $RhelIso,
+    # RHEL 9 DVD ISO: a file on this PC (uploaded if needed), or the name or
+    # wildcard of one already in the datastore's ISO folder.
+    [string] $RhelIso = 'rhel-9*-x86_64-dvd.iso',
 
-    # AAP01 OEMDRV disc on this PC (built by infrastructure/testlab/aap01/make-kickstart-iso.py).
+    # AAP01 OEMDRV disc (built by infrastructure/testlab/aap01/make-kickstart-iso.py),
+    # given the same way.
     [Parameter(Mandatory)]
-    [ValidateScript({ Test-Path -Path $_ -PathType Leaf })]
     [string] $KickstartIso,
 
     # ISO library folder on the datastore (lab_iso_folder in lab.yml).
@@ -118,20 +120,35 @@ try {
         if (-not (Test-Path "LabDs:\$IsoFolder") -and $PSCmdlet.ShouldProcess("[$Datastore]", "Create folder $IsoFolder")) {
             New-Item -Path "LabDs:\$IsoFolder" -ItemType Directory | Out-Null
         }
-        foreach ($local in Get-Item -Path $RhelIso, $KickstartIso) {
-            $remote = Get-Item -Path "LabDs:\$IsoFolder\$($local.Name)" -ErrorAction SilentlyContinue
-            if ($remote -and $remote.Length -eq $local.Length) {
-                Write-Host "ISO $($local.Name) is already on the datastore."
-            } elseif ($PSCmdlet.ShouldProcess("[$Datastore] $IsoFolder", "Upload $($local.Name) ($([math]::Round($local.Length / 1GB, 2)) GB)")) {
-                Write-Host "Uploading $($local.Name)..."
-                Copy-DatastoreItem -Item $local.FullName -Destination "LabDs:\$IsoFolder\" -Force
+        $isoPaths = foreach ($iso in $RhelIso, $KickstartIso) {
+            if (Test-Path -Path $iso -PathType Leaf) {
+                # A file on this PC: upload it unless the same size is already there.
+                $local  = Get-Item -Path $iso
+                $remote = Get-Item -Path "LabDs:\$IsoFolder\$($local.Name)" -ErrorAction SilentlyContinue
+                if ($remote -and $remote.Length -eq $local.Length) {
+                    Write-Host "ISO $($local.Name) is already on the datastore."
+                } elseif ($PSCmdlet.ShouldProcess("[$Datastore] $IsoFolder", "Upload $($local.Name) ($([math]::Round($local.Length / 1GB, 2)) GB)")) {
+                    Write-Host "Uploading $($local.Name)..."
+                    Copy-DatastoreItem -Item $local.FullName -Destination "LabDs:\$IsoFolder\" -Force
+                }
+                $fileName = $local.Name
+            } else {
+                # A name or wildcard: it must match exactly one ISO in the folder.
+                $pattern = Split-Path -Leaf $iso
+                $match = @(Get-ChildItem -Path "LabDs:\$IsoFolder" -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -like $pattern })
+                if ($match.Count -ne 1) {
+                    throw "Expected one ISO matching '$iso' in [$Datastore] $IsoFolder, found $($match.Count). Give the exact file name or a local path."
+                }
+                $fileName = $match[0].Name
+                Write-Host "Using [$Datastore] $IsoFolder/$fileName"
             }
+            "[$Datastore] $IsoFolder/$fileName"
         }
     } finally {
         Remove-PSDrive -Name LabDs -Scope Script -WhatIf:$false
     }
-    $rhelPath = "[$Datastore] $IsoFolder/$(Split-Path -Leaf $RhelIso)"
-    $ksPath   = "[$Datastore] $IsoFolder/$(Split-Path -Leaf $KickstartIso)"
+    $rhelPath, $ksPath = $isoPaths
 
     # -- 2. VM ---------------------------------------------------------------
     $dcView = Get-View $dc.Id -Property Name
