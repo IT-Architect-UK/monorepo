@@ -1,0 +1,8 @@
+hostname,ip_address,vlan,os,role,description
+DC01,192.168.8.190,resource,Windows Server 2025,domain_controller,First domain controller and DNS for testlab.private
+DC02,192.168.8.191,resource,Windows Server 2025,domain_controller,Second domain controller and DNS
+AAP01,192.168.8.192,resource,RHEL 9,aap,Ansible Automation Platform (containerized)
+GITLAB01,192.168.8.193,resource,Ubuntu 24.04,gitlab,GitLab CE
+RUNNER01,192.168.8.194,resource,Ubuntu 24.04,gitlab_runner,GitLab runner
+WSUS01,192.168.8.195,resource,Windows Server 2025,wsus,Windows Server Update Services
+FILE01,192.168.8.196,resource,RHEL 9,binary_repository,Binary repository served over HTTPS

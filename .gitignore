@@ -76,3 +76,17 @@ logs/
 # Ansible vault files are encrypted and safe to commit, but only once they
 # actually are encrypted. Uncomment to keep them out of Git entirely.
 # automation/ansible/inventory/group_vars/*/vault.yml
+
+# ── Test lab (infrastructure/testlab) ─────────────────────────────────────────
+# Real lab values and secrets stay on the control node. The committed
+# lab.yml holds documented defaults; local.yml overrides it and vault.yml
+# holds passwords. Both have committed *.example templates.
+automation/ansible/inventory/testlab/group_vars/all/local.yml
+automation/ansible/inventory/testlab/group_vars/all/vault.yml
+# Licensed or private source files (CIS GPOs, installers, ISOs) never belong
+# in git. If one is ever copied into the repo by mistake, put it under a
+# private/ folder and it is ignored here as a safety net.
+private/
+**/private/
+infrastructure/testlab/**/*.iso
+automation/ansible/**/*.iso

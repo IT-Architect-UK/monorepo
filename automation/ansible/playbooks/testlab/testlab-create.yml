@@ -1,0 +1,29 @@
+---
+# =============================================================================
+# testlab-create.yml — build (or resume building) the whole test lab
+# =============================================================================
+# One entry point for the lab. Each phase is a separate playbook, imported here
+# in order and tagged with its phase name, so you can run the lot or one phase:
+#
+#   cd automation/ansible
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml --tags sources
+#
+# Every phase is idempotent: re-running after a failure picks up where it
+# stopped. testlab-destroy.yml is the matching teardown.
+#
+# Phases are added here as they are built (see infrastructure/testlab/README.md):
+#   foundation   vCenter folders, tag and build media folder       (available)
+#   sources      check the ISO library on the datastore            (available)
+#   templates    Windows Server 2025 golden templates              (next step)
+#   identity     testlab.private forest                            (planned)
+#   ...
+# =============================================================================
+
+- name: Foundation
+  ansible.builtin.import_playbook: testlab-foundation.yml
+  tags: [foundation]
+
+- name: Sources
+  ansible.builtin.import_playbook: check-sources.yml
+  tags: [sources]

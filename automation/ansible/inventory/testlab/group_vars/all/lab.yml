@@ -1,0 +1,297 @@
+---
+# =============================================================================
+# inventory/testlab/group_vars/all/lab.yml — the single source of lab settings
+# =============================================================================
+# Every playbook and role in the test lab reads its settings from here. Nothing
+# else in the lab code hardcodes a name, address or file location.
+#
+# Style: one setting per line, with a comment above it saying what it is. No
+# nested settings, so any value can be overridden on its own. Lists of servers
+# live in CSV files next to this inventory, not in YAML.
+#
+# How the files in this folder fit together (Ansible loads them in alphabetical
+# order, and a later file overrides an earlier one):
+#
+#   bitwarden.yml  committed  reads passwords from Bitwarden Secrets Manager
+#   lab.yml        committed  documented defaults that work for most labs
+#   local.yml      ignored    YOUR real values: vCenter, datastores, secret IDs...
+#   vault.yml      ignored    optional: passwords in Ansible Vault instead
+#
+# Start by copying the template next to this file:
+#   cp local.yml.example local.yml   # then edit
+#
+# Secrets: every password below is read from a vault_lab_* variable.
+# bitwarden.yml defines those from Bitwarden; a vault.yml, if present, loads
+# last and overrides them. See infrastructure/testlab/docs/secrets.md.
+#
+# Values that identify your own network (vCenter, datastores, seed store, home
+# DNS servers) are placeholders here on purpose: set them in local.yml.
+# =============================================================================
+
+# ── Lab identity ──────────────────────────────────────────────────────────────
+
+# Short lab name, used for the vCenter tag and generated file names.
+lab_name: testlab
+
+# The lab's own Active Directory forest (never your home domain).
+lab_domain: testlab.private
+
+# NetBIOS name of the lab domain.
+lab_netbios: TESTLAB
+
+# ── Resource VLAN: shared services ────────────────────────────────────────────
+# Domain controllers, AAP, GitLab, the runner, WSUS and the binary repository.
+# Their names and addresses are in ../../resource-servers.csv.
+
+# VLAN ID.
+lab_resource_vlan_id: 8
+
+# vSphere port group for this VLAN (set your real name in local.yml).
+lab_resource_portgroup: VLAN8
+
+# Subnet, in CIDR form.
+lab_resource_network: 192.168.8.0/24
+
+# Prefix length of the subnet.
+lab_resource_prefix: 24
+
+# Default gateway (the lab router).
+lab_resource_gateway: 192.168.8.1
+
+# First address the lab may use on this VLAN.
+lab_resource_range_start: 192.168.8.190
+
+# Last address the lab may use on this VLAN.
+lab_resource_range_end: 192.168.8.199
+
+# ── Servers VLAN: everything deployed from a template ─────────────────────────
+
+# VLAN ID.
+lab_servers_vlan_id: 9
+
+# vSphere port group for this VLAN (set your real name in local.yml).
+lab_servers_portgroup: VLAN9
+
+# Subnet, in CIDR form.
+lab_servers_network: 192.168.9.0/24
+
+# Prefix length of the subnet.
+lab_servers_prefix: 24
+
+# Default gateway (the lab router).
+lab_servers_gateway: 192.168.9.1
+
+# First address the lab may use on this VLAN.
+lab_servers_range_start: 192.168.9.190
+
+# Last address the lab may use on this VLAN.
+lab_servers_range_end: 192.168.9.199
+
+# ── Servers ───────────────────────────────────────────────────────────────────
+
+# CSV listing the shared resource servers: name, address, OS and role.
+lab_resource_servers_csv: "{{ inventory_dir }}/resource-servers.csv"
+
+# ── DNS outside the lab ───────────────────────────────────────────────────────
+
+# DNS servers for names outside the lab. The lab DCs forward to these, and
+# template builds use them before the DCs exist. Placeholder (TEST-NET): set
+# your own in local.yml.
+lab_upstream_dns: [192.0.2.53]
+
+# ── vCenter ───────────────────────────────────────────────────────────────────
+
+# vCenter FQDN or IP (placeholder: set it in local.yml).
+lab_vcenter_server: vcenter.example.internal
+
+# Least-privilege vCenter account (see docs/phase-0-prerequisites.md).
+lab_vcenter_username: svc-testlab@vsphere.local
+
+# Its password, from the secret store.
+lab_vcenter_password: "{{ vault_lab_vcenter_password }}"
+
+# Check vCenter's certificate. Set false in local.yml only until the control
+# node trusts vCenter's CA.
+lab_vcenter_validate_certs: true
+
+# Datacenter that holds the lab.
+lab_vcenter_datacenter: Datacenter
+
+# Cluster the lab VMs run in (a standalone host sits in one too).
+lab_vcenter_cluster: Cluster
+
+# Datastore for lab VMs, templates and generated build media.
+lab_vcenter_datastore: datastore1
+
+# ── vCenter fence ─────────────────────────────────────────────────────────────
+# Everything the lab creates lives under one VM folder and carries one tag.
+# testlab-destroy.yml deletes ONLY objects that match both.
+
+# Top-level VM folder for the lab.
+lab_vcenter_folder: TestLab
+
+# Folders inside it: templates, template builds, shared services, servers.
+lab_vcenter_subfolders: [Templates, Build, Resources, Servers]
+
+# Tag category that marks lab-owned objects.
+lab_vcenter_tag_category: lab-managed
+
+# Tag that marks lab-owned objects.
+lab_vcenter_tag: "{{ lab_name }}"
+
+# Datastore folder for generated answer-file ISOs (lab-owned, removed on destroy).
+lab_build_media_folder: "{{ lab_name }}/build-media"
+
+# ── ISO library ───────────────────────────────────────────────────────────────
+# Installation ISOs live in an ISO folder on a vCenter datastore, uploaded once
+# by hand. The lab only reads them: destroy never deletes them.
+# See infrastructure/testlab/docs/source-files.md.
+
+# Datastore that holds the ISO folder.
+lab_iso_datastore: "{{ lab_vcenter_datastore }}"
+
+# Folder on that datastore.
+lab_iso_folder: ISO
+
+# Windows Server 2025 evaluation media.
+lab_iso_windows_server_2025: windows-server-2025-eval.iso
+
+# VMware Tools for Windows.
+lab_iso_vmware_tools_windows: vmware-tools-windows.iso
+
+# ── Seed store: master copies outside the lab ─────────────────────────────────
+# A NAS outside the lab holds the master copy of GPO backups, branding,
+# installers and scripts. The binary repository pulls from it over SFTP with a
+# read-only account. Placeholders: set your own in local.yml.
+
+# NAS host name or IP.
+lab_seed_host: nas.example.internal
+
+# SFTP port on the NAS.
+lab_seed_sftp_port: 22
+
+# Read-only account on the NAS.
+lab_seed_username: svc-testlab-seed
+
+# Its password, from the secret store.
+lab_seed_password: "{{ vault_lab_seed_password }}"
+
+# Folder that holds the seed tree, as the SFTP account sees it.
+lab_seed_root: /testlab-seed
+
+# Checksum manifest at the top of the seed tree.
+lab_seed_manifest: checksums.sha256
+
+# ── Binary repository: working copies inside the lab ──────────────────────────
+# FILE01 (see resource-servers.csv) serves files to builds over HTTPS only.
+# Ansible downloads with a read-only account and checks every SHA-256.
+
+# Host name of the binary repository server.
+lab_binary_repo_hostname: FILE01
+
+# Its DNS name inside the lab.
+lab_binary_repo_fqdn: "{{ lab_binary_repo_hostname | lower }}.{{ lab_domain }}"
+
+# Base URL that builds download from.
+lab_binary_repo_url: "https://{{ lab_binary_repo_fqdn }}"
+
+# Read-only lab account that builds download with.
+lab_binary_repo_username: svc-ansible
+
+# Its password, from the secret store.
+lab_binary_repo_password: "{{ vault_lab_binary_repo_password }}"
+
+# Installers for the package catalogue.
+lab_binary_repo_packages_path: /packages
+
+# CIS Level 1 and Level 2 GPO backups (private: never in git).
+lab_binary_repo_cis_gpo_path: /gpo/cis
+
+# Approved-deviations GPO backup.
+lab_binary_repo_deviations_gpo_path: /gpo/deviations
+
+# Branding images and logon banner text.
+lab_binary_repo_branding_path: /branding
+
+# Build scripts replicated from the team script repositories.
+lab_binary_repo_scripts_path: /scripts
+
+# Build evidence written by the verification tests (location still to agree).
+lab_binary_repo_evidence_path: /evidence
+
+# ── Windows baseline hardware (build layer 1) ─────────────────────────────────
+# Defaults for every Windows server. A CSV row can override any of them.
+
+# vCPUs.
+lab_windows_cpu: 1
+
+# Memory in MB.
+lab_windows_memory_mb: 8192
+
+# C: operating system disk, in GB.
+lab_windows_os_disk_gb: 100
+
+# D: applications and data disk, in GB.
+lab_windows_data_disk_gb: 20
+
+# Drive letter of the data disk.
+lab_windows_data_drive_letter: D
+
+# Volume label of the data disk.
+lab_windows_data_volume_label: "Apps & Data"
+
+# Drive letter of the DVD drive.
+lab_windows_dvd_drive_letter: Z
+
+# vSphere guest OS type. ESXi 8.0 U2 (VM hardware 21) has no Windows Server
+# 2025 entry, so Broadcom KB 371344 says to use Windows Server 2022:
+#   windows2019srvNext_64Guest  = Windows Server 2022
+#   windows2022srvNext_64Guest  = Windows Server 2025 (newer hosts only)
+lab_windows_guest_id: windows2019srvNext_64Guest
+
+# ── Windows locale ────────────────────────────────────────────────────────────
+
+# Keyboard layout.
+lab_windows_input_locale: en-GB
+
+# System locale.
+lab_windows_system_locale: en-GB
+
+# Display language (the evaluation media ships en-US only).
+lab_windows_ui_language: en-US
+
+# User locale: date, time and number formats.
+lab_windows_user_locale: en-GB
+
+# Time zone.
+lab_windows_timezone: GMT Standard Time
+
+# ── Windows golden templates (build layers 1 to 3) ────────────────────────────
+
+# Template name prefix: templates are named <prefix>-<edition>-<yyyymmdd-hhmm>.
+lab_template_prefix: tpl-win2025
+
+# How many templates of each edition to keep; older ones are deleted.
+lab_template_keep: 2
+
+# Install image for the Server Core template.
+lab_template_core_image_name: Windows Server 2025 Standard Evaluation
+
+# Install image for the Desktop Experience template.
+lab_template_desktop_image_name: Windows Server 2025 Standard Evaluation (Desktop Experience)
+
+# Port group for template builds.
+lab_template_build_portgroup: "{{ lab_servers_portgroup }}"
+
+# Fixed address for template builds (the lab has no DHCP).
+lab_template_build_ip: 192.168.9.199
+
+# Name prefix of build VMs.
+lab_template_build_vm_prefix: build-win2025
+
+# Seconds to wait for the unattended install and first boot.
+lab_template_build_boot_wait_seconds: 3600
+
+# Built-in Administrator password inside templates during a build. Every
+# deployed server gets a new one from its customisation spec.
+lab_template_admin_password: "{{ vault_lab_template_admin_password }}"

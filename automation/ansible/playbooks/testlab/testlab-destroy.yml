@@ -1,0 +1,165 @@
+---
+# =============================================================================
+# testlab-destroy.yml — remove the test lab, and nothing else
+# =============================================================================
+# Deletes only what the lab automation created:
+#
+#   - VMs and templates that are inside the TestLab VM folder AND carry the
+#     testlab tag. Anything in the folder without the tag is reported and left
+#     alone, and the folders are then kept so it is not orphaned.
+#   - Generated answer-file ISOs in the build media folder on the datastore
+#     (the empty folder itself stays: vSphere cannot delete datastore folders
+#     through this API, and an empty folder costs nothing).
+#   - The empty TestLab folders, then the tag and tag category.
+#
+# It never touches the ISO library, the seed store, the binary repository's
+# source files, git, or anything outside the TestLab folder.
+#
+# Preview first (nothing is changed in check mode):
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
+#     -e confirm_destroy=testlab.private --check
+#
+# Then destroy:
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
+#     -e confirm_destroy=testlab.private
+#
+# Later steps add their own clean-up here (for example removing the LAB_
+# firewall objects on the router) as those steps are built.
+# =============================================================================
+
+- name: Destroy the test lab
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+
+  vars:
+    lab_folder_path: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_vcenter_folder }}"
+
+  tasks:
+    - name: Require the lab domain as confirmation
+      ansible.builtin.assert:
+        that: (confirm_destroy | default('')) == lab_domain
+        fail_msg: >-
+          This deletes the whole {{ lab_domain }} lab. Re-run with
+          -e confirm_destroy={{ lab_domain }} (add --check to preview first).
+        quiet: true
+
+    # ── Find what the lab owns ──────────────────────────────────────────────
+    - name: List VMs and templates in the lab folder
+      community.vmware.vmware_vm_info:
+        folder: "{{ lab_folder_path }}"
+        vm_type: all
+        show_tag: true
+      register: lab_destroy_inventory
+      # A missing folder means there is nothing left to destroy. The next task
+      # turns any other failure into a clear error.
+      failed_when: false
+
+    - name: Stop if vCenter could not be read
+      ansible.builtin.assert:
+        # Success returns a VM list; "folder not found" is the only acceptable failure.
+        that: >-
+          lab_destroy_inventory.virtual_machines is defined
+          or 'Failed to find folder' in (lab_destroy_inventory.msg | default(''))
+        fail_msg: >-
+          Could not list the lab folder in vCenter {{ lab_vcenter_server }}
+          (check the address, credentials and certificate settings):
+          {{ lab_destroy_inventory.msg | default('no details returned') }}
+        quiet: true
+
+    - name: Split them into lab-owned (tagged) and other (untagged)
+      ansible.builtin.set_fact:
+        lab_destroy_owned: "{{ lab_destroy_owned | default([]) + [item] if lab_vm_is_owned else lab_destroy_owned | default([]) }}"
+        lab_destroy_others: "{{ lab_destroy_others | default([]) + [item] if not lab_vm_is_owned else lab_destroy_others | default([]) }}"
+      vars:
+        lab_vm_is_owned: >-
+          {{ item.tags | default([])
+             | selectattr('category_name', 'equalto', lab_vcenter_tag_category)
+             | selectattr('name', 'equalto', lab_vcenter_tag)
+             | list | length > 0 }}
+      loop: "{{ lab_destroy_inventory.virtual_machines | default([]) }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Show what will be removed
+      ansible.builtin.debug:
+        msg:
+          - "Will delete {{ lab_destroy_owned | default([]) | length }} lab VM(s)/template(s):"
+          - "{{ lab_destroy_owned | default([]) | map(attribute='guest_name') | list }}"
+          - "Will leave {{ lab_destroy_others | default([]) | length }} untagged object(s) alone:"
+          - "{{ lab_destroy_others | default([]) | map(attribute='guest_name') | list }}"
+          - "The ISO library is never touched."
+
+    # ── Delete ──────────────────────────────────────────────────────────────
+    - name: Delete lab VMs and templates (powering off first)
+      vmware.vmware.vm:
+        moid: "{{ item.moid }}"
+        allow_power_cycling: true
+        state: absent
+      loop: "{{ lab_destroy_owned | default([]) }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Delete generated build media from the datastore
+      community.vmware.vsphere_file:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        path: "{{ lab_build_media_folder }}/{{ lab_template_build_vm_prefix }}-{{ item }}.iso"
+        state: absent
+        timeout: 60
+      # One answer-file ISO per template edition.
+      loop: [core, desktop]
+
+    # ── Remove the fence, only if nothing else is inside it ─────────────────
+    - name: Remove the lab folders and tag
+      when: lab_destroy_others | default([]) | length == 0
+      block:
+        - name: Remove the lab VM subfolders
+          vmware.vmware.folder:
+            datacenter: "{{ lab_vcenter_datacenter }}"
+            folder_type: vm
+            relative_path: "{{ lab_vcenter_folder }}/{{ item }}"
+            # Never remove VM data from here: the folders are empty by now, and
+            # if they were not, keeping the data is the safe failure.
+            remove_vm_data: false
+            state: absent
+          loop: "{{ lab_vcenter_subfolders }}"
+
+        - name: Remove the lab VM folder
+          vmware.vmware.folder:
+            datacenter: "{{ lab_vcenter_datacenter }}"
+            folder_type: vm
+            relative_path: "{{ lab_vcenter_folder }}"
+            remove_vm_data: false
+            state: absent
+
+        - name: Remove the lab tag
+          vmware.vmware.tags:
+            tags:
+              - name: "{{ lab_vcenter_tag }}"
+                category_name: "{{ lab_vcenter_tag_category }}"
+            state: absent
+
+        - name: Remove the lab tag category
+          vmware.vmware.tag_categories:
+            tag_categories:
+              - name: "{{ lab_vcenter_tag_category }}"
+            state: absent
+
+    - name: Explain why the folders were kept
+      ansible.builtin.debug:
+        msg: >-
+          Kept the {{ lab_vcenter_folder }} folders and the tag because untagged
+          objects are still inside: {{ lab_destroy_others | map(attribute='guest_name') | join(', ') }}.
+          Move or delete them, then run this playbook again.
+      when: lab_destroy_others | default([]) | length > 0

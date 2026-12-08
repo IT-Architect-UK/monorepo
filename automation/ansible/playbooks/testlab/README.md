@@ -1,0 +1,24 @@
+# Test lab playbooks
+
+Playbooks that create, check and destroy the personal test lab. The lab's own
+README, [infrastructure/testlab/README.md](../../../../infrastructure/testlab/README.md),
+explains the design, the phases and the one-time setup.
+
+Run everything from `automation/ansible` with the lab inventory:
+
+```bash
+ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
+```
+
+| Playbook | What it does |
+|----------|--------------|
+| `testlab-create.yml` | Runs every phase in order (tagged by phase, idempotent) |
+| `testlab-destroy.yml` | Removes lab VMs, templates, build media, folders and tag (never the ISO library). Needs `-e confirm_destroy=testlab.private`; use `--check` to preview |
+| `testlab-foundation.yml` | vCenter folders, the `testlab` tag, the build media folder |
+| `check-sources.yml` | Checks every ISO the lab needs is in the ISO library on the datastore |
+
+All settings come from `inventory/testlab/group_vars/all/lab.yml`, overridden
+by your git-ignored `local.yml`. Passwords come from Bitwarden Secrets Manager
+(`infrastructure/testlab/docs/secrets.md`); set `BWS_ACCESS_TOKEN` before
+running anything. Each playbook starts with the `lab_preflight` role, which
+stops with instructions if something is missing.

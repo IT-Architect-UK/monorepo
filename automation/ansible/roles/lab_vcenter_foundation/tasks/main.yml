@@ -1,0 +1,64 @@
+---
+# =============================================================================
+# roles/lab_vcenter_foundation — the vCenter objects every other lab step uses
+# =============================================================================
+# Creates, idempotently:
+#   - the lab VM folder and its subfolders   (e.g. /Datacenter/vm/TestLab/Templates)
+#   - the tag category and tag that mark lab objects
+#   - the datastore folder for generated build media
+#
+# These are the "fence" around the lab: testlab-destroy.yml removes only
+# objects inside the folder that also carry the tag.
+# Runs on the control node; needs pyvmomi and vcf-sdk (control-node-requirements.txt).
+# =============================================================================
+
+- name: Create the lab VM folder
+  vmware.vmware.folder:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    folder_type: vm
+    relative_path: "{{ lab_vcenter_folder }}"
+    state: present
+
+- name: Create the lab VM subfolders
+  vmware.vmware.folder:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    folder_type: vm
+    relative_path: "{{ lab_vcenter_folder }}/{{ item }}"
+    state: present
+  loop: "{{ lab_vcenter_subfolders }}"
+
+- name: Create the tag category for lab objects
+  vmware.vmware.tag_categories:
+    tag_categories:
+      - name: "{{ lab_vcenter_tag_category }}"
+        description: Objects created and owned by the test lab automation
+        cardinality: MULTIPLE
+        associable_types:
+          - VirtualMachine
+          - Folder
+    state: present
+
+- name: Create the lab tag
+  vmware.vmware.tags:
+    tags:
+      - name: "{{ lab_vcenter_tag }}"
+        category_name: "{{ lab_vcenter_tag_category }}"
+        description: "Created by the {{ lab_name }} automation. testlab-destroy.yml removes tagged objects."
+    state: present
+
+- name: Tag the lab VM folder
+  vmware.vmware.tag_associations:
+    object_type: Folder
+    object_name: "{{ lab_vcenter_folder }}"
+    tags:
+      - name: "{{ lab_vcenter_tag }}"
+        category_name: "{{ lab_vcenter_tag_category }}"
+    state: present
+
+- name: Create the datastore folder for build media
+  community.vmware.vsphere_file:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    datastore: "{{ lab_vcenter_datastore }}"
+    path: "{{ lab_build_media_folder }}"
+    state: directory
+    timeout: 60

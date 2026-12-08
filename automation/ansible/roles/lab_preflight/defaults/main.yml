@@ -1,0 +1,11 @@
+---
+# =============================================================================
+# roles/lab_preflight — defaults
+# =============================================================================
+
+# Stop early if lab settings still hold the example placeholders. Turn off only
+# for a syntax check or a CI dry run.
+lab_preflight_enabled: true
+
+# The all-zero UUID used as a placeholder for Bitwarden secret IDs.
+lab_preflight_placeholder_id: 00000000-0000-0000-0000-000000000000

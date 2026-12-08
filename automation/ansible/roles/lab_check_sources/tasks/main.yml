@@ -1,0 +1,89 @@
+---
+# =============================================================================
+# roles/lab_check_sources — check the ISO library before anything uses it
+# =============================================================================
+# Installation ISOs are uploaded once, by hand, to an ISO folder on a vCenter
+# datastore ([lab_iso_datastore] lab_iso_folder/). The lab only ever reads
+# them. This role checks each ISO the lab needs is there and not empty, and
+# stops with upload instructions if one is missing, so a template build never
+# starts without its media.
+#
+# The seed store (GPOs, branding, packages, scripts) is checked by the step
+# that builds the binary repository, because that is what pulls from it.
+# =============================================================================
+
+- name: Open the ISO folder through vCenter's datastore browser
+  ansible.builtin.uri:
+    url: >-
+      https://{{ lab_vcenter_server }}/folder/{{ lab_iso_folder | urlencode }}?dcPath={{
+      lab_vcenter_datacenter | urlencode }}&dsName={{ lab_iso_datastore | urlencode }}
+    method: GET
+    url_username: "{{ lab_vcenter_username }}"
+    url_password: "{{ lab_vcenter_password }}"
+    force_basic_auth: true
+    validate_certs: "{{ lab_vcenter_validate_certs }}"
+    return_content: false
+    timeout: 60
+  register: lab_check_sources_folder
+  # The next task explains any failure. (vsphere_file below reports a missing
+  # file well, but not a wrong address, password or datastore name.)
+  failed_when: false
+
+- name: Stop if the ISO folder cannot be opened
+  ansible.builtin.assert:
+    that: lab_check_sources_folder_status == 200
+    fail_msg: >-
+      {{ lab_check_sources_folder_errors[lab_check_sources_folder_status]
+         | default(lab_check_sources_folder_errors['other']) }}
+    quiet: true
+  vars:
+    lab_check_sources_folder_status: "{{ lab_check_sources_folder.status | default(-1) | int }}"
+    lab_check_sources_folder_refused: >-
+      vCenter {{ lab_vcenter_server }} refused {{ lab_vcenter_username }}: check
+      the password and that its role includes Datastore > Browse datastore.
+    # One message per HTTP status; "other" covers connection and certificate errors.
+    lab_check_sources_folder_errors:
+      401: "{{ lab_check_sources_folder_refused }}"
+      403: "{{ lab_check_sources_folder_refused }}"
+      404: >-
+        [{{ lab_iso_datastore }}] {{ lab_iso_folder }}/ was not found in datacenter
+        {{ lab_vcenter_datacenter }}: check lab_vcenter_datacenter,
+        lab_iso_datastore and lab_iso_folder in local.yml, and that the folder exists.
+      other: >-
+        Could not reach vCenter {{ lab_vcenter_server }} (check the address and,
+        if it is a certificate error, phase-0-prerequisites.md section 1.3):
+        {{ lab_check_sources_folder.msg | default('no details returned') }}
+
+- name: Look up each ISO in the ISO library
+  community.vmware.vsphere_file:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    datastore: "{{ lab_iso_datastore }}"
+    path: "{{ lab_iso_folder }}/{{ item }}"
+    state: file
+    timeout: 60
+  loop: "{{ lab_check_sources_isos }}"
+  register: lab_check_sources_isos_found
+  # state=file fails when a file is absent; the next task reports that with
+  # upload instructions. Anything else is unexpected after the check above.
+  failed_when: >-
+    lab_check_sources_isos_found.failed | default(false)
+    and 'is absent' not in (lab_check_sources_isos_found.msg | default(''))
+
+- name: Stop if an ISO is missing or empty
+  ansible.builtin.assert:
+    that: (item.size | default(0) | int) > 0
+    fail_msg: >-
+      {{ item.item }} is missing or empty in [{{ lab_iso_datastore }}]
+      {{ lab_iso_folder }}/. Upload it as described in
+      infrastructure/testlab/docs/source-files.md, or set its file name in
+      local.yml if yours is named differently.
+    quiet: true
+  loop: "{{ lab_check_sources_isos_found.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Report the ISO library
+  ansible.builtin.debug:
+    msg: >-
+      All {{ lab_check_sources_isos | length }} ISO(s) found in
+      [{{ lab_iso_datastore }}] {{ lab_iso_folder }}/.

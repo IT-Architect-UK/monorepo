@@ -1,0 +1,160 @@
+# Source files: where they live and how to stage them
+
+The test lab is built to be destroyed and recreated at will. Anything that has
+to survive a rebuild, or that cannot be downloaded at build time, therefore
+lives **outside** the lab, in one of two places:
+
+| Files | Master copy | Why there |
+|-------|-------------|-----------|
+| Installation ISOs | The **ISO library**: an ISO folder on a vCenter datastore | vSphere mounts ISOs straight from a datastore, so no copy is needed |
+| GPO backups, branding, installers, scripts | The **seed store**: a folder on a NAS, read over SFTP | Survives a destroy, and is easy to update from any machine |
+
+```
+  ISO library                               seed store (NAS, outside the lab)
+  [datastore] ISO/                          /testlab-seed/
+  uploaded once, by hand                    updated by you, read-only to the lab
+        │                                          │
+        │ mounted by template builds               │ SFTP, read-only account,
+        │                                          │ every file checked against
+        ▼                                          ▼ checksums.sha256
+  Windows template builds                   binary repository (FILE01, inside the lab)
+                                            HTTPS only, read-only account for builds
+                                                   │
+                                                   ▼ HTTPS download + SHA-256 check
+                                            servers being built
+```
+
+Nothing licensed or private is ever committed to git. The repository holds only
+the code, and the variables that say where things are. All of them are in
+`automation/ansible/inventory/testlab/group_vars/all/lab.yml`; set your own
+values in `local.yml` next to it.
+
+## 1. The ISO library
+
+A folder on a vCenter datastore that holds installation media. The lab only
+reads it: neither create nor destroy ever copies or deletes an ISO.
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `lab_iso_datastore` | the lab datastore | Datastore that holds the folder |
+| `lab_iso_folder` | `ISO` | Folder on that datastore |
+| `lab_iso_windows_server_2025` | `windows-server-2025-eval.iso` | File name of the Windows media |
+| `lab_iso_vmware_tools_windows` | `vmware-tools-windows.iso` | File name of VMware Tools |
+
+### Getting the files
+
+| File | Where it comes from |
+|------|--------------------|
+| Windows Server 2025 | [Microsoft Evaluation Center](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025) |
+| VMware Tools for Windows | The VMware Tools ISO from the Broadcom support portal, or the `windows.iso` bundled on your ESXi host (`find / -name windows.iso` in the ESXi shell finds it) |
+
+Either rename each file to the default name, or set its real name in
+`local.yml`.
+
+### Uploading
+
+1. Check the download before uploading it. On Windows,
+   `Get-FileHash .\<file>.iso -Algorithm SHA256`; on Linux,
+   `sha256sum <file>.iso`. Compare the result with the hash on the download
+   page.
+2. In the vSphere Client, open **Storage**, select the datastore, open
+   **Files**, create the folder if needed, and use **Upload Files**.
+3. Check it from the control node:
+
+   ```bash
+   cd automation/ansible
+   ansible-playbook -i inventory/testlab playbooks/testlab/check-sources.yml
+   ```
+
+## 2. The seed store
+
+A shared folder on a NAS that is always on and is **not** part of the lab. You
+update it from your own machine; the lab reads it over **SFTP** with a
+read-only account. The binary repository (section 3) pulls from it, checking
+every file against the manifest.
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `lab_seed_host` | placeholder | NAS host name or IP |
+| `lab_seed_sftp_port` | `22` | SFTP port |
+| `lab_seed_username` | `svc-testlab-seed` | Read-only account |
+| `lab_seed_password` | from Bitwarden | Its password |
+| `lab_seed_root` | `/testlab-seed` | The seed folder, as the SFTP account sees it |
+| `lab_seed_manifest` | `checksums.sha256` | Manifest at the top of the seed folder |
+
+### Layout
+
+```
+testlab-seed/
+  gpo/
+    cis/                             CIS Level 1 and Level 2 GPO backups (from your CIS membership)
+    deviations/                      Approved-deviations GPO backup
+  branding/                          Wallpaper, lock screen image, logon banner text
+  packages/
+    <vendor>/<product>/<version>/    Installers for the package catalogue
+  scripts/                           Build scripts from the team script repositories
+  checksums.sha256                   One line per file: "<sha256>  <relative/path>"
+```
+
+The folders are filled in when the steps that use them are built, and the
+README for each of those steps says exactly which files go where. CIS terms do
+not allow the CIS GPO backups to be published, so they live only here and in
+the binary repository, never in git or in chat.
+
+### The checksum manifest
+
+Every file must be listed in `checksums.sha256`, and every copy made from the
+seed store is checked against it. A missing, truncated or replaced file stops
+the copy with a message naming the file. Regenerate the manifest whenever you
+add or replace a file. Both scripts write the same format:
+
+```powershell
+# On a Windows machine with the seed folder mapped or reachable
+infrastructure\testlab\scripts\New-SeedManifest.ps1 -Path \\<nas>\testlab-seed
+```
+
+```bash
+# On a Linux machine with the seed folder mounted
+infrastructure/testlab/scripts/new-seed-manifest.sh /mnt/testlab-seed
+```
+
+### Access
+
+| Who | Access | Why |
+|-----|--------|-----|
+| You (or a lab admins group) | Read/write | To add and replace files |
+| `svc-testlab-seed` | **Read only**, SFTP only | Used by the binary repository to pull files in |
+| Everyone else | None | |
+
+On a Synology NAS, for example:
+
+1. **Control Panel › File Services › FTP › SFTP**: enable the SFTP service.
+2. **Control Panel › User & Group**: create `svc-testlab-seed` with a long
+   random password, and save it in Bitwarden as `seed-sftp-password`
+   ([secrets.md](secrets.md)).
+3. On the user's **Permissions** tab, give it **Read only** on the
+   `testlab-seed` shared folder and **No access** on every other folder.
+4. On the user's **Applications** tab, allow **SFTP** and deny everything else.
+5. Test it from any machine: `sftp svc-testlab-seed@<nas>` then
+   `ls /testlab-seed`.
+
+The network step adds a `LAB_` firewall rule that allows SFTP (TCP 22) from
+the binary repository server to the NAS and nothing else.
+
+## 3. Working copies inside the lab
+
+These are rebuilt by `testlab-create.yml` every time, so they never need
+backing up.
+
+| What | Location | Variables | Filled by |
+|------|----------|-----------|-----------|
+| Answer-file ISOs | `[<lab datastore>] testlab/build-media/` | `lab_build_media_folder` | The template build step |
+| GPO backups, branding, packages, scripts | The binary repository, `https://file01.testlab.private` | `lab_binary_repo_url` and the `lab_binary_repo_*_path` folders | The binary repository step, from the seed store |
+| Build evidence | The binary repository, `/evidence` (to be agreed) | `lab_binary_repo_evidence_path` | Build verification tests |
+
+The **binary repository** is FILE01, a small RHEL 9 server on the resource
+VLAN. It serves files over **HTTPS only** (TLS 1.2 or 1.3, with a certificate
+from the lab), signs users in against the lab domain and sets permissions per
+folder. Builds download from it with the read-only `lab_binary_repo_username`
+account and check each file's SHA-256 before using it. Its own README, added
+with that step, covers setting it up.

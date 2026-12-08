@@ -1,0 +1,11 @@
+---
+# =============================================================================
+# roles/lab_check_sources — defaults
+# =============================================================================
+# File names and locations come from inventory/testlab/group_vars/all/lab.yml.
+
+# ISOs the lab needs in the ISO library. Add a line here when a later step
+# needs another ISO, and define its file name in lab.yml.
+lab_check_sources_isos:
+  - "{{ lab_iso_windows_server_2025 }}"
+  - "{{ lab_iso_vmware_tools_windows }}"

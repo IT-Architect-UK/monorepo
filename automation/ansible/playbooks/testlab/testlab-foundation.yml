@@ -1,0 +1,27 @@
+---
+# =============================================================================
+# testlab-foundation.yml — vCenter folders, tag and build media folder
+# =============================================================================
+# Creates the objects that fence the lab in: the TestLab VM folder tree, the
+# "testlab" tag and the datastore folder for build media. Safe to run
+# any number of times. Usually run through testlab-create.yml.
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-foundation.yml
+# =============================================================================
+
+- name: Prepare vCenter for the lab
+  hosts: localhost
+  gather_facts: false
+
+  # One place for the vCenter connection, so no task repeats it.
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+    - role: lab_vcenter_foundation

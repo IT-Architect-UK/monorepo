@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# check-sources.yml — check the ISO library before anything uses it
+# =============================================================================
+# Confirms every ISO the lab needs is in the ISO folder on the vCenter
+# datastore, and stops with upload instructions if one is missing. Reads only:
+# it never copies or deletes an ISO. Usually run through testlab-create.yml.
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/check-sources.yml
+# =============================================================================
+
+- name: Check lab source files
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+    - role: lab_check_sources

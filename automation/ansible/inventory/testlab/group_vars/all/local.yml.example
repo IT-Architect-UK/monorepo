@@ -1,0 +1,76 @@
+---
+# =============================================================================
+# local.yml.example — your real lab values (copy to local.yml, which git ignores)
+# =============================================================================
+#   cp local.yml.example local.yml
+#
+# local.yml loads after lab.yml, so anything set here wins. Only set what
+# differs from lab.yml. Nothing in this file is a secret: passwords live in
+# Bitwarden (bitwarden.yml) or vault.yml. It stays out of git because it
+# describes your own network.
+# =============================================================================
+
+# ── vCenter ───────────────────────────────────────────────────────────────────
+
+# vCenter FQDN or IP.
+lab_vcenter_server: vcenter.home.example
+
+# Datacenter that holds the lab.
+lab_vcenter_datacenter: Datacenter
+
+# Cluster the lab VMs run in.
+lab_vcenter_cluster: Cluster
+
+# Datastore for lab VMs, templates and build media.
+lab_vcenter_datastore: datastore1
+
+# Uncomment only until the control node trusts vCenter's CA.
+# lab_vcenter_validate_certs: false
+
+# ── Port groups ───────────────────────────────────────────────────────────────
+
+# Port group for VLAN 8 (shared resources).
+lab_resource_portgroup: VLAN8-Resource
+
+# Port group for VLAN 9 (deployed servers).
+lab_servers_portgroup: VLAN9-Servers
+
+# ── ISO library ───────────────────────────────────────────────────────────────
+
+# Datastore that holds your ISO folder, if not the lab datastore.
+lab_iso_datastore: datastore1
+
+# ISO folder on that datastore.
+lab_iso_folder: ISO
+
+# ── DNS outside the lab ───────────────────────────────────────────────────────
+
+# Your home DNS servers.
+lab_upstream_dns: [192.168.1.53]
+
+# ── Bitwarden secret IDs ──────────────────────────────────────────────────────
+# Copy each ID from Secrets Manager (open the secret; the ID is shown under its
+# name). Not needed if you use vault.yml instead.
+
+# vCenter account password.
+lab_bws_vcenter_password_id: 00000000-0000-0000-0000-000000000000
+
+# Template build Administrator password.
+lab_bws_template_admin_password_id: 00000000-0000-0000-0000-000000000000
+
+# Seed store SFTP password.
+lab_bws_seed_password_id: 00000000-0000-0000-0000-000000000000
+
+# Binary repository download account password.
+lab_bws_binary_repo_password_id: 00000000-0000-0000-0000-000000000000
+
+# Uncomment if your Bitwarden account is in the EU region.
+# lab_bws_base_url: https://vault.bitwarden.eu
+
+# ── Seed store ────────────────────────────────────────────────────────────────
+
+# NAS host name or IP.
+lab_seed_host: nas.home.example
+
+# Seed folder as the SFTP account sees it.
+lab_seed_root: /testlab-seed

@@ -1,0 +1,28 @@
+---
+# =============================================================================
+# vault.yml.example — lab secrets (copy to vault.yml, which git ignores)
+# =============================================================================
+# The ALTERNATIVE to Bitwarden (bitwarden.yml). Use one or the other: when
+# vault.yml exists it loads last and its values win.
+#
+#   cp vault.yml.example vault.yml
+#   # edit the values, then encrypt the file:
+#   ansible-vault encrypt vault.yml
+#
+# Add --ask-vault-pass to every playbook command (or --vault-password-file pointing at a
+# file outside the repo). In AAP these become credentials instead.
+#
+# lab.yml reads every password from these vault_lab_* names.
+# =============================================================================
+
+# vCenter account from the Phase 0 checklist.
+vault_lab_vcenter_password: "change-me"
+
+# Built-in Administrator inside golden templates during a build (12+ characters).
+vault_lab_template_admin_password: "change-me-to-12+-chars"
+
+# Read-only SFTP account on the seed store NAS.
+vault_lab_seed_password: "change-me"
+
+# Read-only lab account that downloads from the binary repository.
+vault_lab_binary_repo_password: "change-me"

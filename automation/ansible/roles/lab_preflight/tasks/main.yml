@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# roles/lab_preflight — fail fast, with a message that says what to fix
+# =============================================================================
+# Runs first in every lab playbook, before anything touches vCenter. Checks
+# that local.yml has replaced the placeholders, and that the lab passwords
+# can be read from Bitwarden (or from vault.yml, if you use that instead).
+# =============================================================================
+
+- name: Run the preflight checks
+  when: lab_preflight_enabled | bool
+  block:
+    - name: Check local.yml has replaced the placeholders
+      ansible.builtin.assert:
+        that:
+          - "'example' not in lab_vcenter_server"
+        fail_msg: >-
+          lab_vcenter_server still holds the example placeholder from lab.yml.
+          Copy inventory/testlab/group_vars/all/local.yml.example to local.yml
+          and set your real values. See
+          infrastructure/testlab/docs/phase-0-prerequisites.md.
+        quiet: true
+
+    - name: Look for a vault.yml (the alternative to Bitwarden)
+      ansible.builtin.stat:
+        path: "{{ inventory_dir }}/group_vars/all/vault.yml"
+      register: lab_preflight_vault_file
+
+    - name: Check Bitwarden is set up
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'BWS_ACCESS_TOKEN') | length > 0
+          - lab_bws_vcenter_password_id | default(lab_preflight_placeholder_id) != lab_preflight_placeholder_id
+        fail_msg: >-
+          Lab passwords come from Bitwarden Secrets Manager, but either the
+          BWS_ACCESS_TOKEN environment variable is empty or the lab_bws_*_id
+          secret IDs are not set in local.yml. See
+          infrastructure/testlab/docs/secrets.md.
+        quiet: true
+      when: not lab_preflight_vault_file.stat.exists
+
+    - name: Check the vCenter password can be read
+      ansible.builtin.assert:
+        that: vault_lab_vcenter_password | length > 0
+        fail_msg: >-
+          The vCenter password is empty. Set it in Bitwarden (or vault.yml).
+        quiet: true
+      no_log: true

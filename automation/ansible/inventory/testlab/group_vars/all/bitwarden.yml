@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# inventory/testlab/group_vars/all/bitwarden.yml — secrets from Bitwarden
+# =============================================================================
+# Reads each lab password from Bitwarden Secrets Manager at run time, so no
+# password is ever stored on disk or in git. Setup, and how to limit, rotate
+# and revoke access: infrastructure/testlab/docs/secrets.md.
+#
+# The control node needs:
+#   - the bitwarden.secrets collection (automation/ansible/requirements.yml)
+#   - the bitwarden-sdk Python package (control-node-requirements.txt)
+#   - a machine account access token in the BWS_ACCESS_TOKEN environment variable
+#   - the secret IDs, set in local.yml (see local.yml.example)
+#
+# Prefer Ansible Vault? Create vault.yml from vault.yml.example. It loads after
+# this file, so its values win and Bitwarden is never called.
+# =============================================================================
+
+# Bitwarden region: https://vault.bitwarden.com (US) or https://vault.bitwarden.eu (EU).
+lab_bws_base_url: https://vault.bitwarden.com
+
+# vCenter account password.
+vault_lab_vcenter_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_vcenter_password_id, base_url=lab_bws_base_url) }}"
+
+# Built-in Administrator password inside templates during a build.
+vault_lab_template_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_template_admin_password_id, base_url=lab_bws_base_url) }}"
+
+# Read-only SFTP account on the seed store NAS.
+vault_lab_seed_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_seed_password_id, base_url=lab_bws_base_url) }}"
+
+# Read-only account that downloads from the binary repository.
+vault_lab_binary_repo_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_binary_repo_password_id, base_url=lab_bws_base_url) }}"

@@ -21,3 +21,13 @@ collections:
   # Used by playbooks/distribute-ssh-key.yml (authorized_key lives here,
   # not in ansible-core).
   - name: ansible.posix
+
+  # ── Test lab (infrastructure/testlab) ─────────────────────────────────────
+  # vSphere: folders, tags, VMs and templates (vmware.vmware), plus datastore
+  # file transfer and VM inventory (community.vmware). Their Python
+  # dependencies are in infrastructure/testlab/control-node-requirements.txt.
+  - name: vmware.vmware
+  - name: community.vmware
+  # Lab passwords from Bitwarden Secrets Manager (inventory/testlab/group_vars/all/bitwarden.yml).
+  # Needs the bitwarden-sdk Python package.
+  - name: bitwarden.secrets
