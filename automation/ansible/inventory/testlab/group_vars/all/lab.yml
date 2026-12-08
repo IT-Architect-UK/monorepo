@@ -41,7 +41,7 @@ lab_netbios: TESTLAB
 
 # ── Resource VLAN: shared services ────────────────────────────────────────────
 # Domain controllers, AAP, GitLab, the runner, WSUS and the binary repository.
-# Their names and addresses are in ../../resource-servers.csv.
+# Their names and addresses are in infrastructure/testlab/data/resource-servers.csv.
 
 # VLAN ID.
 lab_resource_vlan_id: 8
@@ -87,10 +87,15 @@ lab_servers_range_start: 192.168.9.190
 # Last address the lab may use on this VLAN.
 lab_servers_range_end: 192.168.9.199
 
-# ── Servers ───────────────────────────────────────────────────────────────────
+# ── Lab data ──────────────────────────────────────────────────────────────────
+# CSV files live outside the inventory folder, because Ansible would try to
+# read any file inside it as an inventory source.
+
+# Folder that holds the lab's CSV files (infrastructure/testlab/data).
+lab_data_dir: "{{ (inventory_dir ~ '/../../../../infrastructure/testlab/data') | realpath }}"
 
 # CSV listing the shared resource servers: name, address, OS and role.
-lab_resource_servers_csv: "{{ inventory_dir }}/resource-servers.csv"
+lab_resource_servers_csv: "{{ lab_data_dir }}/resource-servers.csv"
 
 # ── DNS outside the lab ───────────────────────────────────────────────────────
 

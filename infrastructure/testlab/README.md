@@ -22,7 +22,7 @@ is ever stored in this repository.
 | Passwords | Bitwarden Secrets Manager, read at run time: [docs/secrets.md](docs/secrets.md) |
 | Playbooks | `automation/ansible/playbooks/testlab/` |
 | Roles | `automation/ansible/roles/lab_*` |
-| Shared server names and addresses | `automation/ansible/inventory/testlab/resource-servers.csv` |
+| Shared server names and addresses | `infrastructure/testlab/data/resource-servers.csv` |
 | Source files (ISOs, GPOs, installers) | The ISO library and the seed store, outside the lab: [docs/source-files.md](docs/source-files.md) |
 | One-time setup | [docs/phase-0-prerequisites.md](docs/phase-0-prerequisites.md) |
 
