@@ -39,6 +39,17 @@
         quiet: true
       when: not lab_preflight_vault_file.stat.exists
 
+    - name: Check this playbook's own secret IDs are set
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.vars', item, default=lab_preflight_placeholder_id) != lab_preflight_placeholder_id
+        fail_msg: >-
+          {{ item }} is not set in local.yml. Create the secret in Bitwarden
+          (infrastructure/testlab/docs/secrets.md lists them) and paste its ID
+          there, or run infrastructure/testlab/lab.sh, which asks for it.
+        quiet: true
+      loop: "{{ lab_preflight_required_secret_ids }}"
+      when: not lab_preflight_vault_file.stat.exists
+
     - name: Check the vCenter password can be read
       ansible.builtin.assert:
         that: vault_lab_vcenter_password | length > 0

@@ -1,0 +1,129 @@
+---
+# =============================================================================
+# roles/lab_ad — objects.yml: OUs, groups and accounts from CSV files
+# =============================================================================
+# Reads infrastructure/testlab/data/ad-ous.csv, ad-groups.csv and ad-users.csv
+# and makes Active Directory match them. Adding a row and re-running is all a
+# change needs. Rows are only ever added or updated here, never deleted, so a
+# row removed from a CSV leaves its object in place.
+#
+# Accounts get their password from the secret store. One whose secret is not
+# set yet is created disabled with a long random password, and enabled with
+# the real password on the first run after the secret is added.
+# =============================================================================
+
+- name: Read the OU, group and account lists
+  ansible.builtin.set_fact:
+    lab_ad_domain_dn: "{{ lab_domain | lab_ad_domain_dn }}"
+    lab_ad_ous: "{{ lookup('ansible.builtin.file', lab_ad_ous_csv) | community.general.from_csv }}"
+    lab_ad_groups: "{{ lookup('ansible.builtin.file', lab_ad_groups_csv) | community.general.from_csv }}"
+    lab_ad_users: "{{ lookup('ansible.builtin.file', lab_ad_users_csv) | community.general.from_csv }}"
+
+# ── OUs ─────────────────────────────────────────────────────────────────────
+# The CSV lists parents before children, so one pass creates the whole tree.
+- name: Create the OUs
+  microsoft.ad.ou:
+    name: "{{ item.name }}"
+    path: "{{ item.path ~ ',' if item.path else '' }}{{ lab_ad_domain_dn }}"
+    description: "{{ item.description }}"
+    protect_from_deletion: true
+    state: present
+  loop: "{{ lab_ad_ous }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Block group policy inheritance where the CSV asks for it
+  ansible.windows.win_powershell:
+    parameters:
+      Target: "OU={{ item.name }},{{ item.path ~ ',' if item.path else '' }}{{ lab_ad_domain_dn }}"
+    script: |
+      param([string] $Target)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = -not (Get-GPInheritance -Target $Target).GpoInheritanceBlocked
+      if ($Ansible.Changed) { Set-GPInheritance -Target $Target -IsBlocked Yes | Out-Null }
+  loop: "{{ lab_ad_ous | selectattr('block_inheritance', 'equalto', 'yes') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Send new computer accounts to {{ lab_ad_computers_ou }}
+  ansible.windows.win_powershell:
+    parameters:
+      Target: "{{ lab_ad_computers_ou }},{{ lab_ad_domain_dn }}"
+    script: |
+      param([string] $Target)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = (Get-ADDomain).ComputersContainer -ne $Target
+      if ($Ansible.Changed) {
+          $output = redircmp $Target 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "redircmp failed: $output" }
+      }
+
+# ── Groups ──────────────────────────────────────────────────────────────────
+- name: Create the security groups
+  microsoft.ad.group:
+    name: "{{ item.name }}"
+    path: "{{ item.path }},{{ lab_ad_domain_dn }}"
+    scope: "{{ item.scope }}"
+    category: security
+    description: "{{ item.description }}"
+    state: present
+  loop: "{{ lab_ad_groups }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# ── Accounts ────────────────────────────────────────────────────────────────
+- name: Create the service accounts
+  microsoft.ad.user:
+    name: "{{ item.sam_account_name }}"
+    sam_account_name: "{{ item.sam_account_name }}"
+    upn: "{{ item.sam_account_name }}@{{ lab_domain }}"
+    path: "{{ item.path }},{{ lab_ad_domain_dn }}"
+    description: "{{ item.description }}"
+    password: "{{ lab_ad_secret if lab_ad_secret | length > 0 else lab_ad_random_password }}"
+    # A real password is set whenever it differs; a random one only once.
+    update_password: "{{ 'when_changed' if lab_ad_secret | length > 0 else 'on_create' }}"
+    enabled: "{{ lab_ad_secret | length > 0 }}"
+    password_never_expires: true
+    user_cannot_change_password: true
+    groups:
+      add: "{{ item.groups.split(';') | select | list }}"
+    state: present
+  vars:
+    lab_ad_secret: "{{ lookup('ansible.builtin.vars', item.password_var) }}"
+    lab_ad_random_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits', '.,:-_']) }}"
+  loop: "{{ lab_ad_users }}"
+  loop_control:
+    label: "{{ item.sam_account_name }}"
+
+- name: Create your personal admin account
+  microsoft.ad.user:
+    name: "{{ lab_ad_named_admin_username }}"
+    sam_account_name: "{{ lab_ad_named_admin_username }}"
+    upn: "{{ lab_ad_named_admin_username }}@{{ lab_domain }}"
+    path: "{{ lab_ad_named_admin_ou }},{{ lab_ad_domain_dn }}"
+    description: Personal administrator account
+    password: "{{ lab_ad_secret if lab_ad_secret | length > 0 else lab_ad_random_password }}"
+    update_password: "{{ 'when_changed' if lab_ad_secret | length > 0 else 'on_create' }}"
+    enabled: "{{ lab_ad_secret | length > 0 }}"
+    groups:
+      add: "{{ lab_ad_named_admin_groups }}"
+    state: present
+  vars:
+    lab_ad_secret: "{{ lab_ad_named_admin_password }}"
+    lab_ad_random_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits', '.,:-_']) }}"
+  when: lab_ad_named_admin_username | length > 0
+
+- name: Note which accounts are waiting for a password (for the run summary)
+  ansible.builtin.set_fact:
+    lab_ad_disabled_accounts: >-
+      {{ ([lab_ad_named_admin_username]
+          if lab_ad_named_admin_username | length > 0 and lab_ad_named_admin_password | length == 0
+          else []) }}
+
+- name: Add service accounts that are waiting for a password
+  ansible.builtin.set_fact:
+    lab_ad_disabled_accounts: "{{ lab_ad_disabled_accounts + [item.sam_account_name] }}"
+  when: lookup('ansible.builtin.vars', item.password_var) | length == 0
+  loop: "{{ lab_ad_users }}"
+  loop_control:
+    label: "{{ item.sam_account_name }}"

@@ -1,0 +1,31 @@
+---
+# =============================================================================
+# roles/lab_ad — defaults
+# =============================================================================
+# Everything about the forest itself (name, site, CSV files, accounts) is in
+# inventory/testlab/group_vars/all/lab.yml. These only tune how long the role
+# waits for Active Directory to settle.
+
+# Times to retry while Active Directory Web Services starts after a reboot.
+lab_ad_ready_retries: 30
+
+# Seconds between those retries.
+lab_ad_ready_delay: 10
+
+# Times to re-run the health checks while a new DC finishes its first
+# replication (SYSVOL in particular takes a few minutes).
+lab_ad_verify_retries: 12
+
+# Seconds between health check runs.
+lab_ad_verify_delay: 30
+
+# dcdiag tests run on every domain controller.
+lab_ad_dcdiag_tests:
+  - Advertising
+  - FsmoCheck
+  - KnowsOfRoleHolders
+  - NetLogons
+  - Replications
+  - RidManager
+  - Services
+  - SysVolCheck

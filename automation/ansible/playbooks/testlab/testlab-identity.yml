@@ -1,0 +1,212 @@
+---
+# =============================================================================
+# testlab-identity.yml — the testlab.private forest, end to end
+# =============================================================================
+# Builds the domain controllers listed in resource-servers.csv (role
+# domain_controller) straight from the Windows Server 2025 ISO, then:
+#
+#   1. creates the forest on the first DC, with DNS
+#   2. sets the site, subnets, Recycle Bin, DNS forwarders, reverse zones and
+#      records, and the PDC emulator's time source
+#   3. promotes the other DCs into the forest
+#   4. sets each DC's DNS client order
+#   5. creates the OUs, groups and accounts from the CSV files
+#   6. checks the health of every DC and writes a short summary
+#
+# Every stage is idempotent: after a failure, fix the cause and run it again.
+# Usually run through infrastructure/testlab/lab.sh identity, or:
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-identity.yml
+#
+# Needs the Bitwarden secrets for the build Administrator and DSRM passwords
+# (infrastructure/testlab/docs/identity.md).
+# =============================================================================
+
+- name: Build the domain controllers from the ISO
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+          - lab_bws_dsrm_password_id
+
+  tasks:
+    - name: Start a fresh run summary
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Read the shared server list
+      ansible.builtin.set_fact:
+        lab_identity_servers: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+
+    - name: Pick out the domain controllers and the control node
+      ansible.builtin.set_fact:
+        lab_identity_dcs: "{{ lab_identity_servers | selectattr('role', 'equalto', lab_ad_dc_role) | list }}"
+        lab_identity_control_node_ip: "{{ lab_identity_servers | selectattr('role', 'equalto', 'aap') | map(attribute='ip_address') | first }}"
+
+    - name: Check there is at least one domain controller
+      ansible.builtin.assert:
+        that: lab_identity_dcs | length > 0
+        fail_msg: "resource-servers.csv has no rows with role {{ lab_ad_dc_role }}."
+        quiet: true
+
+    # Each DC as the lab_windows_iso_install role wants it. Until the forest
+    # exists they use the DNS servers outside the lab.
+    - name: Describe each domain controller for the build
+      ansible.builtin.set_fact:
+        lab_identity_builds: >-
+          {{ lab_identity_builds | default([]) + [{
+               'hostname': item.hostname,
+               'ip_address': item.ip_address,
+               'prefix': lab_resource_prefix,
+               'gateway': lab_resource_gateway,
+               'dns_servers': lab_upstream_dns,
+               'vcenter_folder': lab_ad_dc_vcenter_folder,
+               'portgroup': lab_resource_portgroup,
+               'image_name': lab_ad_dc_image_name,
+               'description': item.description }] }}
+      loop: "{{ lab_identity_dcs }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+    # Create every VM first, then wait for them all, so the installs run in parallel.
+    - name: Create the VMs and start Windows Setup
+      ansible.builtin.include_role:
+        name: lab_windows_iso_install
+        tasks_from: create
+      vars:
+        lab_windows_iso_install_server: "{{ lab_identity_build }}"
+        lab_windows_iso_install_winrm_source: "{{ lab_identity_control_node_ip }}"
+      loop: "{{ lab_identity_builds }}"
+      loop_control:
+        loop_var: lab_identity_build
+        label: "{{ lab_identity_build.hostname }}"
+
+    - name: Wait for each install to finish (about 20 to 40 minutes)
+      ansible.builtin.include_role:
+        name: lab_windows_iso_install
+        tasks_from: finish
+      vars:
+        lab_windows_iso_install_server: "{{ lab_identity_build }}"
+        lab_windows_iso_install_winrm_source: "{{ lab_identity_control_node_ip }}"
+      loop: "{{ lab_identity_builds }}"
+      loop_control:
+        loop_var: lab_identity_build
+        label: "{{ lab_identity_build.hostname }}"
+
+    - name: Read the Administrator password once for the WinRM connections
+      ansible.builtin.set_fact:
+        lab_identity_admin_password: "{{ lab_template_admin_password }}"
+      no_log: true
+
+    # The first DC creates the forest; the rest are replicas.
+    - name: Add the domain controllers to this run's inventory
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: "{{ ['lab_domain_controllers', 'lab_dc_first' if item.hostname == lab_identity_dcs[0].hostname else 'lab_dc_replicas'] }}"
+        ansible_host: "{{ item.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_identity_admin_password }}"
+        # Hosts added at run time have no inventory_dir, so pass the data folder on.
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: "{{ lab_identity_dcs }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      no_log: true
+
+- name: Create the forest on the first domain controller
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Create the forest
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: forest
+
+    - name: Set the site, DNS and time
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: site
+
+- name: Promote the other domain controllers
+  hosts: lab_dc_replicas
+  gather_facts: false
+  # One at a time, so each replicates from a settled forest.
+  serial: 1
+  tasks:
+    - name: Promote into the forest
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: replica
+
+- name: Set DNS client order on every domain controller
+  hosts: lab_domain_controllers
+  gather_facts: false
+  tasks:
+    - name: Partners first, then itself, then loopback
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: dns_client
+
+- name: Create the OUs, groups and accounts
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Make the directory match the CSV files
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: objects
+
+- name: Check every domain controller
+  hosts: lab_domain_controllers
+  gather_facts: false
+  tasks:
+    - name: Run the health checks
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: verify
+
+- name: Write the run summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_identity_summary_file: "{{ lab_log_dir }}/identity-summary.txt"
+    lab_identity_dc_names: "{{ groups['lab_domain_controllers'] | default([]) }}"
+    lab_identity_first_dc: "{{ (groups['lab_dc_first'] | default(['none']))[0] }}"
+    lab_identity_failures: >-
+      {{ lab_identity_dc_names | map('extract', hostvars, 'lab_ad_verify_results')
+         | map('default', [{'ok': false}]) | flatten | rejectattr('ok') | list | length }}
+  tasks:
+    - name: Write {{ lab_identity_summary_file }}
+      ansible.builtin.template:
+        src: identity-summary.txt.j2
+        dest: "{{ lab_identity_summary_file }}"
+        mode: "0600"
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_identity_summary_file).splitlines() }}"
+
+    - name: Fail the run if any check failed
+      ansible.builtin.assert:
+        that: lab_identity_failures | int == 0
+        fail_msg: "{{ lab_identity_failures }} health check(s) failed. See the summary above."
+        success_msg: "{{ lab_domain }} is healthy."

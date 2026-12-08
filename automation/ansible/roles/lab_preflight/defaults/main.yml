@@ -9,3 +9,8 @@ lab_preflight_enabled: true
 
 # The all-zero UUID used as a placeholder for Bitwarden secret IDs.
 lab_preflight_placeholder_id: 00000000-0000-0000-0000-000000000000
+
+# Bitwarden secret ID settings a playbook cannot run without, e.g.
+# [lab_bws_dsrm_password_id]. Each must be set to a real ID in local.yml
+# (skipped when a vault.yml supplies the passwords instead).
+lab_preflight_required_secret_ids: []

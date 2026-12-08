@@ -1,0 +1,13 @@
+---
+# Waits until Active Directory answers through AD Web Services, which the
+# microsoft.ad modules need. It starts a minute or two after a reboot.
+- name: Wait for Active Directory Web Services
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      (Get-ADDomain -Server $env:COMPUTERNAME).DNSRoot
+  register: lab_ad_ready
+  until: lab_ad_ready is succeeded
+  retries: "{{ lab_ad_ready_retries }}"
+  delay: "{{ lab_ad_ready_delay }}"
+  changed_when: false

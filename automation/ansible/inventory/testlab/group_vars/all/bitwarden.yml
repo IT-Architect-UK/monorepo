@@ -19,6 +19,9 @@
 # Bitwarden region: https://vault.bitwarden.com (US) or https://vault.bitwarden.eu (EU).
 lab_bws_base_url: https://vault.bitwarden.com
 
+# Placeholder that means "this secret ID is not set yet".
+lab_bws_unset_id: 00000000-0000-0000-0000-000000000000
+
 # vCenter account password.
 vault_lab_vcenter_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_vcenter_password_id, base_url=lab_bws_base_url) }}"
 
@@ -28,8 +31,22 @@ vault_lab_template_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bw
 # Read-only SFTP account on the seed store NAS.
 vault_lab_seed_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_seed_password_id, base_url=lab_bws_base_url) }}"
 
-# Read-only account that downloads from the binary repository.
-vault_lab_binary_repo_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_binary_repo_password_id, base_url=lab_bws_base_url) }}"
+# Directory Services Restore Mode password of the lab domain controllers.
+vault_lab_dsrm_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_dsrm_password_id, base_url=lab_bws_base_url) }}"
+
+# ── Optional secrets ──────────────────────────────────────────────────────────
+# An account whose secret ID is not set yet reads as an empty password, and the
+# identity phase creates it disabled instead of failing. Set the ID later and
+# re-run: the account gets its password and is enabled.
+
+# Read-only account that downloads from the binary repository (svc-ansible).
+vault_lab_binary_repo_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_binary_repo_password_id, base_url=lab_bws_base_url) if lab_bws_binary_repo_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
+
+# Account that copies the script repositories to the binary repository (svc-scriptsync).
+vault_lab_scriptsync_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_scriptsync_password_id, base_url=lab_bws_base_url) if lab_bws_scriptsync_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
+
+# Your personal admin account in the lab domain.
+vault_lab_named_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_named_admin_password_id, base_url=lab_bws_base_url) if lab_bws_named_admin_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
 
 # OPNsense API key of the lab's firewall API user.
 vault_lab_opnsense_api_key: "{{ lookup('bitwarden.secrets.lookup', lab_bws_opnsense_api_key_id, base_url=lab_bws_base_url) }}"

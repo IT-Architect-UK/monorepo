@@ -307,6 +307,98 @@ lab_windows_user_locale: en-GB
 # Time zone.
 lab_windows_timezone: GMT Standard Time
 
+# ── Windows servers installed straight from the ISO ───────────────────────────
+# The domain controllers are built before the golden templates exist, so they
+# are installed from the ISO with a generated answer file (role
+# lab_windows_iso_install). Templates will reuse the same role later.
+
+# Product key typed into Windows Setup. The default is Microsoft's public KMS
+# client setup key for Windows Server 2025 Standard, which installs volume
+# licensing media without activating it:
+#   https://learn.microsoft.com/windows-server/get-started/kms-client-activation-keys
+# Set a MAK in local.yml to activate, or use the matching evaluation key.
+lab_windows_product_key: TVRH6-WHNXV-R9WG3-9XRFY-MY832
+
+# Firmware. UEFI with Secure Boot is the Windows Server 2025 default.
+lab_windows_firmware: efi
+
+# Turn Secure Boot on (UEFI only).
+lab_windows_secure_boot: true
+
+# Disk controller. Windows Server 2025 ships the VMware paravirtual SCSI and
+# VMXNET3 drivers in the box, so no driver disk is needed during setup.
+lab_windows_scsi_type: paravirtual
+
+# Network adapter type.
+lab_windows_nic_type: vmxnet3
+
+# VMware Tools installer ISO. "[] /vmimages/..." is the copy every ESXi host
+# keeps in its product locker, so nothing has to be uploaded. If the host
+# image has no tools, the build carries on without them and says so.
+lab_windows_vmware_tools_iso: "[] /vmimages/tools-isoimages/windows.iso"
+
+# ESXi host for VMs built by the lab. Leave empty to use the only host in the
+# datacenter; set it in local.yml when the datacenter has more than one.
+lab_vcenter_esxi_host: ""
+
+# WinRM over HTTPS port. The first-logon script opens it to the control node only.
+lab_windows_winrm_port: 5986
+
+# Check the WinRM certificate. Servers start with a self-signed certificate,
+# so this stays false until the lab has its own certificate authority.
+lab_windows_winrm_validate_certs: false
+
+# Where every lab run writes its log and short summary (on the control node).
+lab_log_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/testlab-logs"
+
+# ── Active Directory: the testlab.private forest (identity phase) ─────────────
+# Domain controllers are the rows of resource-servers.csv with this role.
+lab_ad_dc_role: domain_controller
+
+# vCenter folder for the shared resource servers.
+lab_ad_dc_vcenter_folder: "{{ lab_vcenter_folder }}/Resources"
+
+# Windows image on the install ISO for domain controllers. The volume
+# licensing media holds Standard and Datacenter, each as Server Core and
+# "(Desktop Experience)". Desktop Experience is easier to learn and look round.
+lab_ad_dc_image_name: Windows Server 2025 Standard (Desktop Experience)
+
+# Directory Services Restore Mode password, from the secret store.
+lab_ad_dsrm_password: "{{ vault_lab_dsrm_password }}"
+
+# Active Directory site for the lab (replaces Default-First-Site-Name).
+lab_ad_site_name: TestLab
+
+# Time source for the PDC emulator; every other machine follows the domain.
+lab_ad_ntp_servers: ["{{ lab_resource_gateway }}"]
+
+# OUs, groups and accounts to create, as CSV files in lab_data_dir.
+lab_ad_ous_csv: "{{ lab_data_dir }}/ad-ous.csv"
+
+# Security groups.
+lab_ad_groups_csv: "{{ lab_data_dir }}/ad-groups.csv"
+
+# Service accounts.
+lab_ad_users_csv: "{{ lab_data_dir }}/ad-users.csv"
+
+# OU where new computer accounts land (redircmp), relative to the domain.
+lab_ad_computers_ou: OU=Staging,OU=Domain Servers
+
+# Your personal admin account (sAMAccountName). Empty means none. lab.sh asks
+# for it on the first identity run and saves it in local.yml, keeping your
+# name out of this public file.
+lab_ad_named_admin_username: ""
+
+# Its password, from the secret store. Without one the account is created
+# disabled, and enabled on the first run after the secret ID is set.
+lab_ad_named_admin_password: "{{ vault_lab_named_admin_password }}"
+
+# Groups the personal admin account joins.
+lab_ad_named_admin_groups: [Domain Admins, RBAG-AD-Admins, RBAG-SVR-Admin]
+
+# OU for the personal admin account, relative to the domain.
+lab_ad_named_admin_ou: OU=Privileged Users,OU=Domain Users
+
 # ── Windows golden templates (build layers 1 to 3) ────────────────────────────
 
 # Template name prefix: templates are named <prefix>-<edition>-<yyyymmdd-hhmm>.
@@ -333,6 +425,8 @@ lab_template_build_vm_prefix: build-win2025
 # Seconds to wait for the unattended install and first boot.
 lab_template_build_boot_wait_seconds: 3600
 
-# Built-in Administrator password inside templates during a build. Every
-# deployed server gets a new one from its customisation spec.
+# Built-in Administrator password inside templates during a build, and on
+# servers installed straight from the ISO. On the first domain controller it
+# becomes the testlab.private domain Administrator password. Every server
+# deployed from a template gets a new one from its customisation spec.
 lab_template_admin_password: "{{ vault_lab_template_admin_password }}"

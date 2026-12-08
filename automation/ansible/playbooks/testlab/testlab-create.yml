@@ -15,9 +15,9 @@
 # Phases are added here as they are built (see infrastructure/testlab/README.md):
 #   foundation   vCenter folders, tag and build media folder       (available)
 #   sources      check the ISO library on the datastore            (available)
-#   templates    Windows Server 2025 golden templates              (next step)
-#   identity     testlab.private forest                            (planned)
 #   network      LAB_ rule groups on the OPNsense firewall         (available)
+#   identity     testlab.private forest: DCs, OUs, groups, accounts (available)
+#   templates    Windows Server 2025 golden templates              (planned)
 #   ...
 # =============================================================================
 
@@ -32,3 +32,7 @@
 - name: Network
   ansible.builtin.import_playbook: testlab-network.yml
   tags: [network]
+
+- name: Identity
+  ansible.builtin.import_playbook: testlab-identity.yml
+  tags: [identity]

@@ -1,0 +1,190 @@
+---
+# =============================================================================
+# roles/lab_windows_iso_install — create.yml: build the VM and start Setup
+# =============================================================================
+# Runs on the control node. Does nothing if the VM already exists, so a re-run
+# after a failure further on never rebuilds a server.
+#
+#   1. Render autounattend.xml and firstlogon.ps1, pack them into an ISO
+#   2. Upload the ISO to the build media folder on the datastore
+#   3. Create the VM (layer 1 hardware) with three DVD drives:
+#        SATA 0:0  Windows install ISO   (becomes Z:)
+#        SATA 0:1  answer-file ISO       (removed by finish.yml)
+#        SATA 0:2  VMware Tools ISO      (removed by finish.yml)
+#   4. Tag it, power it on and press Enter through the UEFI boot prompt
+# =============================================================================
+
+- name: Load the shared settings for this server
+  ansible.builtin.include_tasks: vars.yml
+
+- name: Look for an existing VM called {{ lab_windows_iso_install_name }} in its folder
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    folder: "{{ lab_windows_iso_install_folder_path }}"
+    name: "{{ lab_windows_iso_install_name }}"
+  register: lab_windows_iso_install_existing
+  # "Unable to gather information" just means the VM does not exist yet.
+  failed_when: >-
+    lab_windows_iso_install_existing.failed | default(false)
+    and 'non-existing VM' not in (lab_windows_iso_install_existing.msg | default(''))
+
+- name: Report that the VM already exists
+  ansible.builtin.debug:
+    msg: "{{ lab_windows_iso_install_name }} already exists: not rebuilding it."
+  when: lab_windows_iso_install_existing.instance is defined
+
+- name: Build {{ lab_windows_iso_install_name }} from the ISO
+  when: lab_windows_iso_install_existing.instance is not defined
+  block:
+    # ── Where to put it ─────────────────────────────────────────────────────
+    - name: List the ESXi hosts in the datacenter
+      vmware.vmware.esxi_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+      register: lab_windows_iso_install_hosts
+      when: lab_vcenter_esxi_host | length == 0
+
+    - name: Choose the ESXi host
+      ansible.builtin.set_fact:
+        lab_windows_iso_install_esxi_host: >-
+          {{ lab_vcenter_esxi_host if lab_vcenter_esxi_host | length > 0
+             else lab_windows_iso_install_hosts.hosts | map(attribute='name') | first }}
+
+    - name: Stop if the host is ambiguous
+      ansible.builtin.assert:
+        that: >-
+          lab_vcenter_esxi_host | length > 0
+          or lab_windows_iso_install_hosts.hosts | length == 1
+        fail_msg: >-
+          Datacenter {{ lab_vcenter_datacenter }} has
+          {{ lab_windows_iso_install_hosts.hosts | default([]) | length }} ESXi hosts.
+          Set lab_vcenter_esxi_host in local.yml to the one the lab should use.
+        quiet: true
+
+    # ── Answer-file ISO ─────────────────────────────────────────────────────
+    - name: Make a private working folder for the answer files
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -answer
+      register: lab_windows_iso_install_workdir
+
+    - name: Build and upload the answer-file ISO
+      block:
+        - name: Render autounattend.xml (holds the Administrator password)
+          ansible.builtin.template:
+            src: autounattend.xml.j2
+            dest: "{{ lab_windows_iso_install_workdir.path }}/autounattend.xml"
+            mode: "0600"
+          no_log: true
+
+        - name: Render firstlogon.ps1
+          ansible.builtin.template:
+            src: firstlogon.ps1.j2
+            dest: "{{ lab_windows_iso_install_workdir.path }}/firstlogon.ps1"
+            mode: "0600"
+
+        - name: Pack both files into an ISO
+          community.general.iso_create:
+            src_files:
+              - "{{ lab_windows_iso_install_workdir.path }}/autounattend.xml"
+              - "{{ lab_windows_iso_install_workdir.path }}/firstlogon.ps1"
+            dest_iso: "{{ lab_windows_iso_install_workdir.path }}/{{ lab_windows_iso_install_answer_iso }}"
+            # Level 4 and Joliet keep the long, lower-case file names Setup looks for.
+            interchange_level: 4
+            joliet: 3
+            vol_ident: "{{ lab_windows_iso_install_answer_label }}"
+
+        - name: Upload the answer-file ISO to the datastore
+          community.vmware.vsphere_copy:
+            datacenter: "{{ lab_vcenter_datacenter }}"
+            datastore: "{{ lab_vcenter_datastore }}"
+            src: "{{ lab_windows_iso_install_workdir.path }}/{{ lab_windows_iso_install_answer_iso }}"
+            path: "{{ lab_build_media_folder }}/{{ lab_windows_iso_install_answer_iso }}"
+            timeout: 120
+      always:
+        - name: Delete the local answer files
+          ansible.builtin.file:
+            path: "{{ lab_windows_iso_install_workdir.path }}"
+            state: absent
+
+    # ── The VM ──────────────────────────────────────────────────────────────
+    - name: Create the VM (powered off)
+      community.vmware.vmware_guest:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        esxi_hostname: "{{ lab_windows_iso_install_esxi_host }}"
+        folder: "{{ lab_windows_iso_install_folder_path }}"
+        name: "{{ lab_windows_iso_install_name }}"
+        annotation: "{{ lab_windows_iso_install_server.description | default('') }} (built by the {{ lab_name }} automation)"
+        guest_id: "{{ lab_windows_guest_id }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        state: present
+        hardware:
+          num_cpus: "{{ lab_windows_iso_install_server.cpu | default(lab_windows_cpu) | int }}"
+          memory_mb: "{{ lab_windows_iso_install_server.memory_mb | default(lab_windows_memory_mb) | int }}"
+          boot_firmware: "{{ lab_windows_firmware }}"
+          secure_boot: "{{ lab_windows_secure_boot | bool and lab_windows_firmware == 'efi' }}"
+          scsi: "{{ lab_windows_scsi_type }}"
+        disk:
+          # Disk 0 (C:) is what the answer file partitions; disk 1 becomes D:.
+          - size_gb: "{{ lab_windows_iso_install_server.os_disk_gb | default(lab_windows_os_disk_gb) | int }}"
+            type: thin
+            datastore: "{{ lab_vcenter_datastore }}"
+          - size_gb: "{{ lab_windows_iso_install_server.data_disk_gb | default(lab_windows_data_disk_gb) | int }}"
+            type: thin
+            datastore: "{{ lab_vcenter_datastore }}"
+        cdrom:
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 0
+            type: iso
+            iso_path: "[{{ lab_iso_datastore }}] {{ lab_iso_folder }}/{{ lab_iso_windows_server_2025 }}"
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 1
+            type: iso
+            iso_path: "{{ lab_windows_iso_install_answer_iso_path }}"
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 2
+            type: iso
+            iso_path: "{{ lab_windows_vmware_tools_iso }}"
+        networks:
+          - name: "{{ lab_windows_iso_install_server.portgroup }}"
+            device_type: "{{ lab_windows_nic_type }}"
+            start_connected: true
+            connected: true
+      register: lab_windows_iso_install_vm
+
+    # From here on the VM is addressed by its managed object ID, never by name.
+    - name: Remember the new VM's ID
+      ansible.builtin.set_fact:
+        lab_windows_iso_install_moid: "{{ lab_windows_iso_install_vm.instance.moid }}"
+
+    - name: Boot from the hard disk first, then the DVD
+      # The disk is empty on the first boot, so firmware falls through to the
+      # install DVD; after Setup, the disk boots and the DVD prompt never shows.
+      community.vmware.vmware_guest_boot_manager:
+        moid: "{{ lab_windows_iso_install_moid }}"
+        boot_order: [disk, cdrom]
+
+    - name: Tag the VM as lab-owned
+      vmware.vmware.tag_associations:
+        object_type: VirtualMachine
+        object_moid: "{{ lab_windows_iso_install_moid }}"
+        tags:
+          - name: "{{ lab_vcenter_tag }}"
+            category_name: "{{ lab_vcenter_tag_category }}"
+        state: present
+
+    - name: Power on the VM
+      vmware.vmware.vm_powerstate:
+        moid: "{{ lab_windows_iso_install_moid }}"
+        state: powered-on
+
+    - name: Press Enter through "Press any key to boot from CD or DVD"
+      community.vmware.vmware_guest_sendkey:
+        moid: "{{ lab_windows_iso_install_moid }}"
+        keys_send: [ENTER]
+      loop: "{{ range(lab_windows_iso_install_boot_keypresses | int) | list }}"
+      loop_control:
+        pause: 1
+        label: "keypress {{ item + 1 }}"

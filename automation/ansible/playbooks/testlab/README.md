@@ -17,6 +17,7 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `testlab-foundation.yml` | vCenter folders, the `testlab` tag, the build media folder |
 | `check-sources.yml` | Checks every ISO the lab needs is in the ISO library on the datastore |
 | `testlab-network.yml` | `LAB_` rule groups on the OPNsense firewall (`--check` to preview) |
+| `testlab-identity.yml` | The testlab.private forest: builds DC01 and DC02 from the ISO, then DNS, site, OUs, groups and service accounts, and health checks with a short summary |
 
 All settings come from `inventory/testlab/group_vars/all/lab.yml`, overridden
 by your git-ignored `local.yml`. Passwords come from Bitwarden Secrets Manager

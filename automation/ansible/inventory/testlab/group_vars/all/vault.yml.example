@@ -18,7 +18,7 @@
 # vCenter account from the Phase 0 checklist.
 vault_lab_vcenter_password: "change-me"
 
-# Built-in Administrator inside golden templates during a build (12+ characters).
+# Built-in Administrator during builds; also the lab domain Administrator (12+ characters).
 vault_lab_template_admin_password: "change-me-to-12+-chars"
 
 # Read-only SFTP account on the seed store NAS.
@@ -32,3 +32,12 @@ vault_lab_opnsense_api_key: "change-me"
 
 # The secret half of that API key.
 vault_lab_opnsense_api_secret: "change-me"
+
+# Directory Services Restore Mode password of the lab domain controllers.
+vault_lab_dsrm_password: "change-me"
+
+# Optional: script sync account (svc-scriptsync). Empty creates it disabled.
+vault_lab_scriptsync_password: ""
+
+# Optional: your personal admin account. Empty creates it disabled.
+vault_lab_named_admin_password: ""

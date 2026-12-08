@@ -1,0 +1,19 @@
+name,path,description,block_inheritance
+Domain Groups,,Security groups,no
+Application Groups,OU=Domain Groups,Groups that grant rights in applications and services,no
+Server Local Admins,OU=Domain Groups,Groups added to a server's local Administrators,no
+AD-ActiveDirectory-Groups,"OU=Application Groups,OU=Domain Groups",Rights in Active Directory and on servers,no
+Automation Groups,OU=Domain Groups,Rights in Ansible Automation Platform and the script repositories,no
+Domain Servers,,Member servers,no
+AD-ActiveDirectory-Servers,OU=Domain Servers,Servers that run Active Directory tooling,no
+Resource,OU=Domain Servers,Shared lab services (WSUS and other Windows resource servers),no
+Member,OU=Domain Servers,Servers deployed from templates (build layer 4 joins them here),no
+Staging,OU=Domain Servers,New computer accounts land here until they are moved,no
+Block All GPOs,OU=Domain Servers,Servers that must not receive any group policy,yes
+Domain Users,,People and service accounts,no
+Privileged Users,OU=Domain Users,Administrator accounts,no
+Non-Privileged Users,OU=Domain Users,Everyday user accounts,no
+Service Accounts,OU=Domain Users,Accounts that run services and automation,no
+IDM Groups,,Groups for Linux identity management,no
+IDM Host Groups,OU=IDM Groups,Linux host groups,no
+IDM Server Local Admins,OU=IDM Groups,Linux server administrator groups,no

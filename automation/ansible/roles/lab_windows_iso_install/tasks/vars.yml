@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# roles/lab_windows_iso_install — vars.yml: names derived from the server row
+# =============================================================================
+# Shared by create.yml and finish.yml, so both always agree on names and paths.
+# =============================================================================
+
+- name: Check the server definition
+  ansible.builtin.assert:
+    that:
+      - lab_windows_iso_install_server.hostname | default('') | length > 0
+      - lab_windows_iso_install_server.ip_address | default('') | length > 0
+      - lab_windows_iso_install_server.prefix is defined
+      - lab_windows_iso_install_server.gateway is defined
+      - lab_windows_iso_install_server.dns_servers | default([]) | length > 0
+      - lab_windows_iso_install_server.vcenter_folder is defined
+      - lab_windows_iso_install_server.portgroup is defined
+      - lab_windows_iso_install_server.image_name is defined
+      - lab_windows_iso_install_winrm_source | length > 0
+    fail_msg: >-
+      lab_windows_iso_install_server needs hostname, ip_address, prefix,
+      gateway, dns_servers, vcenter_folder, portgroup and image_name, and
+      lab_windows_iso_install_winrm_source must name the control node.
+      See roles/lab_windows_iso_install/README.md.
+    quiet: true
+
+- name: Work out names and paths for {{ lab_windows_iso_install_server.hostname }}
+  ansible.builtin.set_fact:
+    lab_windows_iso_install_name: "{{ lab_windows_iso_install_server.hostname }}"
+    lab_windows_iso_install_answer_iso: "{{ lab_windows_iso_install_server.hostname | lower }}-answer.iso"
+    lab_windows_iso_install_answer_iso_path: "[{{ lab_vcenter_datastore }}] {{ lab_build_media_folder }}/{{ lab_windows_iso_install_server.hostname | lower }}-answer.iso"
+    # The VM is looked up inside its own folder only, so a VM of the same name
+    # elsewhere in vCenter is never mistaken for it.
+    lab_windows_iso_install_folder_path: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_windows_iso_install_server.vcenter_folder }}"
+    # Volume label of the answer ISO; firstlogon.ps1 finds its own DVD by it.
+    lab_windows_iso_install_answer_label: LABANSWER

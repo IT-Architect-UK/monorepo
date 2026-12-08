@@ -1,0 +1,16 @@
+---
+# =============================================================================
+# roles/lab_ad — dns_client.yml: DNS servers on a domain controller
+# =============================================================================
+# Microsoft's recommended order for a DC that runs DNS: a partner DC first,
+# itself second, and the loopback address last. A partner first avoids the
+# "island" problem where a DC can only find itself after a restart.
+# =============================================================================
+
+- name: Set DNS servers (partners, itself, loopback)
+  ansible.windows.win_dns_client:
+    adapter_names: "*"
+    dns_servers: >-
+      {{ (groups['lab_domain_controllers'] | map('extract', hostvars, 'ansible_host')
+          | reject('equalto', ansible_host) | list)
+         + [ansible_host, '127.0.0.1'] }}

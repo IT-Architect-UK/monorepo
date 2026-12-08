@@ -1,0 +1,24 @@
+---
+# =============================================================================
+# roles/lab_ad — the lab's Active Directory forest, one stage at a time
+# =============================================================================
+# Each stage is its own task file, called with tasks_from from the identity
+# playbook (playbooks/testlab/testlab-identity.yml), because the stages run on
+# different domain controllers in a set order:
+#
+#   forest.yml      first DC   new forest and DNS, then reboot
+#   site.yml        first DC   site, subnets, Recycle Bin, DNS forwarders,
+#                              reverse zones, records, time source
+#   replica.yml     other DCs  promote into the forest, then reboot
+#   dns_client.yml  every DC   partner DC first, itself second, loopback last
+#   objects.yml     first DC   OUs, groups and accounts from CSV files
+#   verify.yml      every DC   dcdiag, replication, DNS and share checks
+#
+# Running the role on its own is a mistake, so this file says so.
+# =============================================================================
+
+- name: Explain how this role is used
+  ansible.builtin.fail:
+    msg: >-
+      lab_ad runs in stages: include it with tasks_from (forest, site,
+      replica, dns_client, objects or verify). See testlab-identity.yml.

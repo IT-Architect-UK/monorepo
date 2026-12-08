@@ -65,7 +65,7 @@ lab_rhsm_activation_key: testlab
 # vCenter account password.
 lab_bws_vcenter_password_id: 00000000-0000-0000-0000-000000000000
 
-# Template build Administrator password.
+# Build Administrator password (also the lab domain Administrator password).
 lab_bws_template_admin_password_id: 00000000-0000-0000-0000-000000000000
 
 # Seed store SFTP password.
@@ -73,6 +73,15 @@ lab_bws_seed_password_id: 00000000-0000-0000-0000-000000000000
 
 # Binary repository download account password.
 lab_bws_binary_repo_password_id: 00000000-0000-0000-0000-000000000000
+
+# Directory Services Restore Mode password of the lab domain controllers.
+lab_bws_dsrm_password_id: 00000000-0000-0000-0000-000000000000
+
+# Optional: script sync account password (svc-scriptsync).
+lab_bws_scriptsync_password_id: 00000000-0000-0000-0000-000000000000
+
+# Optional: your personal admin account's password.
+lab_bws_named_admin_password_id: 00000000-0000-0000-0000-000000000000
 
 # OPNsense API key of the firewall API user.
 lab_bws_opnsense_api_key_id: 00000000-0000-0000-0000-000000000000
@@ -98,3 +107,9 @@ lab_admin_cidrs: [192.168.2.0/24, 192.168.3.0/24, 192.168.4.0/24]
 
 # Uncomment only if the control node does not trust the firewall's certificate.
 # lab_opnsense_validate_certs: false
+
+# ── Active Directory ──────────────────────────────────────────────────────────
+
+# Your personal admin account in the lab domain (empty for none). lab.sh asks
+# for this on the first identity run.
+lab_ad_named_admin_username: ""

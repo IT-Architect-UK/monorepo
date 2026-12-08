@@ -1,0 +1,108 @@
+---
+# =============================================================================
+# roles/lab_ad — site.yml: forest-wide settings, run on the first DC
+# =============================================================================
+# Runs after forest.yml and before the other DCs are promoted, so they join
+# the lab site rather than Default-First-Site-Name.
+# =============================================================================
+
+- name: Read the shared server list
+  ansible.builtin.set_fact:
+    lab_ad_resource_servers: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+
+# ── Site and subnets ────────────────────────────────────────────────────────
+- name: Rename Default-First-Site-Name to {{ lab_ad_site_name }}
+  ansible.windows.win_powershell:
+    parameters:
+      SiteName: "{{ lab_ad_site_name }}"
+    script: |
+      param([string] $SiteName)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if (-not (Get-ADReplicationSite -Filter "Name -eq '$SiteName'")) {
+          $default = Get-ADReplicationSite -Filter "Name -eq 'Default-First-Site-Name'"
+          if ($default) { Rename-ADObject -Identity $default.DistinguishedName -NewName $SiteName }
+          else { New-ADReplicationSite -Name $SiteName }
+          $Ansible.Changed = $true
+      }
+
+- name: Add the lab subnets to the site
+  microsoft.ad.site_subnet:
+    name: "{{ item }}"
+    site: "{{ lab_ad_site_name }}"
+    state: present
+  loop: [ "{{ lab_resource_network }}", "{{ lab_servers_network }}" ]
+
+# ── Forest features ─────────────────────────────────────────────────────────
+- name: Turn on the AD Recycle Bin
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $feature = Get-ADOptionalFeature -Identity 'Recycle Bin Feature'
+      $Ansible.Changed = $feature.EnabledScopes.Count -eq 0
+      if ($Ansible.Changed) {
+          Enable-ADOptionalFeature -Identity $feature -Scope ForestOrConfigurationSet `
+              -Target (Get-ADForest).Name -Confirm:$false
+      }
+
+# ── DNS ─────────────────────────────────────────────────────────────────────
+- name: Forward names outside the lab to {{ lab_upstream_dns | join(', ') }}
+  ansible.windows.win_powershell:
+    parameters:
+      Forwarders: "{{ lab_upstream_dns }}"
+    script: |
+      param([string[]] $Forwarders)
+      $ErrorActionPreference = 'Stop'
+      $current = @((Get-DnsServerForwarder).IPAddress | ForEach-Object { $_.IPAddressToString })
+      $Ansible.Changed = ($current -join ',') -ne ($Forwarders -join ',')
+      if ($Ansible.Changed) { Set-DnsServerForwarder -IPAddress $Forwarders }
+
+- name: Create the reverse lookup zones (AD-integrated, secure updates)
+  ansible.windows.win_dns_zone:
+    name: "{{ item | lab_ad_reverse_zone }}"
+    type: primary
+    replication: forest
+    dynamic_update: secure
+    state: present
+  loop: [ "{{ lab_resource_network }}", "{{ lab_servers_network }}" ]
+
+# Windows servers register their own A record. Linux servers and appliances
+# do not, so the lab adds theirs.
+- name: Add A records for the shared servers that do not register their own
+  ansible.windows.win_dns_record:
+    zone: "{{ lab_domain }}"
+    name: "{{ item.hostname | lower }}"
+    type: A
+    value: "{{ item.ip_address }}"
+    state: present
+  loop: "{{ lab_ad_resource_servers | rejectattr('os', 'search', 'Windows') | list }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+
+- name: Add PTR records for every shared server
+  ansible.windows.win_dns_record:
+    zone: "{{ lab_resource_network | lab_ad_reverse_zone }}"
+    name: "{{ item.ip_address.split('.')[-1] }}"
+    type: PTR
+    value: "{{ item.hostname | lower }}.{{ lab_domain }}"
+    state: present
+  loop: "{{ lab_ad_resource_servers }}"
+  loop_control:
+    label: "{{ item.hostname }}"
+
+# ── Time ────────────────────────────────────────────────────────────────────
+# The first DC holds the PDC emulator role, the root of the domain's time.
+- name: Sync the PDC emulator's clock from {{ lab_ad_ntp_servers | join(', ') }}
+  ansible.windows.win_powershell:
+    parameters:
+      Peers: "{{ lab_ad_ntp_servers | map('regex_replace', '$', ',0x8') | join(' ') }}"
+    script: |
+      param([string] $Peers)
+      $ErrorActionPreference = 'Stop'
+      $current = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters').NtpServer
+      $Ansible.Changed = $current -ne $Peers
+      if ($Ansible.Changed) {
+          w32tm /config /manualpeerlist:"$Peers" /syncfromflags:manual /reliable:yes /update | Out-Null
+          Restart-Service -Name w32time
+          w32tm /resync /nowait | Out-Null
+      }

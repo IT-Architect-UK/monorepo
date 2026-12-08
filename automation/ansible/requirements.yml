@@ -31,3 +31,9 @@ collections:
   # Lab passwords from Bitwarden Secrets Manager (inventory/testlab/group_vars/all/bitwarden.yml).
   # Needs the bitwarden-sdk Python package.
   - name: bitwarden.secrets
+  # Windows servers and the lab's Active Directory forest (testlab-identity.yml):
+  # WinRM modules and DNS zones and records (ansible.windows), and the forest,
+  # DCs, sites, OUs, groups and users (microsoft.ad). They connect over WinRM,
+  # which needs pywinrm on the control node.
+  - name: ansible.windows
+  - name: microsoft.ad

@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# roles/lab_ad — replica.yml: promote another DC into the forest
+# =============================================================================
+# Points this server's DNS at the first DC (so it can find the domain), then
+# promotes it into the lab site with DNS. Does nothing if it is already a DC.
+# =============================================================================
+
+- name: Point DNS at the first domain controller
+  ansible.windows.win_dns_client:
+    adapter_names: "*"
+    dns_servers: "{{ groups['lab_dc_first'] | map('extract', hostvars, 'ansible_host') | list }}"
+
+- name: Promote {{ inventory_hostname }} to a domain controller (then reboot)
+  microsoft.ad.domain_controller:
+    dns_domain_name: "{{ lab_domain }}"
+    domain_admin_user: "{{ lab_netbios }}\\Administrator"
+    domain_admin_password: "{{ lab_template_admin_password }}"
+    safe_mode_password: "{{ lab_ad_dsrm_password }}"
+    site_name: "{{ lab_ad_site_name }}"
+    install_dns: true
+    state: domain_controller
+    reboot: true
+
+- name: Wait for Active Directory on {{ inventory_hostname }}
+  ansible.builtin.include_tasks: wait_ready.yml

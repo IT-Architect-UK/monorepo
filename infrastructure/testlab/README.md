@@ -37,6 +37,21 @@ is ever stored in this repository.
 
 ## Create
 
+One phase at a time, with one command on the control node:
+
+```bash
+~/monorepo/infrastructure/testlab/lab.sh <phase>      # e.g. identity
+```
+
+[`lab.sh`](lab.sh) pulls the latest code, updates the control node's Python
+packages and Ansible collections when their lists change, asks for any
+Bitwarden secret ID the phase needs that `local.yml` lacks (and saves it),
+runs the phase with a full log in `~/testlab-logs/`, and ends with a short
+summary to read or share. Extra options go to `ansible-playbook`, e.g.
+`lab.sh network --check`.
+
+Or everything, straight from Ansible:
+
 ```bash
 cd automation/ansible
 ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml
@@ -50,9 +65,9 @@ command again.
 |-------|-----|--------------|--------|
 | Foundation | `foundation` | vCenter folders, the `testlab` tag, the build media folder | Built |
 | Sources | `sources` | Checks the ISO library has every ISO the lab needs | Built |
-| Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Next |
-| Identity | `identity` | testlab.private forest, OUs, groups, service accounts | Planned |
 | Network | `network` | `LAB_` rule groups on the OPNsense firewall: [docs/network.md](docs/network.md) | Built |
+| Identity | `identity` | testlab.private forest: DC01 and DC02, DNS, OUs, groups, service accounts: [docs/identity.md](docs/identity.md) | Built |
+| Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Planned |
 | Services | `services` | WSUS, the binary repository, GitLab, AAP | Planned |
 | Server builds | `servers` | CSV deployment with build layers 4 to 10 | Planned |
 

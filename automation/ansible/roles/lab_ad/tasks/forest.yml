@@ -1,0 +1,19 @@
+---
+# =============================================================================
+# roles/lab_ad — forest.yml: create the forest on the first domain controller
+# =============================================================================
+# Installs AD DS and DNS and promotes this server to the first DC of a new
+# forest. Does nothing if the forest already exists. The built-in
+# Administrator becomes the domain Administrator, with the same password.
+# =============================================================================
+
+- name: Create the {{ lab_domain }} forest (installs AD DS and DNS, then reboots)
+  microsoft.ad.domain:
+    dns_domain_name: "{{ lab_domain }}"
+    domain_netbios_name: "{{ lab_netbios }}"
+    safe_mode_password: "{{ lab_ad_dsrm_password }}"
+    install_dns: true
+    reboot: true
+
+- name: Wait for the new domain to answer
+  ansible.builtin.include_tasks: wait_ready.yml

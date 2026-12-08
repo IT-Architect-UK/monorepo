@@ -1,0 +1,14 @@
+{# Short summary of an identity run: what lab.sh prints at the end. #}
+Identity phase: {{ lab_domain }}   {{ now(fmt='%Y-%m-%d %H:%M') }}
+{% for dc in lab_identity_dc_names %}
+{{ '%-6s' | format(dc) }} {{ hostvars[dc].ansible_host }}{{ '  (first DC, PDC emulator)' if dc == lab_identity_first_dc else '' }}
+{%   for result in hostvars[dc].lab_ad_verify_results | default([{'check': 'health checks', 'ok': false, 'detail': 'did not run'}]) %}
+  {{ 'PASS' if result.ok else 'FAIL' }}  {{ '%-17s' | format(result.check) }} {{ result.detail }}
+{%   endfor %}
+{% endfor %}
+{% set disabled = hostvars[lab_identity_first_dc].lab_ad_disabled_accounts | default([]) %}
+Directory: {{ hostvars[lab_identity_first_dc].lab_ad_ous | default([]) | length }} OUs, {{ hostvars[lab_identity_first_dc].lab_ad_groups | default([]) | length }} groups, {{ hostvars[lab_identity_first_dc].lab_ad_users | default([]) | length }} service accounts{{ ', plus ' ~ lab_ad_named_admin_username if lab_ad_named_admin_username | length > 0 else '' }}
+{% if disabled %}
+Disabled until their Bitwarden secret is set: {{ disabled | join(', ') }}
+{% endif %}
+Result: {{ 'all checks passed' if lab_identity_failures | int == 0 else lab_identity_failures ~ ' check(s) failed' }}

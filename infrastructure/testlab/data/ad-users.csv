@@ -1,0 +1,3 @@
+sam_account_name,path,description,groups,password_var
+svc-ansible,"OU=Service Accounts,OU=Domain Users",Ansible automation: joins servers and downloads from the binary repository,SVR-Deny-Interactive-Logon,vault_lab_binary_repo_password
+svc-scriptsync,"OU=Service Accounts,OU=Domain Users",Copies the team script repositories to the binary repository,SVR-Deny-Interactive-Logon;SVR-Allow-Logon-As-A-Batch;SVR-Allow-Run-A-Scheduled-Task,vault_lab_scriptsync_password

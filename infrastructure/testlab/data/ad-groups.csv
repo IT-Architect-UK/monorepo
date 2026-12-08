@@ -1,0 +1,17 @@
+name,path,scope,description
+SVR-Deny-Interactive-Logon,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Accounts that cannot log on through RDP or at the console
+SVR-Allow-Logon-As-A-Service,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Accounts allowed to run as a service
+SVR-Application-Service-Accounts,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Application service accounts (not managed by Active Directory)
+SVR-Allow-Logon-As-A-Batch,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Accounts allowed to run a batch job
+SVR-Allow-Run-A-Scheduled-Task,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Accounts allowed to run a scheduled task with cached credentials
+SVR-Disable-Strict-Passwords,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Accounts exempt from the strict password policy
+RBAG-AD-Admins,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Change access to all Active Directory services and objects
+RBAG-AD-Operations,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Privileged access to Active Directory tools and services
+RBAG-AD-User-Admins,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Can unlock accounts and reset passwords
+RBAG-SVR-Admin,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Groups",global,Administrators of every server and of the AD tooling
+GG-AAP-Admins,"OU=Automation Groups,OU=Domain Groups",global,Ansible Automation Platform administrators
+GG-AAP-Developers,"OU=Automation Groups,OU=Domain Groups",global,Write and run playbooks in Ansible Automation Platform
+GG-AAP-Viewers,"OU=Automation Groups,OU=Domain Groups",global,Read-only access to Ansible Automation Platform
+GG-SME-Wintel,"OU=Automation Groups,OU=Domain Groups",global,Windows build experts: edit Windows build data and scripts
+GG-SME-Linux,"OU=Automation Groups,OU=Domain Groups",global,Linux build experts: edit Linux build data and scripts
+GG-SME-Apps,"OU=Automation Groups,OU=Domain Groups",global,Application build experts: edit application packages and scripts

@@ -1,0 +1,104 @@
+---
+# =============================================================================
+# roles/lab_windows_iso_install — finish.yml: wait for Setup, then tidy up
+# =============================================================================
+# Runs on the control node after create.yml (for every server first, so builds
+# run in parallel). firstlogon.ps1 shuts the server down when it has finished,
+# which is the signal that Setup worked. This file then:
+#
+#   1. waits for that shutdown (or takes a console screenshot if it never comes)
+#   2. removes the answer-file and VMware Tools DVDs, keeping the install DVD
+#   3. deletes the answer-file ISO from the datastore (it holds a password)
+#   4. powers the server on and waits for WinRM over HTTPS
+#
+# Safe to re-run: once the answer DVD is gone it only makes sure the server is
+# on and reachable.
+# =============================================================================
+
+- name: Load the shared settings for this server
+  ansible.builtin.include_tasks: vars.yml
+
+- name: Find the VM in its folder
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    folder: "{{ lab_windows_iso_install_folder_path }}"
+    name: "{{ lab_windows_iso_install_name }}"
+  register: lab_windows_iso_install_found
+
+- name: Remember its ID
+  ansible.builtin.set_fact:
+    lab_windows_iso_install_moid: "{{ lab_windows_iso_install_found.instance.moid }}"
+
+- name: Read the VM's devices
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    moid: "{{ lab_windows_iso_install_moid }}"
+    schema: vsphere
+    properties: [config.hardware.device]
+  register: lab_windows_iso_install_devices
+
+- name: Finish the first boot of {{ lab_windows_iso_install_name }}
+  # The answer DVD is still attached only until this block has run once.
+  when: lab_windows_iso_install_answer_iso in (lab_windows_iso_install_devices.instance | to_json)
+  block:
+    - name: Wait for Windows Setup and the first-logon script to finish
+      community.vmware.vmware_guest_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        moid: "{{ lab_windows_iso_install_moid }}"
+      register: lab_windows_iso_install_state
+      until: lab_windows_iso_install_state.instance.hw_power_status | default('') == 'poweredOff'
+      retries: "{{ (lab_windows_iso_install_timeout | int / 30) | round(0, 'ceil') | int }}"
+      delay: 30
+
+    - name: Remove the answer-file and VMware Tools DVDs
+      community.vmware.vmware_guest:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        folder: "{{ lab_windows_iso_install_folder_path }}"
+        name: "{{ lab_windows_iso_install_name }}"
+        cdrom:
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 1
+            state: absent
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 2
+            state: absent
+
+  rescue:
+    - name: Save a screenshot of the console to show where it stopped
+      community.vmware.vmware_guest_screenshot:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        moid: "{{ lab_windows_iso_install_moid }}"
+        local_path: "{{ lab_log_dir }}"
+      register: lab_windows_iso_install_screenshot
+      failed_when: false
+
+    - name: Stop with what to look at
+      ansible.builtin.fail:
+        msg: >-
+          {{ lab_windows_iso_install_name }} did not finish its unattended
+          install within {{ lab_windows_iso_install_timeout }} seconds.
+          Console screenshot:
+          {{ lab_windows_iso_install_screenshot.screenshot_info.download_local_path | default('not available') }}.
+          Inside the VM, C:\Windows\Panther\setupact.log and
+          C:\Windows\Temp\lab-firstlogon.log say what happened.
+
+- name: Delete the answer-file ISO from the datastore
+  community.vmware.vsphere_file:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    datastore: "{{ lab_vcenter_datastore }}"
+    path: "{{ lab_build_media_folder }}/{{ lab_windows_iso_install_answer_iso }}"
+    state: absent
+    timeout: 60
+
+- name: Power on {{ lab_windows_iso_install_name }}
+  vmware.vmware.vm_powerstate:
+    moid: "{{ lab_windows_iso_install_moid }}"
+    state: powered-on
+
+- name: Wait for WinRM over HTTPS on {{ lab_windows_iso_install_server.ip_address }}
+  ansible.builtin.wait_for:
+    host: "{{ lab_windows_iso_install_server.ip_address }}"
+    port: "{{ lab_windows_winrm_port }}"
+    timeout: 900

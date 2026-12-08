@@ -48,7 +48,10 @@ values from the Bitwarden generator.
 | Secret name | What it is | Used from |
 |-------------|------------|-----------|
 | `vc-testlab-svc@<sso-domain>` | vCenter account `vc-testlab-svc@<sso-domain>` | Step 1 |
-| `template-administrator` | Built-in Administrator inside templates during a build (12+ characters) | Template step |
+| `testlab-admin-password` | Built-in Administrator during builds; on the first DC it becomes the domain Administrator (12+ characters) | Identity step |
+| `testlab-dsrm-password` | Directory Services Restore Mode password of the domain controllers | Identity step |
+| `testlab-scriptsync-password` | Script sync account `svc-scriptsync` (optional until the GitLab step) | Identity step |
+| `testlab-named-admin-password` | Your personal admin account in the lab domain (optional) | Identity step |
 | `nas-svc-testlab-seed` | Read-only SFTP account `svc-testlab-seed` on the NAS | Binary repository step |
 | `binary-repo-svc-ansible` | Read-only download account `svc-ansible` | Binary repository step |
 | `opnsense-api-key` | API key of the firewall API user `svc-testlab-fw` ([network.md](network.md)) | Network step |

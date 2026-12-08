@@ -121,6 +121,18 @@
       # One answer-file ISO per template edition.
       loop: [core, desktop]
 
+    - name: Delete answer-file ISOs left by servers installed from the ISO
+      community.vmware.vsphere_file:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        # Normally deleted at the end of each build; this catches interrupted ones.
+        path: "{{ lab_build_media_folder }}/{{ item.hostname | lower }}-answer.iso"
+        state: absent
+        timeout: 60
+      loop: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv | selectattr('os', 'search', 'Windows') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
     # ── Remove the fence, only if nothing else is inside it ─────────────────
     - name: Remove the lab folders and tag
       when: lab_destroy_others | default([]) | length == 0

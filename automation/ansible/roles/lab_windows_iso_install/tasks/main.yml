@@ -1,0 +1,14 @@
+---
+# =============================================================================
+# roles/lab_windows_iso_install — install one Windows server from the ISO
+# =============================================================================
+# Creates the VM and runs an unattended Windows Setup, then waits until the
+# server answers on WinRM over HTTPS. To build several servers in parallel,
+# call tasks_from: create for each of them first, then tasks_from: finish.
+# =============================================================================
+
+- name: Create the VM and start Windows Setup
+  ansible.builtin.include_tasks: create.yml
+
+- name: Wait for Setup to finish and tidy up
+  ansible.builtin.include_tasks: finish.yml

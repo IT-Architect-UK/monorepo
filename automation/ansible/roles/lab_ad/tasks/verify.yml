@@ -1,0 +1,81 @@
+---
+# =============================================================================
+# roles/lab_ad — verify.yml: health checks on one domain controller
+# =============================================================================
+# Runs on every DC and leaves the results in lab_ad_verify_results, a list of
+# { check, ok, detail }, for the run summary. A brand-new DC needs a few
+# minutes before SYSVOL is shared and replication has run, so the checks are
+# repeated until they all pass or the retries run out. They never fail the
+# task themselves: the playbook decides, after printing every result.
+#
+#   dcdiag        the tests in lab_ad_dcdiag_tests
+#   replication   every inbound partner's last replication succeeded
+#   partners      it replicates with every other DC
+#   SYSVOL        the SYSVOL and NETLOGON shares exist
+#   DNS           every DC's name and address resolve both ways here,
+#                 and a name outside the lab resolves through the forwarders
+# =============================================================================
+
+- name: Check the health of {{ inventory_hostname }}
+  ansible.windows.win_powershell:
+    parameters:
+      Tests: "{{ lab_ad_dcdiag_tests }}"
+      DomainControllers: >-
+        {{ groups['lab_domain_controllers']
+           | map('extract', hostvars, 'ansible_host')
+           | zip(groups['lab_domain_controllers'] | map('lower') | map('regex_replace', '$', '.' ~ lab_domain))
+           | map('join', '=') | list }}
+      ExternalName: "{{ lab_ad_external_test_name | default('www.microsoft.com') }}"
+    script: |
+      param([string[]] $Tests, [string[]] $DomainControllers, [string] $ExternalName)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+
+      function Result([string] $Check, [bool] $Ok, [string] $Detail) {
+          [pscustomobject] @{ check = $Check; ok = $Ok; detail = $Detail }
+      }
+
+      # dcdiag's exit code is not reliable, so read its output instead.
+      $testArgs = $Tests | ForEach-Object { "/test:$_" }
+      $dcdiag = (& dcdiag.exe /s:$env:COMPUTERNAME @testArgs 2>&1) -join "`n"
+      $failed = [regex]::Matches($dcdiag, 'failed test (\S+)') | ForEach-Object { $_.Groups[1].Value }
+      Result 'dcdiag' ($failed.Count -eq 0) $(if ($failed) { 'failed: ' + ($failed -join ', ') } else { "$($Tests.Count) tests passed" })
+
+      $partners = @(Get-ADReplicationPartnerMetadata -Target $env:COMPUTERNAME -ErrorAction SilentlyContinue)
+      $bad = @($partners | Where-Object LastReplicationResult -ne 0)
+      $expected = $DomainControllers.Count - 1
+      Result 'replication' ($bad.Count -eq 0) $(if ($bad) { "errors from: $(($bad.Partner | ForEach-Object { ($_ -split ',')[1] }) -join ', ')" } else { 'last inbound replication succeeded' })
+      Result 'partners' ($partners.Count -ge $expected) "$($partners.Count) of $expected expected"
+
+      $shares = @(Get-SmbShare -Name SYSVOL, NETLOGON -ErrorAction SilentlyContinue).Name
+      Result 'SYSVOL' ($shares.Count -eq 2) $(if ($shares.Count -eq 2) { 'SYSVOL and NETLOGON shared' } else { 'not shared yet' })
+
+      $dnsProblems = foreach ($pair in $DomainControllers) {
+          $ip, $fqdn = $pair -split '='
+          $forward = Resolve-DnsName -Name $fqdn -Type A -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue
+          if ($forward.IPAddress -notcontains $ip) { "$fqdn -> $ip missing" }
+          $reverse = Resolve-DnsName -Name $ip -Type PTR -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue
+          if ($reverse.NameHost -notcontains $fqdn) { "$ip -> $fqdn missing" }
+      }
+      Result 'DNS (lab)' (-not $dnsProblems) $(if ($dnsProblems) { $dnsProblems -join '; ' } else { 'every DC resolves both ways' })
+
+      $external = Resolve-DnsName -Name $ExternalName -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue
+      Result 'DNS (forwarders)' ([bool] $external) $(if ($external) { "$ExternalName resolves" } else { "$ExternalName does not resolve" })
+  register: lab_ad_verify
+  # Done when the script ran, returned results, and every result passed.
+  until: >-
+    lab_ad_verify.output | default([]) | length > 0
+    and lab_ad_verify.output | rejectattr('ok') | list | length == 0
+  retries: "{{ lab_ad_verify_retries }}"
+  delay: "{{ lab_ad_verify_delay }}"
+  failed_when: false
+  changed_when: false
+
+- name: Keep the results for the summary
+  ansible.builtin.set_fact:
+    lab_ad_verify_results: >-
+      {{ lab_ad_verify.output
+         if lab_ad_verify.output | default([]) | length > 0
+         else [{'check': 'health checks', 'ok': false,
+                'detail': (lab_ad_verify.error | default([{}]) | first).exception.message
+                          | default(lab_ad_verify.msg | default('the check script returned nothing'))}] }}
