@@ -114,7 +114,19 @@ try {
         return
     }
 
-    # -- 1. ISOs -------------------------------------------------------------
+    # -- 1. Checks: port group and host, before anything is changed ----------
+    $dcView = Get-View $dc.Id -Property Name
+    $network = if ($PortGroup) {
+        [pscustomobject]@{ Name = $PortGroup; Distributed = [bool](Get-VDPortgroup -Name $PortGroup -ErrorAction SilentlyContinue) }
+    } else {
+        Find-PortGroupByVlan -DatacenterView $dcView -Id $VlanId
+    }
+    $targetHost = if ($VMHost) { Get-VMHost -Name $VMHost -Location $dc } else { @(Get-VMHost -Location $dc) }
+    if (@($targetHost).Count -ne 1) {
+        throw "Found $(@($targetHost).Count) hosts. Name the one for $Name with -VMHost."
+    }
+
+    # -- 2. ISOs -------------------------------------------------------------
     New-PSDrive -Name LabDs -PSProvider VimDatastore -Root '\' -Location $ds -Scope Script -WhatIf:$false | Out-Null
     try {
         if (-not (Test-Path "LabDs:\$IsoFolder") -and $PSCmdlet.ShouldProcess("[$Datastore]", "Create folder $IsoFolder")) {
@@ -140,6 +152,9 @@ try {
                 if ($match.Count -ne 1) {
                     throw "Expected one ISO matching '$iso' in [$Datastore] $IsoFolder, found $($match.Count). Give the exact file name or a local path."
                 }
+                if ($match[0].Length -lt 1GB) {
+                    throw "$($match[0].Name) is only $([math]::Round($match[0].Length / 1MB)) MB. Is its upload still running?"
+                }
                 $fileName = $match[0].Name
                 Write-Host "Using [$Datastore] $IsoFolder/$fileName"
             }
@@ -150,18 +165,7 @@ try {
     }
     $rhelPath, $ksPath = $isoPaths
 
-    # -- 2. VM ---------------------------------------------------------------
-    $dcView = Get-View $dc.Id -Property Name
-    $network = if ($PortGroup) {
-        [pscustomobject]@{ Name = $PortGroup; Distributed = [bool](Get-VDPortgroup -Name $PortGroup -ErrorAction SilentlyContinue) }
-    } else {
-        Find-PortGroupByVlan -DatacenterView $dcView -Id $VlanId
-    }
-    $targetHost = if ($VMHost) { Get-VMHost -Name $VMHost -Location $dc } else { @(Get-VMHost -Location $dc) }
-    if (@($targetHost).Count -ne 1) {
-        throw "Found $(@($targetHost).Count) hosts. Name the one for $Name with -VMHost."
-    }
-
+    # -- 3. VM ---------------------------------------------------------------
     if (-not $PSCmdlet.ShouldProcess($Name, "Create VM ($NumCpu vCPU, $MemoryGB GB, $DiskGB GB) on $($network.Name) and start the RHEL install")) {
         return
     }
