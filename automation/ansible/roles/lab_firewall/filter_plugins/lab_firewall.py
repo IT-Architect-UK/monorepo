@@ -245,11 +245,14 @@ def _resolve(refs, endpoints, side, rule):
 
 
 def _sort_key(value):
-    """Sort addresses numerically and anything else (names, ports) as text."""
+    """Sort ports and addresses numerically, anything else (names) as text."""
+    first = value.split(":")[0]
+    if first.isdigit():
+        return (0, int(first), value)
     try:
-        return (0, int(ipaddress.ip_network(value, strict=False).network_address), value)
+        return (1, int(ipaddress.ip_network(value, strict=False).network_address), value)
     except ValueError:
-        return (1, 0, value)
+        return (2, 0, value)
 
 
 # ── The diff ──────────────────────────────────────────────────────────────────
