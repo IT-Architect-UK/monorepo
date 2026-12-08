@@ -11,6 +11,8 @@
 #     (the empty folder itself stays: vSphere cannot delete datastore folders
 #     through this API, and an empty folder costs nothing).
 #   - The empty TestLab folders, then the tag and tag category.
+#   - Every LAB_ alias, rule and rule group category on the OPNsense firewall
+#     (after saving its config.xml). Nothing else on the firewall is touched.
 #
 # It never touches the ISO library, the seed store, the binary repository's
 # source files, git, or anything outside the TestLab folder.
@@ -23,8 +25,7 @@
 #   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
 #     -e confirm_destroy=testlab.private
 #
-# Later steps add their own clean-up here (for example removing the LAB_
-# firewall objects on the router) as those steps are built.
+# Later steps add their own clean-up here as those steps are built.
 # =============================================================================
 
 - name: Destroy the test lab
@@ -163,3 +164,15 @@
           objects are still inside: {{ lab_destroy_others | map(attribute='guest_name') | join(', ') }}.
           Move or delete them, then run this playbook again.
       when: lab_destroy_others | default([]) | length > 0
+
+# Runs only after the vCenter clean-up above has succeeded.
+- name: Remove the lab's firewall objects
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Remove every LAB_ object from the firewall
+      ansible.builtin.include_role:
+        name: lab_firewall
+      vars:
+        lab_firewall_state: absent

@@ -17,6 +17,7 @@
 #   sources      check the ISO library on the datastore            (available)
 #   templates    Windows Server 2025 golden templates              (next step)
 #   identity     testlab.private forest                            (planned)
+#   network      LAB_ rule groups on the OPNsense firewall         (available)
 #   ...
 # =============================================================================
 
@@ -27,3 +28,7 @@
 - name: Sources
   ansible.builtin.import_playbook: check-sources.yml
   tags: [sources]
+
+- name: Network
+  ansible.builtin.import_playbook: testlab-network.yml
+  tags: [network]

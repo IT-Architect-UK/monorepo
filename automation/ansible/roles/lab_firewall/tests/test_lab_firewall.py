@@ -1,0 +1,157 @@
+"""Unit tests for the lab firewall filter plugin. No firewall needed."""
+
+import copy
+import importlib.util
+import pathlib
+
+import pytest
+import yaml
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = HERE.parents[4]
+
+spec = importlib.util.spec_from_file_location(
+    "lab_firewall", HERE.parent / "filter_plugins" / "lab_firewall.py")
+lab_firewall = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lab_firewall)
+
+POLICY = yaml.safe_load((REPO / "infrastructure/testlab/data/firewall-policy.yml").read_text())
+
+SERVERS = [
+    {"ip_address": "192.168.8.190", "os": "Windows Server 2025", "role": "domain_controller"},
+    {"ip_address": "192.168.8.191", "os": "Windows Server 2025", "role": "domain_controller"},
+    {"ip_address": "192.168.8.192", "os": "RHEL 9", "role": "aap"},
+    {"ip_address": "192.168.8.193", "os": "Ubuntu 24.04", "role": "gitlab"},
+]
+
+SETTINGS = {
+    "prefix": "LAB_",
+    "ranges": [["192.168.8.190", "192.168.8.199"], ["192.168.9.190", "192.168.9.199"]],
+    "admin_networks": ["192.168.2.0/24", "192.168.3.0/24", "192.168.4.0/24"],
+    "upstream_dns": ["192.168.4.100", "192.168.4.101"],
+    "vcenter": "vcenter.example.internal",
+    "seed_host": "nas.example.internal",
+    "sequence_start": 1000,
+}
+
+
+def plan(policy=POLICY, servers=SERVERS, settings=SETTINGS):
+    return lab_firewall.lab_firewall_plan(policy, servers, settings)
+
+
+def alias(result, name):
+    return next(a["payload"] for a in result["aliases"] if a["key"] == name)
+
+
+def test_everything_carries_the_prefix():
+    result = plan()
+    assert all(c["key"].startswith("LAB_") for c in result["categories"])
+    assert all(a["key"].startswith("LAB_") for a in result["aliases"])
+    assert all(r["key"].startswith("LAB_") for r in result["rules"])
+
+
+def test_servers_join_os_and_role_groups():
+    result = plan()
+    assert alias(result, "LAB_GRP_OS_WINDOWS")["content"] == "192.168.8.190\n192.168.8.191"
+    assert alias(result, "LAB_GRP_OS_LINUX")["content"] == "192.168.8.192\n192.168.8.193"
+    assert alias(result, "LAB_GRP_ROLE_DOMAIN_CONTROLLER")["content"] == "192.168.8.190\n192.168.8.191"
+
+
+def test_policy_roles_get_an_alias_before_any_server_has_them():
+    assert alias(plan(), "LAB_GRP_ROLE_WSUS")["content"] == ""
+
+
+def test_lab_ranges_are_expanded_to_twenty_addresses():
+    content = alias(plan(), "LAB_NET_LAB")["content"].split("\n")
+    assert len(content) == 20
+    assert content[0] == "192.168.8.190" and content[-1] == "192.168.9.199"
+
+
+def test_services_split_into_tcp_and_udp_port_aliases():
+    result = plan()
+    assert "49152:65535" in alias(result, "LAB_SVC_AD_TCP")["content"].split("\n")
+    assert alias(result, "LAB_SVC_AD_UDP")["type"] == "port"
+    assert not any(a["key"] == "LAB_SVC_ICMP_TCP" for a in result["aliases"])
+
+
+def test_internet_means_not_private():
+    rule = next(r["payload"] for r in plan()["rules"]
+                if "WSUS to Microsoft Update" in r["key"])
+    assert rule["destination_net"] == "LAB_NET_PRIVATE"
+    assert rule["destination_not"] == "1"
+
+
+def test_every_rule_is_a_floating_quick_allow():
+    for rule in plan()["rules"]:
+        p = rule["payload"]
+        assert (p["action"], p["quick"], p["interface"], p["direction"]) == ("pass", "1", "", "in")
+
+
+def test_rule_keys_are_unique():
+    keys = [r["key"] for r in plan()["rules"]]
+    assert len(keys) == len(set(keys))
+
+
+def test_same_input_gives_same_fingerprints():
+    assert plan() == plan()
+
+
+def test_a_new_server_changes_only_its_groups():
+    before = {a["key"]: a["payload"]["description"] for a in plan()["aliases"]}
+    servers = SERVERS + [{"ip_address": "192.168.9.190", "os": "Windows Server 2025", "role": "web"}]
+    after = {a["key"]: a["payload"]["description"] for a in plan(servers=servers)["aliases"]}
+    changed = {k for k in after if before.get(k) != after[k]}
+    assert changed == {"LAB_GRP_OS_WINDOWS", "LAB_GRP_ROLE_WEB"}
+
+
+def test_unknown_service_or_endpoint_fails_clearly():
+    bad = copy.deepcopy(POLICY)
+    bad["rule_groups"][0]["rules"][0]["services"] = ["nope"]
+    with pytest.raises(ValueError, match="unknown service 'nope'"):
+        plan(policy=bad)
+    bad = copy.deepcopy(POLICY)
+    bad["rule_groups"][0]["rules"][0]["to"] = "role_typo"
+    with pytest.raises(ValueError, match="unknown 'to' endpoint 'role_typo'"):
+        plan(policy=bad)
+
+
+# ── Diff ──────────────────────────────────────────────────────────────────────
+
+def test_diff_adds_everything_on_an_empty_firewall():
+    rules = plan()["rules"]
+    diff = lab_firewall.lab_firewall_diff(rules, [], "description", "LAB_")
+    assert len(diff["add"]) == len(rules) and not diff["change"] and not diff["delete"]
+
+
+def test_diff_is_quiet_when_nothing_changed():
+    rules = plan()["rules"]
+    existing = [{"uuid": str(i), "description": r["description"]} for i, r in enumerate(rules)]
+    diff = lab_firewall.lab_firewall_diff(rules, existing, "description", "LAB_")
+    assert len(diff["unchanged"]) == len(rules)
+    assert not diff["add"] and not diff["change"] and not diff["delete"]
+
+
+def test_diff_updates_changed_and_deletes_stale_lab_objects_only():
+    aliases = plan()["aliases"]
+    existing = [{"uuid": "u%d" % i, "name": a["key"], "description": a["payload"]["description"]}
+                for i, a in enumerate(aliases)]
+    existing[0]["description"] = "old #00000000"
+    existing.append({"uuid": "stale", "name": "LAB_OLD_GROUP", "description": "x"})
+    existing.append({"uuid": "mine", "name": "HOME_NAS", "description": "not the lab's"})
+    diff = lab_firewall.lab_firewall_diff(aliases, existing, "name", "LAB_")
+    assert [u["uuid"] for u in diff["change"]] == ["u0"]
+    assert [d["uuid"] for d in diff["delete"]] == ["stale"]
+
+
+def test_diff_removes_everything_when_nothing_is_desired():
+    existing = [{"uuid": "1", "name": "LAB_X"}, {"uuid": "2", "name": "WAN_GW"}]
+    diff = lab_firewall.lab_firewall_diff([], existing, "name", "LAB_")
+    assert [d["uuid"] for d in diff["delete"]] == ["1"]
+
+
+def test_categories_are_never_updated_only_added_or_deleted():
+    cats = plan()["categories"]
+    existing = [{"uuid": "c1", "name": cats[0]["key"]}]
+    diff = lab_firewall.lab_firewall_diff(cats, existing, "name", "LAB_")
+    assert [u["uuid"] for u in diff["unchanged"]] == ["c1"]
+    assert len(diff["add"]) == len(cats) - 1 and not diff["change"]

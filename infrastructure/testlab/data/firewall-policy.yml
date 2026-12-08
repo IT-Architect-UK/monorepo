@@ -1,0 +1,183 @@
+---
+# =============================================================================
+# firewall-policy.yml — the lab's network firewall policy, in one place
+# =============================================================================
+# The lab_firewall role turns this file into OPNsense aliases and
+# rules. Edit it here, re-run the network phase, and the firewall follows.
+#
+# Three layers, as on a typical enterprise firewall:
+#
+#   services      service groups: the ports one service needs (e.g. AD)
+#   rule_groups   named collections of rules. Each becomes an OPNsense
+#                 category, so it can be filtered on the Rules page.
+#                 "Baseline Windows" and "Baseline Linux" are the standard
+#                 rule sets every server of that OS gets.
+#   endpoints     who a rule is from and to (see below)
+#
+# Endpoints a rule can use in "from" and "to":
+#
+#   os_windows, os_linux   every lab server of that OS (from the server CSVs)
+#   role_<role>            every lab server with that role, e.g.
+#                          role_domain_controller (from the CSVs' role column)
+#   lab                    every address the lab may use on both VLANs
+#   admin                  your admin networks (lab_admin_networks)
+#   upstream_dns           DNS servers outside the lab (lab_upstream_dns)
+#   vcenter                vCenter (lab_vcenter_server)
+#   seed                   the seed store NAS (lab_seed_host)
+#   internet               anything that is not a private address
+#
+# A server joins its groups automatically: add it to a server CSV with its OS
+# and role, run the network phase, and it is in the right aliases. Rules never
+# name a single server, so adding a server never means editing a rule.
+#
+# Every object this creates on OPNsense starts with LAB_. Nothing else on the
+# firewall is read for changes, edited or deleted.
+# =============================================================================
+
+# ── Service groups ────────────────────────────────────────────────────────────
+# Ports per protocol. Ranges are written low-high. "icmp: true" adds ICMP.
+
+services:
+  ad:
+    description: Active Directory for Windows (DNS, Kerberos, NTP, LDAP, SMB, GC, RPC)
+    tcp: [53, 88, 135, 389, 445, 464, 636, 3268-3269, 49152-65535]
+    udp: [53, 88, 123, 389, 464]
+  ad_linux:
+    description: Active Directory for Linux via SSSD (DNS, Kerberos, NTP, LDAP)
+    tcp: [53, 88, 389, 464, 636]
+    udp: [53, 88, 123, 389, 464]
+  dns:
+    description: DNS
+    tcp: [53]
+    udp: [53]
+  ntp:
+    description: Time
+    udp: [123]
+  https:
+    description: HTTPS
+    tcp: [443]
+  web:
+    description: HTTP and HTTPS
+    tcp: [80, 443]
+  wsus:
+    description: Windows Server Update Services
+    tcp: [8530, 8531]
+  winrm:
+    description: WinRM for Ansible (HTTP is used only while a server is built)
+    tcp: [5985, 5986]
+  rdp:
+    description: Remote Desktop
+    tcp: [3389]
+  ssh:
+    description: SSH and SFTP
+    tcp: [22]
+  icmp:
+    description: Ping
+    icmp: true
+
+# ── Server groups ─────────────────────────────────────────────────────────────
+# Roles the rules below refer to. Each gets an alias even before any server
+# with that role exists, so the rules can be in place first.
+
+groups:
+  roles:
+    - domain_controller
+    - aap
+    - wsus
+    - binary_repository
+    - gitlab
+    - gitlab_runner
+
+# ── Rule groups ───────────────────────────────────────────────────────────────
+# Order matters only for readability: these are all allow rules.
+
+rule_groups:
+
+  # Standard rule set for every Windows server.
+  - name: Baseline Windows
+    rules:
+      - description: Windows servers to the domain controllers
+        from: os_windows
+        to: role_domain_controller
+        services: [ad, icmp]
+      - description: Windows servers to WSUS
+        from: os_windows
+        to: role_wsus
+        services: [wsus]
+      - description: Windows servers to the binary repository
+        from: os_windows
+        to: role_binary_repository
+        services: [https]
+      - description: Ansible to Windows servers
+        from: role_aap
+        to: os_windows
+        services: [winrm]
+      - description: Admin networks to Windows servers
+        from: admin
+        to: os_windows
+        services: [rdp, icmp]
+
+  # Standard rule set for every Linux server.
+  - name: Baseline Linux
+    rules:
+      - description: Linux servers to the domain controllers
+        from: os_linux
+        to: role_domain_controller
+        services: [ad_linux, icmp]
+      - description: Linux servers to the binary repository
+        from: os_linux
+        to: role_binary_repository
+        services: [https]
+      - description: Linux servers to package repositories and time servers
+        from: os_linux
+        to: internet
+        services: [web, ntp]
+      - description: Ansible to Linux servers
+        from: role_aap
+        to: os_linux
+        services: [ssh, icmp]
+      - description: Admin networks to Linux servers
+        from: admin
+        to: os_linux
+        services: [ssh, icmp]
+
+  # What the shared services need beyond their OS baseline.
+  - name: Shared Services
+    rules:
+      - description: Ansible to vCenter
+        from: role_aap
+        to: vcenter
+        services: [https]
+      - description: Domain controllers forward to outside DNS
+        from: role_domain_controller
+        to: upstream_dns
+        services: [dns]
+      - description: WSUS to Microsoft Update
+        from: role_wsus
+        to: internet
+        services: [web]
+      - description: Ansible to collections, registries and Bitwarden
+        from: role_aap
+        to: internet
+        services: [web]
+      - description: GitLab and its runner to the internet
+        from: [role_gitlab, role_gitlab_runner]
+        to: internet
+        services: [web]
+      - description: Binary repository pulls from the seed store
+        from: role_binary_repository
+        to: seed
+        services: [ssh]
+      - description: Admin networks to the shared services' web pages
+        from: admin
+        to: [role_aap, role_gitlab, role_binary_repository]
+        services: [web]
+
+  # Needed while the lab is built, before the lab DCs answer DNS. Remove this
+  # group once every lab server uses the lab DCs.
+  - name: Bootstrap
+    rules:
+      - description: Lab servers to outside DNS until the lab DCs exist
+        from: lab
+        to: upstream_dns
+        services: [dns]

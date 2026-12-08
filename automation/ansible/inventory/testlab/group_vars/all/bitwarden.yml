@@ -30,3 +30,9 @@ vault_lab_seed_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_seed_pas
 
 # Read-only account that downloads from the binary repository.
 vault_lab_binary_repo_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_binary_repo_password_id, base_url=lab_bws_base_url) }}"
+
+# OPNsense API key of the lab's firewall API user.
+vault_lab_opnsense_api_key: "{{ lookup('bitwarden.secrets.lookup', lab_bws_opnsense_api_key_id, base_url=lab_bws_base_url) }}"
+
+# The secret half of that API key.
+vault_lab_opnsense_api_secret: "{{ lookup('bitwarden.secrets.lookup', lab_bws_opnsense_api_secret_id, base_url=lab_bws_base_url) }}"

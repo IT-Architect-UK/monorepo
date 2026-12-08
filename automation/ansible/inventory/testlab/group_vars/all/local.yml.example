@@ -74,6 +74,12 @@ lab_bws_seed_password_id: 00000000-0000-0000-0000-000000000000
 # Binary repository download account password.
 lab_bws_binary_repo_password_id: 00000000-0000-0000-0000-000000000000
 
+# OPNsense API key of the firewall API user.
+lab_bws_opnsense_api_key_id: 00000000-0000-0000-0000-000000000000
+
+# OPNsense API secret of the firewall API user.
+lab_bws_opnsense_api_secret_id: 00000000-0000-0000-0000-000000000000
+
 # Uncomment if your Bitwarden account is in the EU region.
 # lab_bws_base_url: https://vault.bitwarden.eu
 
@@ -84,3 +90,11 @@ lab_seed_host: nas.home.example
 
 # Seed folder as the SFTP account sees it.
 lab_seed_root: /testlab-seed
+
+# ── Network firewall ──────────────────────────────────────────────────────────
+
+# Networks you manage the lab from.
+lab_admin_cidrs: [192.168.2.0/24, 192.168.3.0/24, 192.168.4.0/24]
+
+# Uncomment only if the control node does not trust the firewall's certificate.
+# lab_opnsense_validate_certs: false

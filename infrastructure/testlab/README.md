@@ -23,6 +23,7 @@ is ever stored in this repository.
 | Playbooks | `automation/ansible/playbooks/testlab/` |
 | Roles | `automation/ansible/roles/lab_*` |
 | Shared server names and addresses | `infrastructure/testlab/data/resource-servers.csv` |
+| Firewall policy (service, server and rule groups) | `infrastructure/testlab/data/firewall-policy.yml`: [docs/network.md](docs/network.md) |
 | Source files (ISOs, GPOs, installers) | The ISO library and the seed store, outside the lab: [docs/source-files.md](docs/source-files.md) |
 | One-time setup | [docs/phase-0-prerequisites.md](docs/phase-0-prerequisites.md) |
 | Control node (AAP01, built first) | [aap01/README.md](aap01/README.md) |
@@ -51,7 +52,7 @@ command again.
 | Sources | `sources` | Checks the ISO library has every ISO the lab needs | Built |
 | Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Next |
 | Identity | `identity` | testlab.private forest, OUs, groups, service accounts | Planned |
-| Network | `network` | Lab firewall rule groups | Planned |
+| Network | `network` | `LAB_` rule groups on the OPNsense firewall: [docs/network.md](docs/network.md) | Built |
 | Services | `services` | WSUS, the binary repository, GitLab, AAP | Planned |
 | Server builds | `servers` | CSV deployment with build layers 4 to 10 | Planned |
 
@@ -70,6 +71,6 @@ ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
 Destroy deletes only VMs and templates that are both inside the `TestLab`
 VM folder **and** tagged `testlab`, then the empty folders and the tag.
 Anything else in that folder is reported
-and left alone. The ISO library, the seed store and AAP01 (the control
+and left alone. It then removes every `LAB_` object from the firewall. The ISO library, the seed store and AAP01 (the control
 node, kept outside the folder) are never touched. A
 rebuild is simply destroy, then create.

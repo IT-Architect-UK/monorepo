@@ -1,0 +1,95 @@
+---
+# Read-only checks. Nothing here changes the firewall. Each failure says what
+# to fix: address, certificate, API key, or a missing privilege.
+
+- name: Check the API key is set
+  ansible.builtin.assert:
+    that:
+      - lab_opnsense_api_key | length > 0
+      - lab_opnsense_api_secret | length > 0
+    fail_msg: >-
+      The OPNsense API key or secret is empty. Store both in Bitwarden and set
+      lab_bws_opnsense_api_key_id and lab_bws_opnsense_api_secret_id in
+      local.yml. See infrastructure/testlab/docs/network.md.
+    quiet: true
+  no_log: true
+
+- name: Call each API the role needs (read-only)
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/{{ item.path }}"
+    method: GET
+    status_code: [-1, 200, 401, 403, 404]
+  loop:
+    - { path: "firewall/alias/searchItem?current=1&rowCount=-1", needs: "Firewall: Alias: Edit" }
+    - { path: "firewall/category/searchItem?current=1&rowCount=-1", needs: "Firewall: Categories" }
+    - { path: "firewall/filter/searchRule?current=1&rowCount=-1", needs: "Firewall: Rules [new]" }
+    - { path: firewall/filter/getRule, needs: "Firewall: Rules [new]" }
+  loop_control:
+    label: "{{ item.path }}"
+  register: lab_firewall_probe
+  check_mode: false
+  failed_when: false
+
+- name: Stop if the firewall cannot be reached
+  ansible.builtin.assert:
+    that: lab_firewall_probe.results[0].status | default(-1) != -1
+    fail_msg: >-
+      Cannot reach {{ lab_opnsense_url }}:
+      {{ lab_firewall_probe.results[0].msg | default('no answer') }}.
+      If this is a certificate error, add the OPNsense CA to the control
+      node's trust store (or set lab_opnsense_validate_certs: false in
+      local.yml). Otherwise check lab_opnsense_url, and that the web GUI
+      listens on the lab gateway address.
+    quiet: true
+
+- name: Stop if the API key is wrong
+  ansible.builtin.assert:
+    that: lab_firewall_probe.results | map(attribute='status') | select('equalto', 401) | list | length == 0
+    fail_msg: >-
+      OPNsense refused the API key (HTTP 401). Check the key and secret in
+      Bitwarden match the ones downloaded for the API user.
+    quiet: true
+
+- name: Stop if the API user lacks a privilege
+  ansible.builtin.assert:
+    that: lab_firewall_missing | length == 0
+    fail_msg: >-
+      The API user cannot use: {{ lab_firewall_missing | join('; ') }}.
+      In OPNsense, System > Access > Users > (the API user) > Effective
+      Privileges, add the privileges named above, then run this again.
+    quiet: true
+  vars:
+    lab_firewall_missing: >-
+      {{ lab_firewall_probe.results
+         | rejectattr('status', 'equalto', 200)
+         | map(attribute='item')
+         | map(attribute='needs') | unique | list }}
+
+- name: Check this OPNsense version uses the expected rule fields
+  ansible.builtin.assert:
+    that: lab_firewall_fields_missing | length == 0
+    fail_msg: >-
+      The firewall's rule model has no {{ lab_firewall_fields_missing | join(', ') }}
+      field. This OPNsense version names rule fields differently from the
+      ones this role was written for (26.x). Nothing was changed.
+    quiet: true
+  vars:
+    lab_firewall_rule_template: "{{ lab_firewall_probe.results[3].json.rule | default({}) }}"
+    lab_firewall_fields_missing: >-
+      {{ ['enabled', 'sequence', 'action', 'quick', 'interface', 'direction',
+          'ipprotocol', 'protocol', 'source_net', 'source_not', 'destination_net',
+          'destination_not', 'destination_port', 'log', 'categories', 'description']
+         | difference(lab_firewall_rule_template.keys() | list) }}
+
+- name: Report what is on the firewall now
+  ansible.builtin.debug:
+    msg: >-
+      OPNsense API OK at {{ lab_opnsense_url }}. Existing lab objects:
+      {{ lab_firewall_lab_aliases | length }} aliases, {{ lab_firewall_lab_rules | length }} rules.
+  vars:
+    lab_firewall_lab_aliases: >-
+      {{ lab_firewall_probe.results[0].json.rows | default([])
+         | selectattr('name', 'defined') | selectattr('name', 'match', lab_firewall_prefix) | list }}
+    lab_firewall_lab_rules: >-
+      {{ lab_firewall_probe.results[2].json.rows | default([])
+         | selectattr('description', 'defined') | selectattr('description', 'match', lab_firewall_prefix) | list }}

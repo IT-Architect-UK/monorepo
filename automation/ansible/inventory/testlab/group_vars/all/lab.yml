@@ -104,6 +104,31 @@ lab_resource_servers_csv: "{{ lab_data_dir }}/resource-servers.csv"
 # your own in local.yml.
 lab_upstream_dns: [192.0.2.53]
 
+# ── Network firewall (OPNsense) ───────────────────────────────────────────────
+# The lab router. The network phase manages only LAB_ objects on it, through
+# its API. See infrastructure/testlab/docs/network.md.
+
+# Base URL of the OPNsense web GUI and API, as AAP01 reaches it.
+lab_opnsense_url: "https://{{ lab_resource_gateway }}"
+
+# Check the firewall's certificate. Set false in local.yml only if the control
+# node does not trust the firewall's (usually self-signed) certificate.
+lab_opnsense_validate_certs: true
+
+# API key and secret of the firewall's API user, from the secret store.
+lab_opnsense_api_key: "{{ vault_lab_opnsense_api_key }}"
+
+# Secret half of the API key.
+lab_opnsense_api_secret: "{{ vault_lab_opnsense_api_secret }}"
+
+# Where each run saves the firewall's config.xml before changing anything.
+# Outside the repository: the file holds password hashes.
+lab_opnsense_backup_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/testlab-backups/opnsense"
+
+# Networks you manage the lab from: they may reach RDP, SSH and the web pages
+# of lab servers. Placeholder (TEST-NET): set your own in local.yml.
+lab_admin_cidrs: [198.51.100.0/24]
+
 # ── Red Hat subscription ──────────────────────────────────────────────────────
 
 # Organisation ID and activation key that register every RHEL VM in the lab

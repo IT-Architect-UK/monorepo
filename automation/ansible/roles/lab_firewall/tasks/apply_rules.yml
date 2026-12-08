@@ -1,0 +1,48 @@
+---
+# Load rule changes the safe way. OPNsense takes a savepoint first, then
+# applies; if this control node cannot reach the API straight afterwards (for
+# example because a rule cut it off), the firewall rolls back on its own after
+# 60 seconds. Reaching it again confirms the change and cancels the rollback.
+
+- name: Take a savepoint
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/savepoint"
+    method: POST
+    body_format: json
+    body: {}
+    status_code: [200, 404]
+  register: lab_firewall_savepoint
+
+- name: Apply the rules (rolls back in 60 seconds unless confirmed)
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/apply/{{ lab_firewall_savepoint.json.revision }}"
+    method: POST
+    body_format: json
+    body: {}
+  changed_when: true
+  when: lab_firewall_savepoint.json.revision is defined
+
+- name: Check the API is still reachable after the change
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/searchRule?current=1&rowCount=1"
+    method: GET
+  when: lab_firewall_savepoint.json.revision is defined
+
+- name: Confirm the change (cancel the rollback)
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/cancelRollback/{{ lab_firewall_savepoint.json.revision }}"
+    method: POST
+    body_format: json
+    body: {}
+  changed_when: true
+  when: lab_firewall_savepoint.json.revision is defined
+
+# Older OPNsense versions without savepoints: apply directly.
+- name: Apply the rules (no savepoint available)
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/firewall/filter/apply"
+    method: POST
+    body_format: json
+    body: {}
+  changed_when: true
+  when: lab_firewall_savepoint.json.revision is not defined

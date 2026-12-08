@@ -1,0 +1,27 @@
+---
+# Defaults for lab_firewall. Connection settings (lab_opnsense_*) live
+# in inventory/testlab/group_vars/all/lab.yml with the other lab settings.
+
+# present: make OPNsense match the policy. absent: remove every lab object.
+lab_firewall_state: present
+
+# Every object the role creates starts with this, and it never reads for
+# changes, edits or deletes anything that does not.
+lab_firewall_prefix: LAB_
+
+# The policy: service groups, rule groups and their rules.
+lab_firewall_policy_file: "{{ lab_data_dir }}/firewall-policy.yml"
+
+# Server CSVs whose os and role columns decide group membership. The server
+# build step adds its own CSV here.
+lab_firewall_server_csvs:
+  - "{{ lab_resource_servers_csv }}"
+
+# First rule sequence number. Lab rules are numbered upwards from here.
+lab_firewall_sequence_start: 1000
+
+# Download the firewall's config.xml before any change (strongly recommended).
+lab_firewall_backup: true
+
+# Seconds to wait for each API call.
+lab_firewall_api_timeout: 30

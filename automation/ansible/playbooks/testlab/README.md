@@ -13,9 +13,10 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | Playbook | What it does |
 |----------|--------------|
 | `testlab-create.yml` | Runs every phase in order (tagged by phase, idempotent) |
-| `testlab-destroy.yml` | Removes lab VMs, templates, build media, folders and tag (never the ISO library). Needs `-e confirm_destroy=testlab.private`; use `--check` to preview |
+| `testlab-destroy.yml` | Removes lab VMs, templates, build media, folders and tag (never the ISO library), then every `LAB_` firewall object. Needs `-e confirm_destroy=testlab.private`; use `--check` to preview |
 | `testlab-foundation.yml` | vCenter folders, the `testlab` tag, the build media folder |
 | `check-sources.yml` | Checks every ISO the lab needs is in the ISO library on the datastore |
+| `testlab-network.yml` | `LAB_` rule groups on the OPNsense firewall (`--check` to preview) |
 
 All settings come from `inventory/testlab/group_vars/all/lab.yml`, overridden
 by your git-ignored `local.yml`. Passwords come from Bitwarden Secrets Manager

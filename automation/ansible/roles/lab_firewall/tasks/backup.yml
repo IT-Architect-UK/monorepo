@@ -1,0 +1,37 @@
+---
+# Download the firewall's whole config.xml before anything changes. Restore it
+# from System > Configuration > Backups if a change ever needs undoing by hand.
+# The file holds password hashes and keys, so it is readable by you only and
+# stays outside the repository.
+
+- name: Create the backup folder
+  ansible.builtin.file:
+    path: "{{ lab_opnsense_backup_dir }}"
+    state: directory
+    mode: "0700"
+  check_mode: false
+
+- name: Download config.xml from the firewall
+  ansible.builtin.uri:
+    url: "{{ lab_opnsense_url }}/api/core/backup/download/this"
+    method: GET
+    dest: "{{ lab_opnsense_backup_dir }}/opnsense-config-{{ now(fmt='%Y%m%d-%H%M%S') }}.xml"
+    mode: "0600"
+    status_code: [200, 403, 404]
+  register: lab_firewall_backup_file
+  # Saving a local copy changes nothing on the firewall.
+  changed_when: false
+  check_mode: false
+
+- name: Stop if the backup could not be taken
+  ansible.builtin.assert:
+    that: lab_firewall_backup_file.status == 200
+    fail_msg: >-
+      The configuration backup failed (HTTP {{ lab_firewall_backup_file.status }}),
+      so nothing was changed. Give the API user the "Diagnostics: Configuration
+      History" privilege, or set lab_firewall_backup: false to go on without one.
+    quiet: true
+
+- name: Report the backup
+  ansible.builtin.debug:
+    msg: "Firewall configuration saved to {{ lab_firewall_backup_file.path }}"

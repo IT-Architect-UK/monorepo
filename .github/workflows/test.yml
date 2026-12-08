@@ -30,8 +30,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install pytest
-        run: pip install --quiet pytest
+      - name: Install pytest and PyYAML
+        run: pip install --quiet pytest pyyaml
 
       - name: Compile every Python file
         run: |

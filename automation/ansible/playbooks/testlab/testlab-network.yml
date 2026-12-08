@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# testlab-network.yml — lab rule groups on the OPNsense firewall
+# =============================================================================
+# Turns infrastructure/testlab/data/firewall-policy.yml into LAB_ aliases,
+# categories and allow rules on the lab router, through its API. Each run
+# first checks the API (read-only) and saves the firewall's config.xml.
+# Nothing without the LAB_ prefix is ever changed.
+#
+# Preview (reads the firewall and saves a backup, changes nothing):
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-network.yml --check
+#
+# Apply:
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-network.yml
+#
+# Usually run through testlab-create.yml (tag: network). testlab-destroy.yml
+# removes every LAB_ object again.
+# =============================================================================
+
+- name: Lab rule groups on the firewall
+  hosts: localhost
+  gather_facts: false
+
+  roles:
+    - role: lab_preflight
+    - role: lab_firewall

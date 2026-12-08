@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# roles/lab_firewall — lab rule groups on OPNsense, through its API
+# =============================================================================
+# Every run, in this order:
+#   1. check.yml    read-only: reachable, signed in, rights, API fields
+#   2. backup.yml   download config.xml to the control node
+#   3. plan.yml     build the wanted aliases and rules from the policy + CSVs
+#   4. apply.yml    add, update and delete LAB_ objects to match
+#
+# With --check, steps 1 to 3 run for real (they only read) and step 4 shows
+# what it would change without changing anything.
+#
+# lab_firewall_state: absent skips the plan and deletes every LAB_ object.
+# =============================================================================
+
+- name: Talk to the OPNsense API
+  module_defaults:
+    ansible.builtin.uri:
+      url_username: "{{ lab_opnsense_api_key }}"
+      url_password: "{{ lab_opnsense_api_secret }}"
+      force_basic_auth: true
+      validate_certs: "{{ lab_opnsense_validate_certs }}"
+      timeout: "{{ lab_firewall_api_timeout }}"
+  block:
+    - name: Check the firewall can be managed
+      ansible.builtin.import_tasks: check.yml
+
+    - name: Back up the firewall configuration
+      ansible.builtin.import_tasks: backup.yml
+      when: lab_firewall_backup | bool
+
+    - name: Plan the lab objects from the policy
+      ansible.builtin.import_tasks: plan.yml
+      when: lab_firewall_state == 'present'
+
+    - name: Make the firewall match the plan
+      ansible.builtin.import_tasks: apply.yml
