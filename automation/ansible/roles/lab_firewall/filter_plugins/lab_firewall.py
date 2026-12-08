@@ -208,7 +208,7 @@ def lab_firewall_plan(policy, servers, settings):
                             label = PROTOCOLS[proto] if svc == proto else "%s %s" % (svc, PROTOCOLS[proto])
                             text = "%s: %s, %s" % (category, rule["description"], label)
                             if len(sources) > 1 or len(targets) > 1:
-                                text += " (%s to %s)" % (src["net"], dst["net"])
+                                text += " (%s to %s)" % (src["ref"], dst["ref"])
                             rules.append({
                                 "key": text,
                                 "category": category,
@@ -240,7 +240,7 @@ def _resolve(refs, endpoints, side, rule):
         if ref not in endpoints:
             raise ValueError("Rule '%s' has unknown '%s' endpoint '%s'. Known: %s"
                              % (rule["description"], side, ref, ", ".join(sorted(endpoints))))
-        resolved.append(endpoints[ref])
+        resolved.append(dict(endpoints[ref], ref=ref))
     return resolved
 
 

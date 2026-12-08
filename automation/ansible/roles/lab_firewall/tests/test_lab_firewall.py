@@ -155,3 +155,8 @@ def test_categories_are_never_updated_only_added_or_deleted():
     diff = lab_firewall.lab_firewall_diff(cats, existing, "name", "LAB_")
     assert [u["uuid"] for u in diff["unchanged"]] == ["c1"]
     assert len(diff["add"]) == len(cats) - 1 and not diff["change"]
+
+
+def test_multi_endpoint_rules_are_labelled_by_policy_names():
+    keys = [r["key"] for r in plan()["rules"] if "GitLab and its runner" in r["key"]]
+    assert any(k.endswith("(role_gitlab to internet)") for k in keys)
