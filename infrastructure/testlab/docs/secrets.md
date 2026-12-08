@@ -51,8 +51,8 @@ values from the Bitwarden generator.
 | `template-administrator` | Built-in Administrator inside templates during a build (12+ characters) | Template step |
 | `nas-svc-testlab-seed` | Read-only SFTP account `svc-testlab-seed` on the NAS | Binary repository step |
 | `binary-repo-svc-ansible` | Read-only download account `svc-ansible` | Binary repository step |
-| `opnsense-svc-testlab-fw-key` | API key of the firewall API user `svc-testlab-fw` ([network.md](network.md)) | Network step |
-| `opnsense-svc-testlab-fw-secret` | The secret half of that API key | Network step |
+| `opnsense-api-key` | API key of the firewall API user `svc-testlab-fw` ([network.md](network.md)) | Network step |
+| `opnsense-api-secret` | The secret half of that API key | Network step |
 
 Name each secret so it is clear what it unlocks; the vCenter one simply
 carries the account's own name.

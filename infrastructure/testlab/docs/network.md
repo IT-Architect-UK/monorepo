@@ -60,13 +60,13 @@ On the OPNsense web GUI:
 3. Still on the user, under **API keys**, press **+**. The browser downloads
    `apikey.txt`, holding `key=` and `secret=`.
 4. In Bitwarden Secrets Manager, project `testlab`, add two secrets:
-   `opnsense-svc-testlab-fw-key` (the key) and
-   `opnsense-svc-testlab-fw-secret` (the secret). Then delete `apikey.txt`.
+   `opnsense-api-key` (the key) and
+   `opnsense-api-secret` (the secret). Then delete `apikey.txt`.
 5. Put the two secret IDs in `local.yml`:
 
    ```yaml
-   lab_bws_opnsense_api_key_id: <ID of opnsense-svc-testlab-fw-key>
-   lab_bws_opnsense_api_secret_id: <ID of opnsense-svc-testlab-fw-secret>
+   lab_bws_opnsense_api_key_id: <ID of opnsense-api-key>
+   lab_bws_opnsense_api_secret_id: <ID of opnsense-api-secret>
    ```
 
 The control node reaches the API at `lab_opnsense_url` (by default the
