@@ -67,8 +67,8 @@ ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
 ```
 
 Destroy deletes only VMs and templates that are both inside the `TestLab`
-VM folder **and** tagged `testlab`, then the lab's subfolders and tag. The
-empty `TestLab` folder stays, because the lab's vCenter account holds its
+VM folder **and** tagged `testlab`, then the lab's subfolders. The empty
+`TestLab` folder and the tag stay, because the lab's vCenter account holds its
 permissions there. Anything else in that folder is reported
 and left alone. The ISO library and the seed store are never touched. A
 rebuild is simply destroy, then create.

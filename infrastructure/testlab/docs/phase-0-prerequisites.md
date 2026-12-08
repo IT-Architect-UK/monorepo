@@ -23,55 +23,49 @@ The lab uses two VLANs (the `lab_resource_*` and `lab_servers_*` settings in `la
 ### 1.2 Service account, roles and permissions
 
 The lab runs as its own vCenter account with only the rights it needs, granted
-on the lab's own objects. Nothing it can change lies outside the `TestLab`
-folder, the lab datastore and the two lab port groups.
+on the lab's own objects. One script sets all of it up, and is safe to run
+again: it changes only what is missing or different.
 
-**Account.** Administration › Single Sign On › Users and Groups › Users,
-your SSO domain (`vsphere.local` unless you chose another) › **Add**:
+On a Windows PC with PowerShell 7:
 
-- [ ] Username `vc-testlab-svc`, with a long random password stored in
-      Bitwarden under the account's full name, for example
-      `vc-testlab-svc@vsphere.local` ([secrets.md](secrets.md)).
-- [ ] `lab_vcenter_username` in `local.yml` matches, if your SSO domain is
-      not `vsphere.local`.
+```powershell
+Install-Module VCF.PowerCLI, VMware.vSphere.SsoAdmin -Scope CurrentUser
+cd infrastructure\testlab\scripts
+.\Initialize-TestLabVCenter.ps1 -Server <vcenter> -Datacenter <datacenter> -Datastore <datastore> -SsoDomain <sso domain> -WhatIf
+.\Initialize-TestLabVCenter.ps1 -Server <vcenter> -Datacenter <datacenter> -Datastore <datastore> -SsoDomain <sso domain>
+```
 
-SSO passwords expire under the SSO password policy (90 days by
-default). Rotate the password in vCenter and Bitwarden before then; the
-secret ID does not change, so nothing else needs editing.
+It asks for a vCenter SSO administrator (used for that run only, never
+saved) and, the first time, for the new account's password: generate that in
+Bitwarden first ([secrets.md](secrets.md)). Add `-SkipCertificateCheck` if
+the PC does not trust vCenter's certificate yet.
 
-**Roles.** Administration › Access Control › Roles › **New**:
+- [ ] The script ends with every line `OK` or `Created`.
 
-| Role | Privileges |
-|------|-----------|
-| `TestLab Automation` | **Datastore:** Allocate space, Browse datastore, Low level file operations. **Folder:** Create folder, Delete folder. **Network:** Assign network. **vSphere Tagging:** Assign or Unassign vSphere Tag, Assign or Unassign vSphere Tag on Object. **Virtual machine:** all of Change Configuration, Edit Inventory and Guest operations; Interaction › Power on, Power off, Reset, Console interaction, Configure CD media, Connect devices, Guest operating system management by VIX API; Provisioning › Clone virtual machine, Clone template, Deploy template, Mark as template, Mark as virtual machine, Customize guest. |
-| `TestLab Tags` | **vSphere Tagging:** Create, Edit and Delete vSphere Tag; Create, Edit and Delete vSphere Tag Category. |
-| `TestLab Resource` | **Resource:** Assign virtual machine to resource pool. |
+What it creates:
 
-**Folder.** VMs and Templates view, right-click the datacenter › New Folder ›
-New VM and Template Folder:
+| Item | Detail |
+|------|--------|
+| Account | `vc-testlab-svc@<sso domain>` |
+| Role `TestLab Automation` | Datastore: allocate space, browse, low level file operations. Folder: create, delete. Network: assign. Tagging: assign tags on objects. Virtual machine: configuration, inventory and guest operations in full; power, reset, console, CD media, device connection and VIX guest management; clone, deploy, mark as template or VM, customize guest |
+| Role `TestLab Tags` | Assign or unassign vSphere tag (only) |
+| Role `TestLab Resource` | Assign virtual machine to resource pool (only) |
+| VM folder `TestLab` | The lab's permission anchor; destroy never removes it |
+| Datastore folder `ISO` | The ISO library |
+| Tag category `lab-managed`, tag `testlab` | Mark lab objects; created here so the lab account needs no tag-admin rights |
 
-- [ ] Create `TestLab` (the value of `lab_vcenter_folder`). The automation
-      creates the subfolders inside it, and destroy never removes it.
+| Permission on | Role | Propagate |
+|---------------|------|-----------|
+| The datacenter | Read-only | No |
+| The `TestLab` folder | `TestLab Automation` | Yes |
+| The lab datastore | `TestLab Automation` | No |
+| The VLAN 8 and VLAN 9 port groups (found by VLAN ID) | `TestLab Automation` | No |
+| The cluster or standalone host | `TestLab Resource` | Yes (the role holds nothing else) |
+| Global permissions (tags are global objects) | `TestLab Tags` | Yes (the role holds nothing else) |
 
-**Permissions.** Select each object › Permissions › **Add**, user
-`vc-testlab-svc` from your SSO domain:
-
-| Object | Role | Propagate to children | Why |
-|--------|------|-----------------------|-----|
-| The datacenter | Read-only | No | Find the datacenter and browse its datastores by path |
-| The `TestLab` VM folder | `TestLab Automation` | **Yes** | Everything the lab creates lives here |
-| The lab datastore | `TestLab Automation` | No | VM disks, build media, reading the ISO folder |
-| The VLAN 8 and VLAN 9 port groups | `TestLab Automation` | No | Connect lab VMs to the lab networks |
-| The cluster (or standalone host) | `TestLab Resource` | Yes | Place new VMs on the host. This role holds nothing else, so propagating it changes nothing for your other VMs |
-| **Global permission** (Administration › Access Control › Global Permissions) | `TestLab Tags` | Yes | Tag categories and tags are global objects. This role holds tag privileges only |
-
-- [ ] All six permissions are in place.
-
-If a playbook later reports that it cannot find the datacenter, add
-**Read-only** on the vCenter itself (top of the tree), again without
-propagation. Template deployment may need **Read customization
-specifications** at the vCenter level if the deploy step uses a saved
-customization spec; that step's README will say so.
+SSO passwords expire under the SSO password policy (90 days by default).
+Rotate the password in vCenter and Bitwarden before then; the secret ID does
+not change, so nothing else needs editing.
 
 ### 1.3 vCenter certificate
 
