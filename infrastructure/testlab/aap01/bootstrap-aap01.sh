@@ -7,10 +7,10 @@
 #
 #   ~/testlab-seed/bootstrap-aap01.sh
 #
-# It asks for two things, at most once each, and stores neither in a file:
-#   - your Red Hat login, to register the free developer subscription
-#   - the Bitwarden machine account token (saved only in
-#     ~/.config/testlab/bws-token, readable by you alone)
+# It registers the Red Hat subscription with the activation key in local.yml
+# (lab_rhsm_org_id, lab_rhsm_activation_key), or asks for your Red Hat login
+# if those are not set. It asks once for the Bitwarden machine account token
+# and saves it only in ~/.config/testlab/bws-token, readable by you alone.
 #
 # Then it installs Ansible and the lab's collections in a Python virtual
 # environment, clones the monorepo, puts local.yml in place and runs the
@@ -28,17 +28,27 @@ LOCAL_YML="$REPO_DIR/automation/ansible/inventory/testlab/group_vars/all/local.y
 step() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 ok()   { printf '   \033[32mOK\033[0m %s\n' "$*"; }
 
+# Value of a flat "key: value" line in the seeded local.yml, quotes removed.
+# Prints nothing if the key is missing.
+seed_value() {
+  sed -nE "s/^$1:[[:space:]]*[\"']?([^\"'#]*[^\"'#[:space:]])[\"']?[[:space:]]*(#.*)?$/\1/p" \
+    "$SEED_DIR/local.yml" 2>/dev/null | head -n 1
+}
+
 # ── 1. Red Hat subscription ──────────────────────────────────────────────────
 step "Red Hat subscription"
 if sudo subscription-manager identity >/dev/null 2>&1; then
-  ok "already registered"
+  :
+elif rhsm_org="$(seed_value lab_rhsm_org_id)" && rhsm_key="$(seed_value lab_rhsm_activation_key)" \
+     && [[ -n "$rhsm_org" && -n "$rhsm_key" ]]; then
+  sudo subscription-manager register --org "$rhsm_org" --activationkey "$rhsm_key"
 else
   read -rp "   Red Hat login (developers.redhat.com username): " rh_user
   # subscription-manager asks for the password itself, so it never appears
   # on a command line or in shell history.
   sudo subscription-manager register --username "$rh_user"
-  ok "registered"
 fi
+sudo subscription-manager identity >/dev/null && ok "registered"
 
 # ── 2. Packages ──────────────────────────────────────────────────────────────
 step "Packages"

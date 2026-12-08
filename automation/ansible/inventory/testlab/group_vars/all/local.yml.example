@@ -48,6 +48,16 @@ lab_iso_folder: ISO
 # Your home DNS servers.
 lab_upstream_dns: [192.168.1.53]
 
+# ── Red Hat subscription ──────────────────────────────────────────────────────
+# console.redhat.com > Inventory > Activation keys: the org ID is shown at the
+# top, the key's name in the list. AAP01's bootstrap registers with these.
+
+# Red Hat organisation ID.
+lab_rhsm_org_id: "1234567"
+
+# Activation key name.
+lab_rhsm_activation_key: testlab
+
 # ── Bitwarden secret IDs ──────────────────────────────────────────────────────
 # Copy each ID from Secrets Manager (open the secret; the ID is shown under its
 # name). Not needed if you use vault.yml instead.

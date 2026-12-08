@@ -41,8 +41,10 @@ ssh labadmin@192.168.8.192
 ~/testlab-seed/bootstrap-aap01.sh
 ```
 
-The bootstrap asks for your Red Hat login (only if the VM is not registered
-yet) and the Bitwarden machine-account token, then finishes on its own. It is
+The bootstrap registers RHEL with the activation key in `local.yml`
+(`lab_rhsm_org_id`, `lab_rhsm_activation_key`; it asks for your Red Hat login
+only if those are empty), asks once for the Bitwarden machine-account token,
+then finishes on its own. It is
 safe to run again.
 
 Network, user name, locale and time zone are options of

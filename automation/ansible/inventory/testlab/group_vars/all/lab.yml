@@ -104,6 +104,16 @@ lab_resource_servers_csv: "{{ lab_data_dir }}/resource-servers.csv"
 # your own in local.yml.
 lab_upstream_dns: [192.0.2.53]
 
+# ── Red Hat subscription ──────────────────────────────────────────────────────
+
+# Organisation ID and activation key that register every RHEL VM in the lab
+# (AAP01, FILE01). Both are on console.redhat.com > Inventory > Activation
+# keys. Set them in local.yml; empty here means "not configured".
+lab_rhsm_org_id: ""
+
+# Name of the activation key (not a password, but keep it out of git).
+lab_rhsm_activation_key: ""
+
 # ── vCenter ───────────────────────────────────────────────────────────────────
 
 # vCenter FQDN or IP (placeholder: set it in local.yml).
