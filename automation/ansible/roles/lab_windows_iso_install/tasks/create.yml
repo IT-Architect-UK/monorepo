@@ -210,11 +210,10 @@
         moid: "{{ lab_windows_iso_install_moid }}"
         state: powered-on
 
+    # One call that presses Enter repeatedly, a second apart (not a loop: a
+    # loop pauses between items even when the whole block is skipped).
     - name: Press Enter through "Press any key to boot from CD or DVD"
       community.vmware.vmware_guest_sendkey:
         moid: "{{ lab_windows_iso_install_moid }}"
-        keys_send: [ENTER]
-      loop: "{{ range(lab_windows_iso_install_boot_keypresses | int) | list }}"
-      loop_control:
-        pause: 1
-        label: "keypress {{ item + 1 }}"
+        keys_send: "{{ ['ENTER'] * (lab_windows_iso_install_boot_keypresses | int) }}"
+        sleep_time: 1
