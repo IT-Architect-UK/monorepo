@@ -38,8 +38,16 @@
       # dcdiag's exit code is not reliable, so read its output instead.
       $testArgs = $Tests | ForEach-Object { "/test:$_" }
       $dcdiag = (& dcdiag.exe /s:$env:COMPUTERNAME @testArgs 2>&1) -join "`n"
-      $failed = [regex]::Matches($dcdiag, 'failed test (\S+)') | ForEach-Object { $_.Groups[1].Value }
-      Result 'dcdiag' ($failed.Count -eq 0) $(if ($failed) { 'failed: ' + ($failed -join ', ') } else { "$($Tests.Count) tests passed" })
+      $failed = @([regex]::Matches($dcdiag, 'failed test (\S+)') | ForEach-Object { $_.Groups[1].Value })
+      # For each failed test, the first line dcdiag printed about it.
+      $reasons = foreach ($test in $failed) {
+          $body = [regex]::Match($dcdiag, "Starting test: $test\s*\n([\s\S]*?)failed test $test").Groups[1].Value
+          $line = $body -split "`n" | ForEach-Object { $_.Trim() } |
+              Where-Object { $_ -and $_ -notmatch '^\.+' } | Select-Object -First 1
+          if ($line.Length -gt 160) { $line = $line.Substring(0, 160) + '...' }
+          "$test ($line)"
+      }
+      Result 'dcdiag' ($failed.Count -eq 0) $(if ($failed) { 'failed: ' + ($reasons -join '; ') } else { "$($Tests.Count) tests passed" })
 
       $partners = @(Get-ADReplicationPartnerMetadata -Target $env:COMPUTERNAME -ErrorAction SilentlyContinue)
       $bad = @($partners | Where-Object LastReplicationResult -ne 0)
@@ -61,6 +69,14 @@
 
       $external = Resolve-DnsName -Name $ExternalName -Server 127.0.0.1 -DnsOnly -ErrorAction SilentlyContinue
       Result 'DNS (forwarders)' ([bool] $external) $(if ($external) { "$ExternalName resolves" } else { "$ExternalName does not resolve" })
+  # dcdiag contacts the other DCs. A WinRM (NTLM network) logon cannot pass
+  # credentials on to a second server (the "double hop"), so run the checks
+  # through runas as the domain Administrator, which gives a full logon.
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: "{{ lab_netbios }}\\Administrator"
+  vars:
+    ansible_become_password: "{{ ansible_password }}"
   register: lab_ad_verify
   # Done when the script ran, returned results, and every result passed.
   until: >-

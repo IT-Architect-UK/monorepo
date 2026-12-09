@@ -85,6 +85,19 @@ first run and keeps it in your `local.yml`, out of the repository.
 
 `lab.sh` asks for each required ID it cannot find and saves it in `local.yml`.
 
+## Resolving lab names from outside the lab
+
+To reach lab servers by name from the rest of your network, forward the lab
+domain to the DCs on your own DNS resolver. On OPNsense: **Services >
+Unbound DNS > Query Forwarding**, domain `testlab.private`, servers
+192.168.8.190 and 192.168.8.191. (Reverse lookups need the same for
+`8.168.192.in-addr.arpa` and `9.168.192.in-addr.arpa`.)
+
+These entries are made by hand, outside the lab automation:
+`testlab-destroy.yml` does **not** remove them. After a destroy they point at
+addresses that no longer answer, which is harmless; delete them if the lab is
+gone for good.
+
 ## Known limits
 
 - **Activation**: the default product key is Microsoft's public KMS client
