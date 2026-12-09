@@ -1,0 +1,23 @@
+---
+# =============================================================================
+# roles/lab_pki — trust_linux.yml: trust the lab CA on a RHEL server
+# =============================================================================
+# Puts the lab CA certificate (lab_pki_root_pem, from ca.yml) in the system
+# trust store, so curl, Python, Podman and everything else trust certificates
+# the lab issues. Works on the control node too (run it with become).
+# =============================================================================
+
+- name: Add the lab CA certificate to the trust anchors
+  ansible.builtin.copy:
+    content: "{{ hostvars[lab_pki_ca_host].lab_pki_root_pem }}"
+    dest: "{{ lab_pki_root_anchor }}"
+    owner: root
+    group: root
+    mode: "0644"
+  vars:
+    lab_pki_ca_host: "{{ groups['lab_certificate_authority'][0] }}"
+  notify: Rebuild the system trust store
+
+# The next tasks (and Podman) need the new anchor straight away.
+- name: Rebuild the trust store now if the anchor changed
+  ansible.builtin.meta: flush_handlers

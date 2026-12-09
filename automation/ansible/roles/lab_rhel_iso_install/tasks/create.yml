@@ -1,0 +1,191 @@
+---
+# =============================================================================
+# roles/lab_rhel_iso_install — create.yml: build the VM and start the install
+# =============================================================================
+# Runs on the control node. Does nothing if the VM already exists, so a re-run
+# after a failure further on never rebuilds a server.
+#
+#   1. Make sure the control node has its lab SSH key
+#   2. Render ks.cfg and pack it into a small disc labelled OEMDRV, which the
+#      RHEL installer reads automatically
+#   3. Upload that disc to the build media folder on the datastore
+#   4. Create the VM with two DVD drives:
+#        SATA 0:0  RHEL DVD          (removed by finish.yml)
+#        SATA 0:1  kickstart disc    (removed by finish.yml)
+#   5. Tag it and power it on. The kickstart powers it off when done.
+# =============================================================================
+
+- name: Load the shared settings for this server
+  ansible.builtin.include_tasks: vars.yml
+
+- name: Look for an existing VM called {{ lab_rhel_iso_install_name }} in its folder
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    folder: "{{ lab_rhel_iso_install_folder_path }}"
+    name: "{{ lab_rhel_iso_install_name }}"
+  register: lab_rhel_iso_install_existing
+  # "Unable to gather information" just means the VM does not exist yet.
+  failed_when: >-
+    lab_rhel_iso_install_existing.failed | default(false)
+    and 'non-existing VM' not in (lab_rhel_iso_install_existing.msg | default(''))
+
+- name: Report that the VM already exists
+  ansible.builtin.debug:
+    msg: "{{ lab_rhel_iso_install_name }} already exists: not rebuilding it."
+  when: lab_rhel_iso_install_existing.instance is defined
+
+- name: Build {{ lab_rhel_iso_install_name }} from the DVD
+  when: lab_rhel_iso_install_existing.instance is not defined
+  block:
+    # ── Where to put it ─────────────────────────────────────────────────────
+    - name: List the ESXi hosts in the datacenter
+      vmware.vmware.esxi_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+      register: lab_rhel_iso_install_hosts
+      when: lab_vcenter_esxi_host | length == 0
+
+    - name: Choose the ESXi host
+      ansible.builtin.set_fact:
+        lab_rhel_iso_install_esxi_host: >-
+          {{ lab_vcenter_esxi_host if lab_vcenter_esxi_host | length > 0
+             else lab_rhel_iso_install_hosts.hosts | map(attribute='name') | first }}
+
+    - name: Stop if the host is ambiguous
+      ansible.builtin.assert:
+        that: >-
+          lab_vcenter_esxi_host | length > 0
+          or lab_rhel_iso_install_hosts.hosts | length == 1
+        fail_msg: >-
+          Datacenter {{ lab_vcenter_datacenter }} has
+          {{ lab_rhel_iso_install_hosts.hosts | default([]) | length }} ESXi hosts.
+          Set lab_vcenter_esxi_host in local.yml to the one the lab should use.
+        quiet: true
+
+    # ── The control node's lab SSH key ──────────────────────────────────────
+    - name: Create the control node's lab SSH key, if it has none yet
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N '' -C "{{ lab_name }}-control-node" -f "{{ lab_rhel_ssh_key }}"
+        creates: "{{ lab_rhel_ssh_key }}"
+
+    - name: Collect the public keys allowed to sign in
+      ansible.builtin.set_fact:
+        lab_rhel_iso_install_keys: >-
+          {{ ([lookup('ansible.builtin.file', lab_rhel_ssh_key ~ '.pub')]
+              + (lookup('ansible.builtin.file', lab_rhel_extra_authorized_keys_file, errors='ignore') | default('', true)).splitlines())
+             | map('trim') | select('match', '^(ssh-|ecdsa-)') | unique | list }}
+
+    # A rebuilt server has a new host key: forget the old one, or SSH refuses.
+    - name: Forget any old host key for {{ lab_rhel_iso_install_name }}
+      ansible.builtin.command:
+        cmd: ssh-keygen -R "{{ item }}"
+      loop:
+        - "{{ lab_rhel_iso_install_server.ip_address }}"
+        - "{{ lab_rhel_iso_install_fqdn }}"
+      register: lab_rhel_iso_install_forget
+      changed_when: "'updated' in lab_rhel_iso_install_forget.stdout"
+      failed_when: false
+
+    # ── Kickstart disc ──────────────────────────────────────────────────────
+    - name: Make a private working folder for the kickstart
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -ks
+      register: lab_rhel_iso_install_workdir
+
+    - name: Build and upload the kickstart disc
+      block:
+        - name: Render ks.cfg
+          ansible.builtin.template:
+            src: ks.cfg.j2
+            dest: "{{ lab_rhel_iso_install_workdir.path }}/ks.cfg"
+            mode: "0600"
+
+        - name: Pack it into a disc labelled OEMDRV
+          community.general.iso_create:
+            src_files:
+              - "{{ lab_rhel_iso_install_workdir.path }}/ks.cfg"
+            dest_iso: "{{ lab_rhel_iso_install_workdir.path }}/{{ lab_rhel_iso_install_ks_iso }}"
+            # Rock Ridge and Joliet keep the lower-case name the installer looks for.
+            interchange_level: 3
+            joliet: 3
+            rock_ridge: "1.09"
+            vol_ident: OEMDRV
+
+        - name: Upload the kickstart disc to the datastore
+          community.vmware.vsphere_copy:
+            datacenter: "{{ lab_vcenter_datacenter }}"
+            datastore: "{{ lab_vcenter_datastore }}"
+            src: "{{ lab_rhel_iso_install_workdir.path }}/{{ lab_rhel_iso_install_ks_iso }}"
+            path: "{{ lab_build_media_folder }}/{{ lab_rhel_iso_install_ks_iso }}"
+            timeout: 120
+      always:
+        - name: Delete the local kickstart files
+          ansible.builtin.file:
+            path: "{{ lab_rhel_iso_install_workdir.path }}"
+            state: absent
+
+    # ── The VM ──────────────────────────────────────────────────────────────
+    - name: Create the VM (powered off)
+      community.vmware.vmware_guest:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        esxi_hostname: "{{ lab_rhel_iso_install_esxi_host }}"
+        folder: "{{ lab_rhel_iso_install_folder_path }}"
+        name: "{{ lab_rhel_iso_install_name }}"
+        annotation: "{{ lab_rhel_iso_install_server.description | default('') }} (built by the {{ lab_name }} automation)"
+        guest_id: "{{ lab_rhel_guest_id }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        state: present
+        hardware:
+          num_cpus: "{{ lab_rhel_iso_install_cpu | int }}"
+          memory_mb: "{{ lab_rhel_iso_install_memory_mb | int }}"
+          boot_firmware: "{{ lab_rhel_iso_install_firmware }}"
+          secure_boot: "{{ lab_rhel_iso_install_secure_boot | bool and lab_rhel_iso_install_firmware == 'efi' }}"
+          scsi: paravirtual
+        # Disk 0 is the operating system (sda); disk 1, if any, is data (sdb).
+        disk: >-
+          {{ [{'size_gb': lab_rhel_iso_install_os_disk_gb | int, 'type': 'thin', 'datastore': lab_vcenter_datastore}]
+             + ([{'size_gb': lab_rhel_iso_install_data_disk_gb | int, 'type': 'thin', 'datastore': lab_vcenter_datastore}]
+                if lab_rhel_iso_install_data_disk_gb | int > 0 else []) }}
+        cdrom:
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 0
+            type: iso
+            iso_path: "[{{ lab_iso_datastore }}] {{ lab_iso_folder }}/{{ lab_iso_rhel_9 }}"
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 1
+            type: iso
+            iso_path: "{{ lab_rhel_iso_install_ks_iso_path }}"
+        networks:
+          - name: "{{ lab_rhel_iso_install_server.portgroup }}"
+            device_type: vmxnet3
+            start_connected: true
+            connected: true
+      register: lab_rhel_iso_install_vm
+
+    # From here on the VM is addressed by its managed object ID, never by name.
+    - name: Remember the new VM's ID
+      ansible.builtin.set_fact:
+        lab_rhel_iso_install_moid: "{{ lab_rhel_iso_install_vm.instance.moid }}"
+
+    - name: Boot from the hard disk first, then the DVD
+      # The disk is empty on the first boot, so firmware falls through to the
+      # RHEL DVD; its boot menu starts the installer by itself after a minute.
+      community.vmware.vmware_guest_boot_manager:
+        moid: "{{ lab_rhel_iso_install_moid }}"
+        boot_order: [disk, cdrom]
+
+    - name: Tag the VM as lab-owned
+      vmware.vmware.tag_associations:
+        object_type: VirtualMachine
+        object_moid: "{{ lab_rhel_iso_install_moid }}"
+        tags:
+          - name: "{{ lab_vcenter_tag }}"
+            category_name: "{{ lab_vcenter_tag_category }}"
+        state: present
+
+    - name: Power on the VM
+      vmware.vmware.vm_powerstate:
+        moid: "{{ lab_rhel_iso_install_moid }}"
+        state: powered-on

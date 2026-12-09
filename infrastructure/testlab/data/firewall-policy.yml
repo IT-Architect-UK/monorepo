@@ -71,6 +71,15 @@ services:
   ssh:
     description: SSH and SFTP
     tcp: [22]
+  pki:
+    description: Certificate enrolment (RPC) and revocation lists (HTTP)
+    tcp: [80, 135, 49152-65535]
+  crl:
+    description: Revocation lists and CA certificates (HTTP)
+    tcp: [80]
+  repo_web:
+    description: Binary repository web pages
+    tcp: [8443]
   icmp:
     description: Ping
     icmp: true
@@ -85,6 +94,7 @@ groups:
     - aap
     - wsus
     - binary_repository
+    - certificate_authority
     - gitlab
     - gitlab_runner
 
@@ -108,6 +118,10 @@ rule_groups:
         from: os_windows
         to: role_binary_repository
         services: [https]
+      - description: Windows servers to the certificate authority
+        from: os_windows
+        to: role_certificate_authority
+        services: [pki]
       - description: Ansible to Windows servers
         from: role_aap
         to: os_windows
@@ -128,6 +142,10 @@ rule_groups:
         from: os_linux
         to: role_binary_repository
         services: [https]
+      - description: Linux servers to the CA's revocation lists
+        from: os_linux
+        to: role_certificate_authority
+        services: [crl]
       - description: Linux servers to package repositories and time servers
         from: os_linux
         to: internet
@@ -172,6 +190,10 @@ rule_groups:
         from: admin
         to: [role_aap, role_gitlab, role_binary_repository]
         services: [web]
+      - description: Admin networks and Ansible to the binary repository's web pages
+        from: [admin, role_aap]
+        to: role_binary_repository
+        services: [repo_web]
 
   # Needed while the lab is built, before the lab DCs answer DNS. Remove this
   # group once every lab server uses the lab DCs.

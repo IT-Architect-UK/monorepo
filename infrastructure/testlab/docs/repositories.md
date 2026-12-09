@@ -1,0 +1,139 @@
+# Repositories: certificate authority, WSUS and the binary repository
+
+The repositories phase builds the three shared servers every later build
+depends on: the lab's own **certificate authority**, **WSUS** for Windows
+updates and the **binary repository** that holds GPO backups, branding,
+installers and build scripts.
+
+```bash
+~/monorepo/infrastructure/testlab/lab.sh repositories
+```
+
+It needs the identity phase (DC01 and DC02) first. A full run takes about
+an hour, most of it Windows Setup and the first WSUS category sync. It is
+idempotent: after a failure, fix the cause and run the same command again.
+VMs that already exist are never rebuilt.
+
+## What you get
+
+| Server | Address | OS | Role |
+|--------|---------|----|------|
+| CA01 | 192.168.8.197 | Windows Server 2025 | Enterprise root CA `TestLab-Root-CA` |
+| WSUS01 | 192.168.8.195 | Windows Server 2025 | WSUS, content on D: (150 GB) |
+| FILE01 | 192.168.8.196 | RHEL 9 | Binary repository (SFTPGo), content on a 200 GB disk |
+
+All three come from `infrastructure/testlab/data/resource-servers.csv` (size
+columns `cpu`, `memory_mb` and `data_disk_gb`), sit in the
+`TestLab/Resources` VM folder and carry the lab tag, so `testlab-destroy.yml`
+removes them.
+
+### Certificate authority (CA01)
+
+- Enterprise root CA, stored in Active Directory, so every domain member
+  trusts it automatically. RSA 4096, SHA-256, valid 10 years.
+- Certificates it issues point to `http://ca01.testlab.private/CertEnroll/`
+  for the CA certificate and revocation list, so Linux servers can check
+  revocation too. A weekly revocation list, no delta lists.
+- The domain controllers enrol automatically, which turns on **LDAPS** (636).
+  The run checks LDAPS on every DC with a certificate chain check.
+- The control node (AAP01) trusts the CA, so Ansible checks every lab HTTPS
+  certificate. `testlab-destroy.yml` removes that trust again.
+- Web server certificates use the built-in `WebServer` template.
+
+### WSUS (WSUS01)
+
+| Setting | Value | Variable |
+|---------|-------|----------|
+| Database | Windows Internal Database | |
+| Content | `D:\WSUS` | `lab_wsus_content_dir` |
+| Clients connect on | HTTPS 8531, certificate from the lab CA | `lab_wsus_https_port` |
+| Products | Windows Server 2025 (`Microsoft Server operating system-24H2`) | `lab_wsus_products` |
+| Classifications | Critical, Security, Definition, Updates, Update Rollups | `lab_wsus_classifications` |
+| Automatic approval | Critical, Security and Definition updates, for all computers | `lab_wsus_auto_approve_classifications` |
+| Computer groups | Templates, Test, Production (chosen by GPO) | `lab_wsus_computer_groups` |
+| Sync | Daily at 02:00 UTC from Microsoft Update | `lab_wsus_sync_hour_utc` |
+| Clean-up | Weekly scheduled task, Sunday 04:00 | |
+
+The GPO **LAB - WSUS Client** points servers at WSUS, puts them in the
+`Production` group, and downloads updates and notifies (it never installs or
+restarts by itself). It is linked to `OU=Domain Servers` and
+`OU=Domain Controllers`. The run proves it with a real update scan from DC01.
+
+The first full sync starts at the end of the run and continues in the
+background; it can take a few hours. The summary shows its state.
+
+### Binary repository (FILE01)
+
+[SFTPGo](https://github.com/drakkan/sftpgo) in a Podman container, managed
+by systemd, with its content on its own disk at `/srv/repo`.
+
+| Address | What | Who |
+|---------|------|-----|
+| `https://file01.testlab.private/` | Downloads (WebDAV over HTTPS) | Lab VLANs, admin networks |
+| `https://file01.testlab.private:8443/` | Web pages: browse (`/web/client`) and admin (`/web/admin`) | Admin networks, control node |
+| SSH 22 | Administration | Admin networks, control node |
+
+Everything else is closed by firewalld. TLS 1.2 or 1.3 only, with a
+certificate from the lab CA.
+
+**Sign-in** is with lab domain accounts, checked over LDAPS against the DCs.
+The AD group decides what a user gets:
+
+| AD group | Access |
+|----------|--------|
+| `GG-Repo-Readers` | Download everything (svc-ansible is a member) |
+| `GG-Repo-Admins` | Download everything, plus the `/evidence` folder |
+| Neither | Refused |
+
+The content is **read only for everyone**. It is a copy of the seed store,
+so to change a file, change it on the NAS and update the manifest.
+`repo-admin` is a local break-glass account for the admin pages only.
+
+**Seed sync.** `testlab-seed-sync.timer` pulls the seed store every 60 minutes
+(`lab_binary_repo_sync_minutes`) over SFTP with the read-only NAS account:
+
+1. mirror the seed folder into a staging folder (NAS host key pinned on the
+   first pull)
+2. check every file against `checksums.sha256`, and refuse any file the
+   manifest does not list
+3. only then copy it over the served folder; a failed check keeps the last
+   good copy
+
+Logs: `journalctl -u testlab-seed-sync`. Last result:
+`/srv/repo/seed-sync-status.json`. To pull now:
+`sudo systemctl start testlab-seed-sync`.
+
+## Before the first run
+
+Only you can do these. `lab.sh` asks for the three secret IDs and the NAS
+name if `local.yml` does not have them yet.
+
+1. **NAS**: the `testlab-seed` shared folder and the read-only SFTP user
+   `svc-testlab-seed`: [source-files.md](source-files.md#access). An empty
+   folder is fine; the repository simply starts empty.
+2. **Bitwarden** (project `testlab`), each a long random password:
+
+   | Secret | For |
+   |--------|-----|
+   | `nas-svc-testlab-seed` | The NAS account above (same password) |
+   | `binary-repo-svc-ansible` | `svc-ansible`, which downloads from the repository |
+   | `testlab-repo-admin-password` | `repo-admin`, the repository's break-glass admin |
+
+3. **ISOs**: the Windows Server 2025 and RHEL 9 ISOs in the ISO library
+   (`lab_iso_windows_server_2025`, `lab_iso_rhel_9`). Both are already there
+   if AAP01 and the DCs were built.
+
+The run checks all of this, plus free addresses, datastore space and the DCs,
+**before** it creates anything, and stops with a clear message if something
+is missing.
+
+## Known limits
+
+- **FILE01 is not joined to the domain.** It does not need to be: it signs
+  users in over LDAPS and takes its time from the DCs.
+- **SFTPGo is pinned** (`lab_binary_repo_image`) to the version this phase was
+  tested with. To upgrade, change the tag and run the phase again.
+- **Evidence folder**: created and offered to `GG-Repo-Admins`, read only
+  for now. Writing build evidence comes with the server build step.
+- **Activation**: as with the DCs, the Windows servers use the public KMS
+  client key unless `lab_windows_product_key` is set.

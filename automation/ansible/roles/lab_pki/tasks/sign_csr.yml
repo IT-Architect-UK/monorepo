@@ -1,0 +1,49 @@
+---
+# =============================================================================
+# roles/lab_pki — sign_csr.yml: sign a request from a server outside the domain
+# =============================================================================
+# Run on the CA server. Takes a PEM certificate request in lab_pki_csr_pem
+# (made on the server that keeps the private key, which never leaves it),
+# issues it from the web server template and returns the certificate as
+# lab_pki_signed_pem.
+# =============================================================================
+
+- name: Sign the certificate request
+  ansible.windows.win_powershell:
+    parameters:
+      Csr: "{{ lab_pki_csr_pem }}"
+      Template: "{{ lab_pki_web_template }}"
+      Config: "{{ lab_pki_ca_config }}"
+    script: |
+      param([string] $Csr, [string] $Template, [string] $Config)
+      $ErrorActionPreference = 'Stop'
+      $request = New-TemporaryFile
+      $answer = "$($request.FullName).cer"
+      try {
+          Set-Content -Path $request -Value $Csr -Encoding ascii
+          $output = certreq.exe -q -submit -attrib "CertificateTemplate:$Template" -config $Config $request $answer 2>&1
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $answer)) { throw "certreq failed: $($output -join ' ')" }
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($answer)
+          [pscustomobject] @{
+              pem       = "-----BEGIN CERTIFICATE-----`n" +
+                          [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks').Replace("`r`n", "`n") +
+                          "`n-----END CERTIFICATE-----`n"
+              not_after = $cert.NotAfter.ToString('yyyy-MM-dd')
+          }
+      }
+      finally {
+          Remove-Item $request, $answer -ErrorAction SilentlyContinue
+          # certreq leaves a .rsp file beside the answer.
+          Remove-Item "$($request.FullName).rsp" -ErrorAction SilentlyContinue
+      }
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: "{{ lab_netbios }}\\Administrator"
+  vars:
+    ansible_become_password: "{{ ansible_password }}"
+  register: lab_pki_signed
+
+- name: Return the signed certificate
+  ansible.builtin.set_fact:
+    lab_pki_signed_pem: "{{ lab_pki_signed.output[0].pem }}"
+    lab_pki_signed_not_after: "{{ lab_pki_signed.output[0].not_after }}"

@@ -1,0 +1,16 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — serve.yml: certificate, SFTPGo, firewall, content
+# =============================================================================
+
+- name: Install the signed certificate
+  ansible.builtin.include_tasks: tls_install.yml
+
+- name: Run SFTPGo
+  ansible.builtin.include_tasks: sftpgo.yml
+
+- name: Open the firewall to the lab
+  ansible.builtin.include_tasks: firewall.yml
+
+- name: Pull the content from the seed store
+  ansible.builtin.include_tasks: seed.yml

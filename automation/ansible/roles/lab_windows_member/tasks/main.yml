@@ -1,0 +1,21 @@
+---
+# =============================================================================
+# roles/lab_windows_member — join a lab Windows server to the domain
+# =============================================================================
+# Joins the server to the lab domain in lab_windows_member_ou, restarting it
+# if the join needs that. A server already in the domain is left alone. The
+# server must already use the lab DCs for DNS (it does when it is built with
+# them as its DNS servers).
+#
+# The join uses the domain Administrator, whose password is the build
+# Administrator password (the identity phase made them the same).
+# =============================================================================
+
+- name: Join {{ inventory_hostname }} to {{ lab_domain }}
+  microsoft.ad.membership:
+    dns_domain_name: "{{ lab_domain }}"
+    domain_admin_user: "Administrator@{{ lab_domain }}"
+    domain_admin_password: "{{ ansible_password }}"
+    domain_ou_path: "{{ lab_windows_member_ou }},{{ lab_domain | split('.') | map('regex_replace', '^', 'DC=') | join(',') }}"
+    state: domain
+    reboot: true

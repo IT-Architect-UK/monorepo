@@ -200,6 +200,9 @@ lab_iso_windows_server_2025: windows-server-2025-eval.iso
 # VMware Tools for Windows.
 lab_iso_vmware_tools_windows: vmware-tools-windows.iso
 
+# Red Hat Enterprise Linux 9 DVD (binary DVD, not the boot ISO), for FILE01.
+lab_iso_rhel_9: rhel-9.9-x86_64-dvd.iso
+
 # ── Seed store: master copies outside the lab ─────────────────────────────────
 # A NAS outside the lab holds the master copy of GPO backups, branding,
 # installers and scripts. The binary repository pulls from it over SFTP with a
@@ -224,8 +227,11 @@ lab_seed_root: /testlab-seed
 lab_seed_manifest: checksums.sha256
 
 # ── Binary repository: working copies inside the lab ──────────────────────────
-# FILE01 (see resource-servers.csv) serves files to builds over HTTPS only.
-# Ansible downloads with a read-only account and checks every SHA-256.
+# FILE01 (role binary_repository in resource-servers.csv) serves files to
+# builds over HTTPS only, with SFTPGo. Users sign in with their lab domain
+# account; Ansible downloads with a read-only account and checks every SHA-256.
+# The content is a checked copy of the seed store: change files on the NAS,
+# never on FILE01. See infrastructure/testlab/docs/repositories.md.
 
 # Host name of the binary repository server.
 lab_binary_repo_hostname: FILE01
@@ -233,14 +239,40 @@ lab_binary_repo_hostname: FILE01
 # Its DNS name inside the lab.
 lab_binary_repo_fqdn: "{{ lab_binary_repo_hostname | lower }}.{{ lab_domain }}"
 
-# Base URL that builds download from.
+# Base URL that builds download from (WebDAV over HTTPS, port 443).
 lab_binary_repo_url: "https://{{ lab_binary_repo_fqdn }}"
+
+# Port of the web pages (file browser and admin), for admin networks only.
+lab_binary_repo_web_port: 8443
 
 # Read-only lab account that builds download with.
 lab_binary_repo_username: svc-ansible
 
 # Its password, from the secret store.
 lab_binary_repo_password: "{{ vault_lab_binary_repo_password }}"
+
+# Local SFTPGo administrator: the web admin pages' break-glass account.
+lab_binary_repo_admin_username: repo-admin
+
+# Its password, from the secret store.
+lab_binary_repo_admin_password: "{{ vault_lab_binary_repo_admin_password }}"
+
+# SFTPGo container image, pinned. The -plugins image includes the LDAP/AD
+# sign-in plugin. Change the tag to upgrade, then re-run the phase.
+lab_binary_repo_image: docker.io/drakkan/sftpgo:v2.7.6-plugins
+
+# Lab AD groups that map to repository permissions. Users must be a direct
+# member of exactly one of them.
+lab_binary_repo_readers_group: GG-Repo-Readers
+
+# Readers' permissions plus read access to build evidence.
+lab_binary_repo_admins_group: GG-Repo-Admins
+
+# Disk FILE01's repository lives on (its second disk).
+lab_binary_repo_data_device: /dev/sdb
+
+# Minutes between pulls from the seed store.
+lab_binary_repo_sync_minutes: 60
 
 # Installers for the package catalogue.
 lab_binary_repo_packages_path: /packages
@@ -257,7 +289,8 @@ lab_binary_repo_branding_path: /branding
 # Build scripts replicated from the team script repositories.
 lab_binary_repo_scripts_path: /scripts
 
-# Build evidence written by the verification tests (location still to agree).
+# Build evidence written by the verification tests (admins only; filled from
+# the server deployment step on).
 lab_binary_repo_evidence_path: /evidence
 
 # ── Windows baseline hardware (build layer 1) ─────────────────────────────────
@@ -394,7 +427,7 @@ lab_ad_named_admin_username: ""
 lab_ad_named_admin_password: "{{ vault_lab_named_admin_password }}"
 
 # Groups the personal admin account joins.
-lab_ad_named_admin_groups: [Domain Admins, RBAG-AD-Admins, RBAG-SVR-Admin]
+lab_ad_named_admin_groups: [Domain Admins, RBAG-AD-Admins, RBAG-SVR-Admin, GG-Repo-Admins]
 
 # OU for the personal admin account, relative to the domain.
 lab_ad_named_admin_ou: OU=Privileged Users,OU=Domain Users
@@ -430,3 +463,119 @@ lab_template_build_boot_wait_seconds: 3600
 # becomes the testlab.private domain Administrator password. Every server
 # deployed from a template gets a new one from its customisation spec.
 lab_template_admin_password: "{{ vault_lab_template_admin_password }}"
+
+# ── RHEL servers installed straight from the ISO ──────────────────────────────
+# FILE01 is installed from the RHEL DVD with a generated kickstart disc (role
+# lab_rhel_iso_install). Sign-in is by SSH key only.
+
+# vCPUs, unless the CSV row says otherwise.
+lab_rhel_cpu: 2
+
+# Memory in MB, unless the CSV row says otherwise.
+lab_rhel_memory_mb: 4096
+
+# Operating system disk, in GB.
+lab_rhel_os_disk_gb: 40
+
+# Data disk, in GB, unless the CSV row says otherwise (0 for none).
+lab_rhel_data_disk_gb: 0
+
+# vSphere guest OS type.
+lab_rhel_guest_id: rhel9_64Guest
+
+# Admin user created by the kickstart (passwordless sudo, SSH key only).
+lab_rhel_admin_user: labadmin
+
+# SSH key the control node signs in to lab RHEL servers with. lab.sh creates
+# it on first use; the public half goes into every kickstart.
+lab_rhel_ssh_key: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/testlab_ed25519"
+
+# Extra public keys allowed to sign in as the admin user. Defaults to the keys
+# allowed on the control node itself, so whoever manages AAP01 can reach the
+# RHEL servers it builds.
+lab_rhel_extra_authorized_keys_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/authorized_keys"
+
+# Keyboard layout.
+lab_rhel_keyboard: gb
+
+# System language.
+lab_rhel_lang: en_GB.UTF-8
+
+# Time zone.
+lab_rhel_timezone: Europe/London
+
+# ── Certificate authority (repositories phase) ────────────────────────────────
+# CA01 (role certificate_authority) is an AD CS enterprise root CA. Domain
+# members trust it automatically; the control node and Linux servers get its
+# certificate in their system trust store.
+
+# Common name of the CA. No spaces: it becomes part of web addresses.
+lab_pki_ca_common_name: TestLab-Root-CA
+
+# Key length and lifetime of the CA certificate.
+lab_pki_ca_key_length: 4096
+
+# Years the CA certificate is valid for.
+lab_pki_ca_validity_years: 10
+
+# Certificate template for web servers. WebServer is built into AD CS: the
+# subject comes from the request, and only Domain Admins may enrol, which is
+# what the automation runs as.
+lab_pki_web_template: WebServer
+
+# Where the control node keeps the CA certificate (and trusts it from).
+lab_pki_root_anchor: /etc/pki/ca-trust/source/anchors/{{ lab_name }}-root-ca.crt
+
+# ── WSUS (repositories phase) ─────────────────────────────────────────────────
+# WSUS01 (role wsus) with the Windows Internal Database. Everything below is
+# applied on every run, so changing a value and re-running is all it takes.
+
+# Content folder (on the data disk).
+lab_wsus_content_dir: 'D:\WSUS'
+
+# HTTPS port. 8530 stays open too: WSUS serves update files over HTTP by design.
+lab_wsus_https_port: 8531
+
+# Products to synchronise, as WSUS names them. "Microsoft Server operating
+# system-24H2" is Windows Server 2025.
+lab_wsus_products: [Microsoft Server operating system-24H2]
+
+# Update classifications to synchronise.
+lab_wsus_classifications: [Critical Updates, Security Updates, Definition Updates, Updates, Update Rollups]
+
+# Update languages.
+lab_wsus_languages: [en]
+
+# Computer groups (servers choose theirs through group policy).
+lab_wsus_computer_groups: [Templates, Test, Production]
+
+# Group the client GPO puts servers in.
+lab_wsus_default_group: Production
+
+# Classifications approved automatically, for every group.
+lab_wsus_auto_approve_classifications: [Critical Updates, Security Updates, Definition Updates]
+
+# Daily synchronisation time, in UTC (WSUS schedules in UTC).
+lab_wsus_sync_hour_utc: 2
+
+# Name of the client group policy object.
+lab_wsus_gpo_name: LAB - WSUS Client
+
+# OUs the client GPO is linked to, relative to the domain.
+lab_wsus_gpo_links: [OU=Domain Servers, OU=Domain Controllers]
+
+# ── Repositories phase ────────────────────────────────────────────────────────
+# Builds the servers whose role in resource-servers.csv is certificate_authority,
+# wsus or binary_repository. See infrastructure/testlab/docs/repositories.md.
+
+# Free space the datastore must have before the phase builds anything, in GB.
+lab_repositories_min_free_gb: 400
+
+# vCenter folder for these servers (the same as the DCs).
+lab_repositories_vcenter_folder: "{{ lab_vcenter_folder }}/Resources"
+
+# Windows image for CA01 and WSUS01 (Desktop Experience, like the DCs).
+lab_repositories_windows_image_name: "{{ lab_ad_dc_image_name }}"
+
+# OU for their computer accounts, relative to the domain.
+lab_repositories_windows_ou: OU=Resource,OU=Domain Servers

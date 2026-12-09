@@ -4,7 +4,8 @@ A personal home lab that builds and runs a small enterprise-style Windows
 server platform on VMware vSphere, end to end, with Ansible:
 
 - an Active Directory forest, **testlab.private**
-- Red Hat Ansible Automation Platform, GitLab CE, WSUS and a binary repository
+- Red Hat Ansible Automation Platform, GitLab CE, WSUS, a binary repository
+  and the lab's own certificate authority
 - Windows Server 2025 golden templates built from the ISO
 - servers deployed from a CSV file and layered with domain join, CIS-based
   GPO hardening, branding, updates, packages and build verification tests
@@ -32,7 +33,7 @@ is ever stored in this repository.
 
 | VLAN | Subnet | Lab range | Holds |
 |------|--------|-----------|-------|
-| 8, resource | 192.168.8.0/24 | .190 to .199 | DC01, DC02, AAP01, GITLAB01, RUNNER01, WSUS01, FILE01 |
+| 8, resource | 192.168.8.0/24 | .190 to .199 | DC01, DC02, AAP01, GITLAB01, RUNNER01, WSUS01, FILE01, CA01 |
 | 9, servers | 192.168.9.0/24 | .190 to .199 | Servers deployed from templates, template builds |
 
 ## Create
@@ -67,8 +68,9 @@ command again.
 | Sources | `sources` | Checks the ISO library has every ISO the lab needs | Built |
 | Network | `network` | `LAB_` rule groups on the OPNsense firewall: [docs/network.md](docs/network.md) | Built |
 | Identity | `identity` | testlab.private forest: DC01 and DC02, DNS, OUs, groups, service accounts: [docs/identity.md](docs/identity.md) | Built |
+| Repositories | `repositories` | CA01 (lab certificate authority, LDAPS), WSUS01 and FILE01 (binary repository): [docs/repositories.md](docs/repositories.md) | Built |
+| Services | `services` | GitLab and its runner, AAP | Planned |
 | Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Planned |
-| Services | `services` | WSUS, the binary repository, GitLab, AAP | Planned |
 | Server builds | `servers` | CSV deployment with build layers 4 to 10 | Planned |
 
 ## Destroy

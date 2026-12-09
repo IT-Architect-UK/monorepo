@@ -71,8 +71,11 @@ lab_bws_template_admin_password_id: 00000000-0000-0000-0000-000000000000
 # Seed store SFTP password.
 lab_bws_seed_password_id: 00000000-0000-0000-0000-000000000000
 
-# Binary repository download account password.
+# Binary repository download account password (svc-ansible).
 lab_bws_binary_repo_password_id: 00000000-0000-0000-0000-000000000000
+
+# Binary repository local administrator password (SFTPGo on FILE01).
+lab_bws_binary_repo_admin_password_id: 00000000-0000-0000-0000-000000000000
 
 # Directory Services Restore Mode password of the lab domain controllers.
 lab_bws_dsrm_password_id: 00000000-0000-0000-0000-000000000000

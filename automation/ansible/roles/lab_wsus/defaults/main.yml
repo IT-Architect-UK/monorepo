@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# roles/lab_wsus — defaults
+# =============================================================================
+# What WSUS synchronises and approves is set by the lab_wsus_* variables in
+# lab.yml. These only tune timings.
+
+# Minutes to wait for the first (categories only) synchronisation.
+lab_wsus_category_sync_minutes: 45
+
+# Times to look for a test client in WSUS after it has scanned.
+lab_wsus_client_retries: 20
+
+# Seconds between those looks.
+lab_wsus_client_delay: 30
+
+# Networks allowed to reach WSUS (8530 and 8531).
+lab_wsus_client_networks: ["{{ lab_resource_network }}", "{{ lab_servers_network }}"]
+
+# How the WSUS administration API is reached once HTTPS is on: by the name on
+# its certificate, over SSL. Every task, wherever it runs, uses this.
+lab_wsus_server_name: "{{ groups['lab_wsus'][0] | lower }}.{{ lab_domain }}"

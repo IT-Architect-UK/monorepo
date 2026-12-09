@@ -1,0 +1,320 @@
+---
+# =============================================================================
+# roles/lab_wsus — WSUS01: Windows Server Update Services
+# =============================================================================
+# Run on the WSUS server, already joined to the domain:
+#
+#   1. WSUS with the Windows Internal Database, content on the data disk
+#   2. HTTPS on lab_wsus_https_port with a certificate from the lab CA
+#   3. upstream, languages, products and classifications from lab.yml (the
+#      first run waits for a categories-only sync so the products exist)
+#   4. computer groups, the automatic approval rule and the daily schedule
+#   5. the first full synchronisation, started but not waited for
+#   6. a weekly clean-up task and the firewall
+#
+# Other entry points: gpo.yml (on a domain controller) and verify.yml.
+# Everything is idempotent; changing a lab_wsus_* value and re-running applies it.
+# =============================================================================
+
+- name: Install WSUS with the Windows Internal Database
+  ansible.windows.win_feature:
+    name: [UpdateServices-Services, UpdateServices-WidDB, UpdateServices-UI]
+    include_management_tools: true
+    state: present
+  register: lab_wsus_features
+
+- name: Restart if the install needs it
+  ansible.windows.win_reboot:
+  when: lab_wsus_features.reboot_required
+
+- name: Finish the install with the content folder {{ lab_wsus_content_dir }}
+  ansible.windows.win_powershell:
+    parameters:
+      ContentDir: "{{ lab_wsus_content_dir }}"
+    script: |
+      param([string] $ContentDir)
+      $ErrorActionPreference = 'Stop'
+      $setup = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Update Services\Server\Setup' -ErrorAction SilentlyContinue
+      $Ansible.Changed = -not $setup.ContentDir
+      if ($Ansible.Changed) {
+          New-Item -ItemType Directory -Path $ContentDir -Force | Out-Null
+          $output = & "$env:ProgramFiles\Update Services\Tools\wsusutil.exe" postinstall "CONTENT_DIR=$ContentDir" 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "wsusutil postinstall failed: $($output -join ' ')" }
+      }
+      elseif ($setup.ContentDir.TrimEnd('\') -ne $ContentDir.TrimEnd('\')) {
+          throw "WSUS already keeps its content in $($setup.ContentDir), not $ContentDir. Moving it is not automated."
+      }
+
+- name: Get the HTTPS certificate from the lab CA
+  ansible.builtin.include_role:
+    name: lab_pki
+    tasks_from: windows_cert
+
+- name: Serve WSUS over HTTPS on port {{ lab_wsus_https_port }}
+  ansible.windows.win_powershell:
+    parameters:
+      Thumbprint: "{{ lab_pki_windows_cert_thumbprint }}"
+      Port: "{{ lab_wsus_https_port | int }}"
+      Fqdn: "{{ inventory_hostname | lower }}.{{ lab_domain }}"
+    script: |
+      param([string] $Thumbprint, [int] $Port, [string] $Fqdn)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      Import-Module WebAdministration
+      $site = 'WSUS Administration'
+
+      if (-not (Get-WebBinding -Name $site -Protocol https -Port $Port)) {
+          New-WebBinding -Name $site -Protocol https -Port $Port -IPAddress '*'
+          $Ansible.Changed = $true
+      }
+      $binding = Get-WebBinding -Name $site -Protocol https -Port $Port
+      if ($binding.certificateHash -ne $Thumbprint) {
+          if ($binding.certificateHash) { $binding.RemoveSslCertificate() }
+          $binding.AddSslCertificate($Thumbprint, 'My')
+          $Ansible.Changed = $true
+      }
+
+      # The web services clients and other servers call must refuse plain HTTP.
+      # Update files themselves stay on HTTP (8530), as WSUS is designed.
+      foreach ($app in 'ApiRemoting30', 'ClientWebService', 'DSSAuthWebService', 'ServerSyncWebService', 'SimpleAuthWebService') {
+          $flags = (Get-WebConfigurationProperty -PSPath 'IIS:\' -Location "$site/$app" `
+              -Filter 'system.webServer/security/access' -Name sslFlags)
+          if ("$flags" -notmatch '^Ssl') {
+              Set-WebConfigurationProperty -PSPath 'IIS:\' -Location "$site/$app" `
+                  -Filter 'system.webServer/security/access' -Name sslFlags -Value 'Ssl'
+              $Ansible.Changed = $true
+          }
+      }
+
+      $setup = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Update Services\Server\Setup'
+      if ($Ansible.Changed -or $setup.UsingSSL -ne 1 -or $setup.ServerCertificateName -ne $Fqdn) {
+          $output = & "$env:ProgramFiles\Update Services\Tools\wsusutil.exe" configuressl $Fqdn 2>&1
+          if ($LASTEXITCODE -ne 0) { throw "wsusutil configuressl failed: $($output -join ' ')" }
+          $Ansible.Changed = $true
+      }
+
+- name: Set the upstream server, languages and client-side targeting
+  ansible.windows.win_powershell:
+    parameters:
+      WsusName: "{{ lab_wsus_server_name }}"
+      WsusPort: "{{ lab_wsus_https_port | int }}"
+      Languages: "{{ lab_wsus_languages }}"
+    script: |
+      param([string[]] $Languages, [string] $WsusName, [int] $WsusPort)
+      $ErrorActionPreference = 'Stop'
+      $wsus = Get-WsusServer -Name $WsusName -PortNumber $WsusPort -UseSsl
+      $config = $wsus.GetConfiguration()
+      $before = @($config.SyncFromMicrosoftUpdate, $config.AllUpdateLanguagesEnabled,
+          (@($config.GetEnabledUpdateLanguages()) | Sort-Object) -join ',',
+          $config.DownloadExpressPackages, $config.TargetingMode) -join '|'
+
+      $config.SyncFromMicrosoftUpdate = $true
+      $config.AllUpdateLanguagesEnabled = $false
+      $config.SetEnabledUpdateLanguages([string[]] $Languages)
+      $config.DownloadExpressPackages = $false
+      # Servers choose their computer group through group policy.
+      $config.TargetingMode = [Microsoft.UpdateServices.Administration.TargetingMode]::Client
+
+      $after = @($config.SyncFromMicrosoftUpdate, $config.AllUpdateLanguagesEnabled,
+          (@($Languages) | Sort-Object) -join ',',
+          $config.DownloadExpressPackages, $config.TargetingMode) -join '|'
+      $Ansible.Changed = $before -ne $after
+      if ($Ansible.Changed) { $config.Save() }
+
+# A new WSUS knows no products until it has synchronised its categories once.
+- name: Synchronise the update categories (first run only, up to {{ lab_wsus_category_sync_minutes }} minutes)
+  ansible.windows.win_powershell:
+    parameters:
+      WsusName: "{{ lab_wsus_server_name }}"
+      WsusPort: "{{ lab_wsus_https_port | int }}"
+      Minutes: "{{ lab_wsus_category_sync_minutes | int }}"
+    script: |
+      param([int] $Minutes, [string] $WsusName, [int] $WsusPort)
+      $ErrorActionPreference = 'Stop'
+      $subscription = (Get-WsusServer -Name $WsusName -PortNumber $WsusPort -UseSsl).GetSubscription()
+      $Ansible.Changed = $subscription.LastSynchronizationTime -eq [datetime]::MinValue
+      if (-not $Ansible.Changed) { return }
+      if ($subscription.GetSynchronizationStatus() -eq 'NotProcessing') {
+          $subscription.StartSynchronizationForCategoryOnly()
+      }
+      $deadline = (Get-Date).AddMinutes($Minutes)
+      do {
+          Start-Sleep -Seconds 20
+          if ((Get-Date) -gt $deadline) { throw "The category sync has not finished after $Minutes minutes." }
+      } while ($subscription.GetSynchronizationStatus() -ne 'NotProcessing')
+      $result = $subscription.GetLastSynchronizationInfo().Result
+      if ($result -ne 'Succeeded') { throw "The category sync finished with result $result. See the WSUS console's Synchronizations page." }
+
+- name: Choose the products and classifications
+  ansible.windows.win_powershell:
+    parameters:
+      WsusName: "{{ lab_wsus_server_name }}"
+      WsusPort: "{{ lab_wsus_https_port | int }}"
+      Products: "{{ lab_wsus_products }}"
+      Classifications: "{{ lab_wsus_classifications }}"
+    script: |
+      param([string[]] $Products, [string[]] $Classifications, [string] $WsusName, [int] $WsusPort)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $wsus = Get-WsusServer -Name $WsusName -PortNumber $WsusPort -UseSsl
+      $subscription = $wsus.GetSubscription()
+
+      # Products: those named in lab.yml, and only those.
+      $currentProducts = @($subscription.GetUpdateCategories().Title | Sort-Object) -join '|'
+      # (PowerShell names ignore case, so this cannot be called $products.)
+      $known = $wsus.GetUpdateCategories() | Where-Object Type -eq 'Product'
+      $missing = $Products | Where-Object { $_ -notin $known.Title }
+      if ($missing) { throw "WSUS has no product called: $($missing -join ', '). Check lab_wsus_products in lab.yml." }
+      if ((@($Products | Sort-Object) -join '|') -ne $currentProducts) {
+          $collection = New-Object Microsoft.UpdateServices.Administration.UpdateCategoryCollection
+          $known | Where-Object Title -in $Products | ForEach-Object { [void] $collection.Add($_) }
+          $subscription.SetUpdateCategories($collection)
+          $Ansible.Changed = $true
+      }
+
+      # Classifications, the same way.
+      $currentClasses = @($subscription.GetUpdateClassifications().Title | Sort-Object) -join '|'
+      $classes = $wsus.GetUpdateClassifications()
+      $missing = $Classifications | Where-Object { $_ -notin $classes.Title }
+      if ($missing) { throw "WSUS has no classification called: $($missing -join ', '). Check lab_wsus_classifications in lab.yml." }
+      if ((@($Classifications | Sort-Object) -join '|') -ne $currentClasses) {
+          $collection = New-Object Microsoft.UpdateServices.Administration.UpdateClassificationCollection
+          $classes | Where-Object Title -in $Classifications | ForEach-Object { [void] $collection.Add($_) }
+          $subscription.SetUpdateClassifications($collection)
+          $Ansible.Changed = $true
+      }
+
+      if ($Ansible.Changed) { $subscription.Save() }
+
+- name: Create the computer groups, approval rule and daily schedule
+  ansible.windows.win_powershell:
+    parameters:
+      WsusName: "{{ lab_wsus_server_name }}"
+      WsusPort: "{{ lab_wsus_https_port | int }}"
+      Groups: "{{ lab_wsus_computer_groups }}"
+      AutoApprove: "{{ lab_wsus_auto_approve_classifications }}"
+      SyncHour: "{{ lab_wsus_sync_hour_utc | int }}"
+      RuleName: "{{ lab_name }}: {{ lab_wsus_auto_approve_classifications | join(', ') }}"
+    script: |
+      param([string[]] $Groups, [string[]] $AutoApprove, [int] $SyncHour, [string] $RuleName, [string] $WsusName, [int] $WsusPort)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $wsus = Get-WsusServer -Name $WsusName -PortNumber $WsusPort -UseSsl
+
+      $existing = $wsus.GetComputerTargetGroups().Name
+      foreach ($name in $Groups | Where-Object { $_ -notin $existing }) {
+          [void] $wsus.CreateComputerTargetGroup($name)
+          $Ansible.Changed = $true
+      }
+
+      # One approval rule owned by the lab: approve these classifications for
+      # every computer. Rules the lab did not create are left alone.
+      $prefix = $RuleName.Split(':')[0] + ':'
+      $rules = $wsus.GetInstallApprovalRules()
+      $rules | Where-Object { $_.Name.StartsWith($prefix) -and $_.Name -ne $RuleName } |
+          ForEach-Object { $wsus.DeleteInstallApprovalRule($_.Id); $Ansible.Changed = $true }
+      $rule = $rules | Where-Object Name -eq $RuleName
+      if (-not $rule) {
+          $rule = $wsus.CreateInstallApprovalRule($RuleName)
+          $classes = New-Object Microsoft.UpdateServices.Administration.UpdateClassificationCollection
+          $wsus.GetUpdateClassifications() | Where-Object Title -in $AutoApprove | ForEach-Object { [void] $classes.Add($_) }
+          $rule.SetUpdateClassifications($classes)
+          $all = New-Object Microsoft.UpdateServices.Administration.ComputerTargetGroupCollection
+          [void] $all.Add(($wsus.GetComputerTargetGroups() | Where-Object Name -eq 'All Computers'))
+          $rule.SetComputerTargetGroups($all)
+          $rule.Enabled = $true
+          $rule.Save()
+          $Ansible.Changed = $true
+      }
+
+      $subscription = $wsus.GetSubscription()
+      $time = New-TimeSpan -Hours $SyncHour
+      if (-not $subscription.SynchronizeAutomatically -or $subscription.SynchronizeAutomaticallyTimeOfDay -ne $time -or
+          $subscription.NumberOfSynchronizationsPerDay -ne 1) {
+          $subscription.SynchronizeAutomatically = $true
+          $subscription.SynchronizeAutomaticallyTimeOfDay = $time
+          $subscription.NumberOfSynchronizationsPerDay = 1
+          $subscription.Save()
+          $Ansible.Changed = $true
+      }
+
+- name: Start the first full synchronisation (not waited for)
+  ansible.windows.win_powershell:
+    parameters:
+      WsusName: "{{ lab_wsus_server_name }}"
+      WsusPort: "{{ lab_wsus_https_port | int }}"
+    script: |
+      param([string] $WsusName, [int] $WsusPort)
+      $ErrorActionPreference = 'Stop'
+      $wsus = Get-WsusServer -Name $WsusName -PortNumber $WsusPort -UseSsl
+      $subscription = $wsus.GetSubscription()
+      $status = $subscription.GetSynchronizationStatus()
+      # No updates known yet means only the category sync has run.
+      $Ansible.Changed = $wsus.GetStatus().UpdateCount -eq 0 -and $status -eq 'NotProcessing'
+      if ($Ansible.Changed) { $subscription.StartSynchronization() }
+
+- name: Clean up WSUS every week
+  ansible.windows.win_powershell:
+    parameters:
+      WsusName: "{{ lab_wsus_server_name }}"
+      WsusPort: "{{ lab_wsus_https_port | int }}"
+    script: |
+      param([string] $WsusName, [int] $WsusPort)
+      $ErrorActionPreference = 'Stop'
+      $name = 'Lab - WSUS clean-up'
+      $command = "Get-WsusServer -Name $WsusName -PortNumber $WsusPort -UseSsl | Invoke-WsusServerCleanup " +
+                 '-CleanupObsoleteComputers -CleanupObsoleteUpdates -CleanupUnneededContentFiles ' +
+                 '-CompressUpdates -DeclineExpiredUpdates -DeclineSupersededUpdates'
+      $argument = "-NoProfile -Command $command"
+      $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+      $Ansible.Changed = -not $task -or $task.Actions[0].Arguments -ne $argument
+      if ($Ansible.Changed) {
+          $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argument
+          $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '04:00'
+          Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -User 'SYSTEM' -RunLevel Highest -Force `
+              -Description 'Declines superseded and expired updates and removes unneeded content (managed by the lab automation).' | Out-Null
+      }
+
+- name: Let lab servers reach WSUS
+  ansible.windows.win_powershell:
+    parameters:
+      Networks: "{{ lab_wsus_client_networks }}"
+      Ports: ["8530", "{{ lab_wsus_https_port }}"]
+    script: |
+      param([string[]] $Networks, [string[]] $Ports)
+      $ErrorActionPreference = 'Stop'
+      $name = 'Lab-WSUS-In'
+      $rule = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+      $current = if ($rule) {
+          (@(($rule | Get-NetFirewallAddressFilter).RemoteAddress) -join ',') + '|' + (@(($rule | Get-NetFirewallPortFilter).LocalPort) -join ',')
+      }
+      $Ansible.Changed = $current -ne (($Networks -join ',') + '|' + ($Ports -join ','))
+      if ($Ansible.Changed) {
+          if ($rule) { $rule | Remove-NetFirewallRule }
+          New-NetFirewallRule -Name $name -DisplayName 'Lab: WSUS from the lab networks' -Direction Inbound `
+              -Protocol TCP -LocalPort $Ports -RemoteAddress $Networks -Profile Any -Action Allow | Out-Null
+      }
+
+- name: Read the WSUS state for the summary
+  ansible.windows.win_powershell:
+    parameters:
+      WsusName: "{{ lab_wsus_server_name }}"
+      WsusPort: "{{ lab_wsus_https_port | int }}"
+    script: |
+      param([string] $WsusName, [int] $WsusPort)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $wsus = Get-WsusServer -Name $WsusName -PortNumber $WsusPort -UseSsl
+      $subscription = $wsus.GetSubscription()
+      $last = $subscription.GetLastSynchronizationInfo()
+      [pscustomobject] @{
+          sync_status = "$($subscription.GetSynchronizationStatus())"
+          last_sync   = if ($last) { "$($last.Result) at $($last.EndTime.ToString('yyyy-MM-dd HH:mm')) UTC" } else { 'never' }
+          updates     = $wsus.GetStatus().UpdateCount
+          products    = @($subscription.GetUpdateCategories().Title)
+      }
+  register: lab_wsus_state
+
+- name: Keep it for the summary
+  ansible.builtin.set_fact:
+    lab_wsus_summary: "{{ lab_wsus_state.output[0] }}"

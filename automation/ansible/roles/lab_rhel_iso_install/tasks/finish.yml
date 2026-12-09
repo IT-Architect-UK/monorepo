@@ -1,0 +1,102 @@
+---
+# =============================================================================
+# roles/lab_rhel_iso_install — finish.yml: wait for the install, then tidy up
+# =============================================================================
+# Runs on the control node after create.yml. The kickstart powers the VM off
+# when the install has finished, which is the signal that it worked. Then:
+#
+#   1. removes both DVD drives (RHEL DVD and kickstart disc)
+#   2. deletes the kickstart disc from the datastore
+#   3. powers the server on and waits until the lab key signs in over SSH
+#
+# Safe to re-run: once the DVDs are gone it only makes sure the server is on
+# and reachable.
+# =============================================================================
+
+- name: Load the shared settings for this server
+  ansible.builtin.include_tasks: vars.yml
+
+- name: Find the VM in its folder
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    folder: "{{ lab_rhel_iso_install_folder_path }}"
+    name: "{{ lab_rhel_iso_install_name }}"
+  register: lab_rhel_iso_install_found
+
+- name: Remember its ID
+  ansible.builtin.set_fact:
+    lab_rhel_iso_install_moid: "{{ lab_rhel_iso_install_found.instance.moid }}"
+
+- name: Read the VM's devices
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    moid: "{{ lab_rhel_iso_install_moid }}"
+    schema: vsphere
+    properties: [config.hardware.device]
+  register: lab_rhel_iso_install_devices
+
+- name: Finish the install of {{ lab_rhel_iso_install_name }}
+  # The kickstart disc is attached only until this block has run once.
+  when: lab_rhel_iso_install_ks_iso in (lab_rhel_iso_install_devices.instance | to_json)
+  block:
+    - name: Wait for the kickstart install to finish (about 10 to 20 minutes)
+      community.vmware.vmware_guest_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        moid: "{{ lab_rhel_iso_install_moid }}"
+      register: lab_rhel_iso_install_state
+      until: lab_rhel_iso_install_state.instance.hw_power_status | default('') == 'poweredOff'
+      retries: "{{ (lab_rhel_iso_install_timeout | int / 30) | round(0, 'ceil') | int }}"
+      delay: 30
+
+    - name: Remove both DVD drives
+      community.vmware.vmware_guest:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        folder: "{{ lab_rhel_iso_install_folder_path }}"
+        name: "{{ lab_rhel_iso_install_name }}"
+        cdrom:
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 0
+            state: absent
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 1
+            state: absent
+
+  rescue:
+    - name: Save a screenshot of the console to show where it stopped
+      community.vmware.vmware_guest_screenshot:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        moid: "{{ lab_rhel_iso_install_moid }}"
+        local_path: "{{ lab_log_dir }}"
+      register: lab_rhel_iso_install_screenshot
+      failed_when: false
+
+    - name: Stop with what to look at
+      ansible.builtin.fail:
+        msg: >-
+          {{ lab_rhel_iso_install_name }} did not finish its kickstart install
+          within {{ lab_rhel_iso_install_timeout }} seconds. Console screenshot:
+          {{ lab_rhel_iso_install_screenshot.screenshot_info.download_local_path | default('not available') }}.
+          The installer's own logs are on its console (Alt+F2 for a shell,
+          then /tmp/anaconda.log and /tmp/ks-script-*.log).
+
+- name: Delete the kickstart disc from the datastore
+  community.vmware.vsphere_file:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    datastore: "{{ lab_vcenter_datastore }}"
+    path: "{{ lab_build_media_folder }}/{{ lab_rhel_iso_install_ks_iso }}"
+    state: absent
+    timeout: 60
+
+- name: Power on {{ lab_rhel_iso_install_name }}
+  vmware.vmware.vm_powerstate:
+    moid: "{{ lab_rhel_iso_install_moid }}"
+    state: powered-on
+
+- name: Wait for SSH on {{ lab_rhel_iso_install_server.ip_address }}
+  ansible.builtin.wait_for:
+    host: "{{ lab_rhel_iso_install_server.ip_address }}"
+    port: 22
+    search_regex: OpenSSH
+    timeout: "{{ lab_rhel_iso_install_ssh_timeout }}"

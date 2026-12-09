@@ -1,0 +1,65 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — storage.yml: the data disk at /srv/repo
+# =============================================================================
+# The kickstart leaves the second disk blank. It becomes one LVM volume, so it
+# can be grown later by enlarging the disk in vCenter and running pvresize and
+# lvextend.
+# =============================================================================
+
+- name: Check the data disk is there
+  ansible.builtin.stat:
+    path: "{{ lab_binary_repo_data_device }}"
+  register: lab_binary_repo_disk
+
+- name: Stop if it is missing
+  ansible.builtin.assert:
+    that: lab_binary_repo_disk.stat.exists
+    fail_msg: >-
+      {{ lab_binary_repo_data_device }} does not exist on {{ inventory_hostname }}.
+      Give the server a data disk (data_disk_gb in resource-servers.csv) or set
+      lab_binary_repo_data_device to the right device.
+    quiet: true
+
+- name: Create the volume group on the data disk
+  community.general.lvg:
+    vg: vg_repo
+    pvs: ["{{ lab_binary_repo_data_device }}"]
+
+- name: Create one volume filling it
+  community.general.lvol:
+    vg: vg_repo
+    lv: lv_repo
+    size: 100%FREE
+    shrink: false
+
+- name: Format it as XFS
+  community.general.filesystem:
+    dev: /dev/vg_repo/lv_repo
+    fstype: xfs
+
+- name: Mount it at {{ lab_binary_repo_root }}
+  ansible.posix.mount:
+    path: "{{ lab_binary_repo_root }}"
+    src: /dev/vg_repo/lv_repo
+    fstype: xfs
+    opts: defaults,nodev,nosuid
+    state: mounted
+
+# data and staging belong to root: only the seed sync writes them, and the
+# container reads data read-only. evidence and the SFTPGo database belong to
+# the container's user.
+- name: Create the repository folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ lab_binary_repo_data_dir }}", owner: "0", mode: "0755" }
+    - { path: "{{ lab_binary_repo_staging_dir }}", owner: "0", mode: "0700" }
+    - { path: "{{ lab_binary_repo_evidence_dir }}", owner: "{{ lab_binary_repo_container_uid }}", mode: "0750" }
+    - { path: "{{ lab_binary_repo_state_dir }}", owner: "{{ lab_binary_repo_container_uid }}", mode: "0700" }
+  loop_control:
+    label: "{{ item.path }}"

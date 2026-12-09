@@ -1,0 +1,73 @@
+---
+# =============================================================================
+# roles/lab_wsus — verify.yml: a real client scan against WSUS
+# =============================================================================
+# Run on one test client (a domain controller is always there). Applies the
+# GPO, then asks the Windows Update agent to search for updates, which only
+# works if WSUS answers over HTTPS with a certificate the client trusts. Then
+# checks WSUS has registered the client. Leaves { check, ok, detail } results
+# in lab_wsus_verify_results; never fails by itself.
+# =============================================================================
+
+- name: Apply the GPO and scan against WSUS from {{ inventory_hostname }}
+  ansible.windows.win_powershell:
+    parameters:
+      Url: "https://{{ lab_wsus_host | lower }}.{{ lab_domain }}:{{ lab_wsus_https_port }}"
+    script: |
+      param([string] $Url)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      gpupdate /target:computer /force | Out-Null
+      $policy = Get-ItemProperty 'HKLM:\Software\Policies\Microsoft\Windows\WindowsUpdate' -ErrorAction SilentlyContinue
+      if ($policy.WUServer -ne $Url) { throw "The GPO has not applied: WUServer is '$($policy.WUServer)'." }
+      # The search goes to WSUS; it fails if WSUS is unreachable or its
+      # certificate is not trusted.
+      $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
+      $searcher.ServerSelection = 1   # managed server (WSUS)
+      $result = $searcher.Search('IsInstalled=0 and IsHidden=0')
+      "scan succeeded ($($result.Updates.Count) update(s) offered so far)"
+  vars:
+    lab_wsus_host: "{{ groups['lab_wsus'][0] }}"
+  # The update agent refuses remote (WinRM) sessions; SYSTEM is a local logon.
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: SYSTEM
+  register: lab_wsus_scan
+  ignore_errors: true
+
+- name: Look for {{ inventory_hostname }} in WSUS
+  ansible.windows.win_powershell:
+    parameters:
+      WsusName: "{{ lab_wsus_server_name }}"
+      WsusPort: "{{ lab_wsus_https_port | int }}"
+      Client: "{{ inventory_hostname | lower }}.{{ lab_domain }}"
+    script: |
+      param([string] $Client, [string] $WsusName, [int] $WsusPort)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $wsus = Get-WsusServer -Name $WsusName -PortNumber $WsusPort -UseSsl
+      $computer = Get-WsusComputer -UpdateServer $wsus -NameIncludes $Client | Select-Object -First 1
+      if (-not $computer) { throw "$Client has not reported to WSUS yet." }
+      $groups = $computer.ComputerTargetGroupIds | ForEach-Object { $wsus.GetComputerTargetGroup($_).Name }
+      "registered, group(s): $(@($groups | Where-Object { $_ -ne 'All Computers' }) -join ', ')"
+  delegate_to: "{{ lab_wsus_host }}"
+  vars:
+    lab_wsus_host: "{{ groups['lab_wsus'][0] }}"
+  register: lab_wsus_registered
+  until: lab_wsus_registered is succeeded
+  retries: "{{ lab_wsus_client_retries }}"
+  delay: "{{ lab_wsus_client_delay }}"
+  when: lab_wsus_scan is succeeded
+  ignore_errors: true
+
+- name: Record the results for the summary
+  ansible.builtin.set_fact:
+    lab_wsus_verify_results:
+      - check: WSUS scan
+        ok: "{{ lab_wsus_scan is succeeded }}"
+        detail: "{{ lab_wsus_scan.output[0] if lab_wsus_scan is succeeded else (lab_wsus_scan.msg | default('failed') | truncate(160)) }}"
+      - check: WSUS client
+        ok: "{{ lab_wsus_registered is succeeded and lab_wsus_registered is not skipped }}"
+        detail: >-
+          {{ lab_wsus_registered.output[0] if (lab_wsus_registered is succeeded and lab_wsus_registered is not skipped)
+             else 'not registered in WSUS' }}

@@ -1,0 +1,15 @@
+---
+# =============================================================================
+# roles/lab_rhel_iso_install — install one RHEL 9 server from the DVD
+# =============================================================================
+# Creates the VM and runs an unattended kickstart install, then waits until
+# the server answers on SSH with the control node's lab key. To build several
+# servers in parallel with other builds, call tasks_from: create first, then
+# tasks_from: finish.
+# =============================================================================
+
+- name: Create the VM and start the install
+  ansible.builtin.include_tasks: create.yml
+
+- name: Wait for the install to finish and tidy up
+  ansible.builtin.include_tasks: finish.yml

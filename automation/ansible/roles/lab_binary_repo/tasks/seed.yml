@@ -1,0 +1,107 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — seed.yml: pull the content from the seed store
+# =============================================================================
+# Installs testlab-seed-sync (a script, a service and a timer), records the
+# NAS's SSH host key on the first run, then runs one pull and leaves its
+# result in lab_binary_repo_seed_result for the summary.
+# =============================================================================
+
+- name: Write the seed sync settings (holds the NAS password)
+  ansible.builtin.copy:
+    dest: "{{ lab_binary_repo_seed_env }}"
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      # Managed by the {{ lab_name }} automation (roles/lab_binary_repo).
+      SEED_HOST={{ lab_seed_host | quote }}
+      SEED_PORT={{ lab_seed_sftp_port | quote }}
+      SEED_USER={{ lab_seed_username | quote }}
+      SEED_PASSWORD={{ lab_seed_password | quote }}
+      SEED_ROOT={{ lab_seed_root | quote }}
+      SEED_MANIFEST={{ lab_seed_manifest | quote }}
+  no_log: true
+
+- name: Check whether the NAS's host key is already recorded
+  ansible.builtin.command:
+    cmd: ssh-keygen -F {{ lab_binary_repo_seed_key_name | quote }} -f {{ lab_binary_repo_seed_known_hosts | quote }}
+  vars:
+    # How known_hosts names a host: plain on port 22, [host]:port otherwise.
+    lab_binary_repo_seed_key_name: >-
+      {{ lab_seed_host if lab_seed_sftp_port | int == 22 else '[' ~ lab_seed_host ~ ']:' ~ lab_seed_sftp_port }}
+  register: lab_binary_repo_known
+  changed_when: false
+  failed_when: false
+
+# Trust on first use: the key seen now is the one every later pull insists on.
+# If the NAS is replaced, delete the file and run the phase again.
+- name: Record the NAS's host key
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      ssh-keyscan -T 10 -p {{ lab_seed_sftp_port | quote }} {{ lab_seed_host | quote }} 2>/dev/null
+      | grep -v '^#' > {{ lab_binary_repo_seed_known_hosts | quote }}
+      && test -s {{ lab_binary_repo_seed_known_hosts | quote }}
+    executable: /bin/bash
+  when: lab_binary_repo_known.rc != 0
+  changed_when: true
+
+- name: Install the sync script
+  ansible.builtin.template:
+    src: testlab-seed-sync.sh.j2
+    dest: /usr/local/sbin/testlab-seed-sync
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install the sync service and timer
+  ansible.builtin.template:
+    src: "testlab-seed-sync.{{ item }}.j2"
+    dest: "/etc/systemd/system/testlab-seed-sync.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  notify: Reload systemd
+
+- name: Apply any change now
+  ansible.builtin.meta: flush_handlers
+
+- name: Turn the timer on
+  ansible.builtin.systemd_service:
+    name: testlab-seed-sync.timer
+    state: started
+    enabled: true
+
+- name: Pull from the seed store now
+  ansible.builtin.systemd_service:
+    name: testlab-seed-sync.service
+    state: started
+  register: lab_binary_repo_sync_run
+  # The result goes in the summary; a failed pull keeps the last good copy.
+  failed_when: false
+
+- name: Read the result
+  ansible.builtin.slurp:
+    src: "{{ lab_binary_repo_seed_status }}"
+  register: lab_binary_repo_seed_status_file
+  failed_when: false
+
+- name: Keep it for the summary
+  ansible.builtin.set_fact:
+    lab_binary_repo_seed_result: >-
+      {{ (lab_binary_repo_seed_status_file.content | b64decode | from_json)
+         if lab_binary_repo_seed_status_file.content is defined
+         else {'result': 'failed', 'message': 'the sync did not run: journalctl -u testlab-seed-sync', 'files': '0'} }}
+
+# The phase's tests download this file and compare its SHA-256 with this one.
+- name: Read the checksum of the test file
+  ansible.builtin.stat:
+    path: "{{ lab_binary_repo_data_dir }}/repository.txt"
+    checksum_algorithm: sha256
+  register: lab_binary_repo_test_file
+
+- name: Keep it for the tests
+  ansible.builtin.set_fact:
+    lab_binary_repo_test_sha: "{{ lab_binary_repo_test_file.stat.checksum | default('missing') }}"

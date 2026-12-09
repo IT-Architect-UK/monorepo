@@ -1,0 +1,7 @@
+---
+# =============================================================================
+# roles/lab_windows_member — defaults
+# =============================================================================
+
+# OU for the computer account, relative to the domain (e.g. "OU=Resource,OU=Domain Servers").
+lab_windows_member_ou: OU=Resource,OU=Domain Servers

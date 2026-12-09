@@ -1,0 +1,29 @@
+{#- SFTPGo groups and folders, loaded on every start (loaddata mode 0: new
+    objects are added, existing ones updated). A user gets the group whose
+    name matches their GG-Repo-* AD group, in lower case.
+    Everyone reads the repository as their home folder; nobody can write to
+    it, because it is a copy of the seed store (change files there). -#}
+{%- set readers = {
+      'home_dir': '/srv/sftpgo/data',
+      'permissions': {'/': ['list', 'download']},
+      'filters': {'denied_protocols': ['SSH', 'FTP']}
+    } -%}
+{{ {
+  'version': 17,
+  'folders': [
+    {'name': 'evidence', 'mapped_path': '/srv/sftpgo/evidence',
+     'description': 'Build evidence written by the server deployment step',
+     'filesystem': {'provider': 0}}
+  ],
+  'groups': [
+    {'name': lab_binary_repo_readers_group | lower,
+     'description': 'Download from the binary repository (AD group ' ~ lab_binary_repo_readers_group ~ ')',
+     'user_settings': readers | combine({'filesystem': {'provider': 0}})},
+    {'name': lab_binary_repo_admins_group | lower,
+     'description': 'Read the binary repository and build evidence (AD group ' ~ lab_binary_repo_admins_group ~ ')',
+     'user_settings': readers | combine({'filesystem': {'provider': 0},
+                                         'permissions': {'/': ['list', 'download'],
+                                                         lab_binary_repo_evidence_path: ['list', 'download']}}),
+     'virtual_folders': [{'name': 'evidence', 'virtual_path': lab_binary_repo_evidence_path}]}
+  ]
+} | to_nice_json }}

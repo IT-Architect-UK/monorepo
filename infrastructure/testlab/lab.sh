@@ -33,7 +33,7 @@ TOKEN_FILE="$HOME/.config/testlab/bws-token"
 LOG_DIR="$HOME/testlab-logs"
 STATE_DIR="$HOME/.cache/testlab"
 UNSET_ID="00000000-0000-0000-0000-000000000000"
-PHASES="foundation sources network identity"
+PHASES="foundation sources network identity repositories"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 die()  { printf '\n\033[1;31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -121,6 +121,15 @@ phase_settings() {
             "password for $admin; skip and it is created disabled" optional
         fi
       fi
+      ;;
+    repositories)
+      need_setting lab_seed_host "Host name or IP of the NAS that holds the seed store"
+      need_secret_id lab_bws_seed_password_id nas-svc-testlab-seed \
+        "password of the read-only NAS account svc-testlab-seed"
+      need_secret_id lab_bws_binary_repo_password_id binary-repo-svc-ansible \
+        "password of svc-ansible, which downloads from the binary repository"
+      need_secret_id lab_bws_binary_repo_admin_password_id testlab-repo-admin-password \
+        "password of repo-admin, the binary repository's local administrator"
       ;;
   esac
 }

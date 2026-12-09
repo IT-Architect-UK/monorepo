@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — tls_request.yml: is a new certificate needed?
+# =============================================================================
+# The current certificate is kept while it chains to the lab CA, names this
+# server, matches its key and has more than lab_binary_repo_renew_days left. Otherwise a new private key and
+# request are made here; the key stays on FILE01 and only the request goes to
+# the CA. Sets lab_binary_repo_csr_pem (empty: nothing to sign).
+# =============================================================================
+
+- name: Create the SFTPGo configuration folder
+  ansible.builtin.file:
+    path: "{{ lab_binary_repo_config_dir }}"
+    state: directory
+    owner: root
+    # The container's user reads it through its group.
+    group: "{{ lab_binary_repo_container_uid }}"
+    mode: "0750"
+
+- name: Check the current certificate
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      openssl verify -CAfile {{ lab_pki_root_anchor | quote }} tls.crt
+      && openssl x509 -in tls.crt -noout -checkend {{ (lab_binary_repo_renew_days | int) * 86400 }}
+      && openssl x509 -in tls.crt -noout -checkhost {{ lab_binary_repo_fqdn | quote }} | grep -q 'does match'
+      && test "$(openssl x509 -in tls.crt -noout -pubkey | sha256sum)" = "$(openssl pkey -in tls.key -pubout | sha256sum)"
+    chdir: "{{ lab_binary_repo_config_dir }}"
+    executable: /bin/bash
+  register: lab_binary_repo_cert_check
+  changed_when: false
+  failed_when: false
+
+- name: Make a new private key and certificate request
+  when: lab_binary_repo_cert_check.rc != 0
+  block:
+    - name: Generate them
+      ansible.builtin.command:
+        cmd: >-
+          openssl req -new -newkey rsa:3072 -nodes
+          -keyout tls.key.new -out tls.csr
+          -subj "/CN={{ lab_binary_repo_fqdn }}"
+          -addext "subjectAltName=DNS:{{ lab_binary_repo_fqdn }},DNS:{{ lab_binary_repo_hostname | lower }}"
+        chdir: "{{ lab_binary_repo_config_dir }}"
+      changed_when: true
+
+    - name: Read the request
+      ansible.builtin.slurp:
+        src: "{{ lab_binary_repo_config_dir }}/tls.csr"
+      register: lab_binary_repo_csr
+
+- name: Hand the request to the CA (empty when the certificate is still good)
+  ansible.builtin.set_fact:
+    lab_binary_repo_csr_pem: "{{ lab_binary_repo_csr.content | b64decode if lab_binary_repo_cert_check.rc != 0 else '' }}"

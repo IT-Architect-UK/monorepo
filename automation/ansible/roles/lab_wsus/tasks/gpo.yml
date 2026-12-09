@@ -1,0 +1,59 @@
+---
+# =============================================================================
+# roles/lab_wsus — gpo.yml: the client GPO (run on a domain controller)
+# =============================================================================
+# One GPO, lab_wsus_gpo_name, pointing servers at WSUS over HTTPS and putting
+# them in lab_wsus_default_group. Updates are downloaded and offered, never
+# installed or rebooted automatically: patching is Ansible's job (build layer
+# 7). Linked to the OUs in lab_wsus_gpo_links. A value is only written when it
+# differs, so a re-run does not bump the GPO's version.
+# =============================================================================
+
+- name: Create and link {{ lab_wsus_gpo_name }}
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ lab_wsus_gpo_name }}"
+      Url: "https://{{ lab_wsus_host | lower }}.{{ lab_domain }}:{{ lab_wsus_https_port }}"
+      Group: "{{ lab_wsus_default_group }}"
+      Links: "{{ lab_wsus_gpo_links }}"
+    script: |
+      param([string] $Name, [string] $Url, [string] $Group, [string[]] $Links)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $domainDn = (Get-ADDomain).DistinguishedName
+
+      $gpo = Get-GPO -Name $Name -ErrorAction SilentlyContinue
+      if (-not $gpo) {
+          $gpo = New-GPO -Name $Name -Comment 'Points servers at the lab WSUS server. Managed by the lab automation.'
+          $Ansible.Changed = $true
+      }
+
+      $wu = 'HKLM\Software\Policies\Microsoft\Windows\WindowsUpdate'
+      $settings = @(
+          @{ Key = $wu;          Name = 'WUServer';                       Type = 'String'; Value = $Url }
+          @{ Key = $wu;          Name = 'WUStatusServer';                 Type = 'String'; Value = $Url }
+          @{ Key = $wu;          Name = 'TargetGroupEnabled';             Type = 'DWord';  Value = 1 }
+          @{ Key = $wu;          Name = 'TargetGroup';                    Type = 'String'; Value = $Group }
+          @{ Key = "$wu\AU";     Name = 'UseWUServer';                    Type = 'DWord';  Value = 1 }
+          @{ Key = "$wu\AU";     Name = 'NoAutoUpdate';                   Type = 'DWord';  Value = 0 }
+          # 3 = download automatically, notify to install.
+          @{ Key = "$wu\AU";     Name = 'AUOptions';                      Type = 'DWord';  Value = 3 }
+          @{ Key = "$wu\AU";     Name = 'NoAutoRebootWithLoggedOnUsers';  Type = 'DWord';  Value = 1 }
+      )
+      foreach ($s in $settings) {
+          $current = Get-GPRegistryValue -Guid $gpo.Id -Key $s.Key -ValueName $s.Name -ErrorAction SilentlyContinue
+          if ("$($current.Value)" -ne "$($s.Value)") {
+              Set-GPRegistryValue -Guid $gpo.Id -Key $s.Key -ValueName $s.Name -Type $s.Type -Value $s.Value | Out-Null
+              $Ansible.Changed = $true
+          }
+      }
+
+      foreach ($ou in $Links) {
+          $target = "$ou,$domainDn"
+          if ((Get-GPInheritance -Target $target).GpoLinks.DisplayName -notcontains $Name) {
+              New-GPLink -Guid $gpo.Id -Target $target -LinkEnabled Yes | Out-Null
+              $Ansible.Changed = $true
+          }
+      }
+  vars:
+    lab_wsus_host: "{{ groups['lab_wsus'][0] }}"

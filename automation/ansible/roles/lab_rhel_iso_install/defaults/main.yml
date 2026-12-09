@@ -1,0 +1,31 @@
+---
+# =============================================================================
+# roles/lab_rhel_iso_install — defaults
+# =============================================================================
+
+# The server to build. Required: set it when including the role, e.g.
+#   lab_rhel_iso_install_server:
+#     hostname: FILE01
+#     ip_address: 192.168.8.196
+#     prefix: 24
+#     gateway: 192.168.8.1
+#     dns_servers: [192.168.8.190, 192.168.8.191]
+#     vcenter_folder: TestLab/Resources
+#     portgroup: VLAN-8
+#     description: Binary repository
+# Optional keys override the lab_rhel_* defaults in lab.yml: cpu, memory_mb,
+# os_disk_gb, data_disk_gb (0 means no data disk).
+lab_rhel_iso_install_server: {}
+
+# Seconds to wait for the unattended install to finish (it powers the VM off).
+lab_rhel_iso_install_timeout: 3600
+
+# Seconds to wait for SSH after the first boot from disk.
+lab_rhel_iso_install_ssh_timeout: 600
+
+# Firmware and Secure Boot. RHEL 9's boot loader is signed, so Secure Boot
+# works out of the box.
+lab_rhel_iso_install_firmware: efi
+
+# Turn Secure Boot on (UEFI only).
+lab_rhel_iso_install_secure_boot: true

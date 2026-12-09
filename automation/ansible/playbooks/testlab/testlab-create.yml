@@ -17,6 +17,7 @@
 #   sources      check the ISO library on the datastore            (available)
 #   network      LAB_ rule groups on the OPNsense firewall         (available)
 #   identity     testlab.private forest: DCs, OUs, groups, accounts (available)
+#   repositories CA01, WSUS01 and FILE01 (the binary repository)   (available)
 #   templates    Windows Server 2025 golden templates              (planned)
 #   ...
 # =============================================================================
@@ -36,3 +37,7 @@
 - name: Identity
   ansible.builtin.import_playbook: testlab-identity.yml
   tags: [identity]
+
+- name: Repositories
+  ansible.builtin.import_playbook: testlab-repositories.yml
+  tags: [repositories]

@@ -1,0 +1,60 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — os.yml: subscription, updates, packages and time
+# =============================================================================
+
+- name: Register with Red Hat using the lab activation key
+  community.general.redhat_subscription:
+    activationkey: "{{ lab_rhsm_activation_key }}"
+    org_id: "{{ lab_rhsm_org_id }}"
+    state: present
+
+- name: Apply every available update
+  ansible.builtin.dnf:
+    name: "*"
+    state: latest
+    update_only: true
+  register: lab_binary_repo_updates
+
+- name: Install what the repository needs
+  ansible.builtin.dnf:
+    name:
+      - podman           # runs SFTPGo
+      - lftp             # pulls the seed store over SFTP
+      - rsync            # swaps a checked pull into place
+      - openssl          # private key and certificate request
+      - lvm2             # data disk
+      - chrony           # time from the lab DCs
+      - yum-utils        # needs-restarting
+      - firewalld
+    state: present
+
+- name: Check whether the updates need a restart
+  ansible.builtin.command:
+    cmd: needs-restarting -r
+  register: lab_binary_repo_needs_restart
+  changed_when: false
+  failed_when: lab_binary_repo_needs_restart.rc not in [0, 1]
+
+- name: Restart to finish the updates
+  ansible.builtin.reboot:
+    reboot_timeout: 900
+  when: lab_binary_repo_needs_restart.rc == 1
+
+- name: Take the time from the lab domain controllers
+  ansible.builtin.copy:
+    dest: /etc/chrony.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by the {{ lab_name }} automation (roles/lab_binary_repo).
+      # Time comes from the lab DCs, like every other lab server.
+      {% for server in lab_binary_repo_ldap_servers %}
+      server {{ server }} iburst
+      {% endfor %}
+      driftfile /var/lib/chrony/drift
+      makestep 1.0 3
+      rtcsync
+      logdir /var/log/chrony
+  notify: Restart chrony

@@ -27,6 +27,9 @@ vault_lab_seed_password: "change-me"
 # Read-only lab account that downloads from the binary repository.
 vault_lab_binary_repo_password: "change-me"
 
+# Local administrator of the binary repository (SFTPGo on FILE01).
+vault_lab_binary_repo_admin_password: "change-me"
+
 # OPNsense API key of the lab's firewall API user.
 vault_lab_opnsense_api_key: "change-me"
 

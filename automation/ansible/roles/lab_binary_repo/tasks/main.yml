@@ -1,0 +1,31 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — FILE01, the lab's binary repository
+# =============================================================================
+# Two entry points, because the HTTPS certificate is signed on the CA server
+# in between (the private key never leaves FILE01):
+#
+#   main.yml    prepare: subscription, updates, packages, time, data disk,
+#               trust in the lab CA, and a certificate request if one is
+#               needed (lab_binary_repo_csr_pem, empty when the current
+#               certificate is still good)
+#   serve.yml   install the signed certificate, run SFTPGo, open the
+#               firewall, and pull the content from the seed store
+#
+# Between them, run roles/lab_pki tasks_from: sign_csr on the CA server with
+# lab_pki_csr_pem set to this host's lab_binary_repo_csr_pem.
+# =============================================================================
+
+- name: Prepare the operating system
+  ansible.builtin.include_tasks: os.yml
+
+- name: Prepare the data disk
+  ansible.builtin.include_tasks: storage.yml
+
+- name: Trust the lab CA
+  ansible.builtin.include_role:
+    name: lab_pki
+    tasks_from: trust_linux
+
+- name: Make a certificate request if needed
+  ansible.builtin.include_tasks: tls_request.yml

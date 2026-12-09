@@ -150,11 +150,12 @@ backing up.
 |------|----------|-----------|-----------|
 | Answer-file ISOs | `[<lab datastore>] testlab/build-media/` | `lab_build_media_folder` | The template build step |
 | GPO backups, branding, packages, scripts | The binary repository, `https://file01.testlab.private` | `lab_binary_repo_url` and the `lab_binary_repo_*_path` folders | The binary repository step, from the seed store |
-| Build evidence | The binary repository, `/evidence` (to be agreed) | `lab_binary_repo_evidence_path` | Build verification tests |
+| Build evidence | The binary repository, `/evidence` | `lab_binary_repo_evidence_path` | Build verification tests |
 
 The **binary repository** is FILE01, a small RHEL 9 server on the resource
 VLAN. It serves files over **HTTPS only** (TLS 1.2 or 1.3, with a certificate
 from the lab), signs users in against the lab domain and sets permissions per
 folder. Builds download from it with the read-only `lab_binary_repo_username`
-account and check each file's SHA-256 before using it. Its own README, added
-with that step, covers setting it up.
+account and check each file's SHA-256 before using it. The repositories
+phase builds it and pulls the seed store into it every hour:
+[repositories.md](repositories.md).

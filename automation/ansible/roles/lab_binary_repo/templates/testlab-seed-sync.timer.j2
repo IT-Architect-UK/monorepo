@@ -1,0 +1,11 @@
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo).
+[Unit]
+Description=Pull the seed store into the binary repository every {{ lab_binary_repo_sync_minutes }} minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ lab_binary_repo_sync_minutes }}min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

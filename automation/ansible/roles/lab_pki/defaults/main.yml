@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# roles/lab_pki — defaults
+# =============================================================================
+# The CA's name, key and template are in inventory/testlab/group_vars/all/lab.yml
+# (lab_pki_*). These only tune timings and the certificates the role issues.
+
+# Days before expiry at which a server certificate is renewed on the next run.
+lab_pki_renew_days: 30
+
+# Times to check for a domain controller certificate after asking for one.
+lab_pki_dc_cert_retries: 20
+
+# Seconds between those checks.
+lab_pki_dc_cert_delay: 15
+
+# Certificate to issue or renew on a Windows server (windows_cert.yml).
+# Leave empty to use the server's own lab name.
+lab_pki_windows_cert_dns_names: []
+
+# A certificate request in PEM form, to sign with sign_csr.yml.
+lab_pki_csr_pem: ""

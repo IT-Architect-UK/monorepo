@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# roles/lab_pki — the lab's certificate authority, and certificates from it
+# =============================================================================
+# Each stage is its own task file, run on the host that needs it:
+#
+#   ca.yml            on the CA server: install and configure the enterprise
+#                     root CA, publish its revocation list over HTTP, and
+#                     return its certificate as lab_pki_root_pem
+#   dc_ldaps.yml      on each domain controller: enrol for a DC certificate
+#                     and check LDAPS answers with it
+#   windows_cert.yml  on a domain-joined Windows server: get (or renew) a web
+#                     server certificate; returns lab_pki_windows_cert_thumbprint
+#   sign_csr.yml      on the CA server: sign a request from a server that is
+#                     not domain joined; returns lab_pki_signed_pem
+#   trust_linux.yml   on a RHEL server: trust the lab root certificate
+#
+# The CA's settings are the lab_pki_* variables in lab.yml.
+# =============================================================================
+
+- name: Install and configure the certificate authority
+  ansible.builtin.include_tasks: ca.yml

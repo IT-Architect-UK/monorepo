@@ -1,0 +1,50 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — tls_install.yml: put the signed certificate in place
+# =============================================================================
+# Runs after the CA has signed lab_binary_repo_csr_pem. Does nothing when no
+# new certificate was needed.
+# =============================================================================
+
+- name: Install the new certificate and key
+  when: lab_binary_repo_csr_pem | length > 0
+  block:
+    - name: Write the certificate
+      ansible.builtin.copy:
+        content: "{{ hostvars[lab_binary_repo_ca_host].lab_pki_signed_pem }}"
+        dest: "{{ lab_binary_repo_config_dir }}/tls.crt"
+        owner: root
+        group: "{{ lab_binary_repo_container_uid }}"
+        mode: "0644"
+      vars:
+        lab_binary_repo_ca_host: "{{ groups['lab_certificate_authority'][0] }}"
+
+    - name: Check the new certificate matches the new key
+      ansible.builtin.shell:
+        cmd: >-
+          crt=$(openssl x509 -in tls.crt -noout -pubkey) &&
+          key=$(openssl pkey -in tls.key.new -pubout) &&
+          test -n "$crt" && test "$crt" = "$key"
+        chdir: "{{ lab_binary_repo_config_dir }}"
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Put the new key in place
+      ansible.builtin.command:
+        cmd: mv -f tls.key.new tls.key
+        chdir: "{{ lab_binary_repo_config_dir }}"
+      changed_when: true
+      notify: Restart SFTPGo
+
+    - name: Remove the request
+      ansible.builtin.file:
+        path: "{{ lab_binary_repo_config_dir }}/tls.csr"
+        state: absent
+
+# The container's user must read the key; nobody else may.
+- name: Set the key's owner and mode
+  ansible.builtin.file:
+    path: "{{ lab_binary_repo_config_dir }}/tls.key"
+    owner: root
+    group: "{{ lab_binary_repo_container_uid }}"
+    mode: "0640"

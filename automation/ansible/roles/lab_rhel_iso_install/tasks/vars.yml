@@ -1,0 +1,41 @@
+---
+# =============================================================================
+# roles/lab_rhel_iso_install — vars.yml: names derived from the server row
+# =============================================================================
+# Shared by create.yml and finish.yml, so both always agree on names and paths.
+# =============================================================================
+
+- name: Check the server definition
+  ansible.builtin.assert:
+    that:
+      - lab_rhel_iso_install_server.hostname | default('') | length > 0
+      - lab_rhel_iso_install_server.ip_address | default('') | length > 0
+      - lab_rhel_iso_install_server.prefix is defined
+      - lab_rhel_iso_install_server.gateway is defined
+      - lab_rhel_iso_install_server.dns_servers | default([]) | length > 0
+      - lab_rhel_iso_install_server.vcenter_folder is defined
+      - lab_rhel_iso_install_server.portgroup is defined
+    fail_msg: >-
+      lab_rhel_iso_install_server needs hostname, ip_address, prefix, gateway,
+      dns_servers, vcenter_folder and portgroup.
+      See roles/lab_rhel_iso_install/README.md.
+    quiet: true
+
+- name: Work out names and paths for {{ lab_rhel_iso_install_server.hostname }}
+  ansible.builtin.set_fact:
+    lab_rhel_iso_install_name: "{{ lab_rhel_iso_install_server.hostname }}"
+    lab_rhel_iso_install_fqdn: "{{ lab_rhel_iso_install_server.hostname | lower }}.{{ lab_domain }}"
+    lab_rhel_iso_install_ks_iso: "{{ lab_rhel_iso_install_server.hostname | lower }}-ks.iso"
+    lab_rhel_iso_install_ks_iso_path: "[{{ lab_vcenter_datastore }}] {{ lab_build_media_folder }}/{{ lab_rhel_iso_install_server.hostname | lower }}-ks.iso"
+    # The VM is looked up inside its own folder only, so a VM of the same name
+    # elsewhere in vCenter is never mistaken for it.
+    lab_rhel_iso_install_folder_path: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_rhel_iso_install_server.vcenter_folder }}"
+    # Empty CSV cells count as "not set", so the lab.yml defaults apply.
+    lab_rhel_iso_install_cpu: "{{ lab_rhel_iso_install_server.cpu | default('', true) or lab_rhel_cpu }}"
+    lab_rhel_iso_install_memory_mb: "{{ lab_rhel_iso_install_server.memory_mb | default('', true) or lab_rhel_memory_mb }}"
+    lab_rhel_iso_install_os_disk_gb: "{{ lab_rhel_iso_install_server.os_disk_gb | default('', true) or lab_rhel_os_disk_gb }}"
+    lab_rhel_iso_install_data_disk_gb: "{{ lab_rhel_iso_install_server.data_disk_gb | default('', true) or lab_rhel_data_disk_gb }}"
+    # Prefix length as a dotted netmask, which the kickstart network line needs.
+    lab_rhel_iso_install_netmask: >-
+      {%- set mask = 2**32 - 2 ** (32 - (lab_rhel_iso_install_server.prefix | int)) -%}
+      {{ [mask // 16777216, mask // 65536 % 256, mask // 256 % 256, mask % 256] | join('.') }}

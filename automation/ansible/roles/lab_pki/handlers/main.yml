@@ -1,0 +1,6 @@
+---
+# Rebuild the RHEL trust store after the lab CA anchor changes (trust_linux.yml).
+- name: Rebuild the system trust store
+  ansible.builtin.command:
+    cmd: update-ca-trust extract
+  changed_when: true

@@ -1,0 +1,49 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — firewall.yml: who may reach FILE01
+# =============================================================================
+#   443   downloads (forwarded to SFTPGo's WebDAV port)  the lab VLANs, admin networks
+#   8443  web pages                                       admin networks, control node
+#   22    SSH                                             admin networks, control node
+# Anything else is refused. SSH from the control node is added before the
+# open SSH rule is removed, so the run never locks itself out.
+# =============================================================================
+
+- name: Work out who may reach what
+  ansible.builtin.set_fact:
+    lab_binary_repo_download_sources: "{{ [lab_resource_network, lab_servers_network] + lab_admin_cidrs }}"
+    lab_binary_repo_admin_sources: "{{ [lab_binary_repo_control_node_ip ~ '/32'] + lab_admin_cidrs }}"
+
+- name: Make sure firewalld is running
+  ansible.builtin.systemd_service:
+    name: firewalld
+    state: started
+    enabled: true
+
+- name: Allow SSH and the web pages from the admin networks and the control node
+  ansible.posix.firewalld:
+    rich_rule: rule family="ipv4" source address="{{ item.0 }}" port port="{{ item.1 }}" protocol="tcp" accept
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ lab_binary_repo_admin_sources | product([22, lab_binary_repo_web_port]) | list }}"
+  loop_control:
+    label: "{{ item.0 }} -> {{ item.1 }}"
+
+- name: Forward downloads on 443 to SFTPGo, from the lab and admin networks
+  ansible.posix.firewalld:
+    rich_rule: >-
+      rule family="ipv4" source address="{{ item }}"
+      forward-port port="443" protocol="tcp" to-port="{{ lab_binary_repo_webdav_port }}"
+    permanent: true
+    immediate: true
+    state: enabled
+  loop: "{{ lab_binary_repo_download_sources }}"
+
+- name: Remove the open services the install started with (SSH, Cockpit)
+  ansible.posix.firewalld:
+    service: "{{ item }}"
+    permanent: true
+    immediate: true
+    state: disabled
+  loop: [ssh, cockpit]

@@ -18,6 +18,7 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `check-sources.yml` | Checks every ISO the lab needs is in the ISO library on the datastore |
 | `testlab-network.yml` | `LAB_` rule groups on the OPNsense firewall (`--check` to preview) |
 | `testlab-identity.yml` | The testlab.private forest: builds DC01 and DC02 from the ISO, then DNS, site, OUs, groups and service accounts, and health checks with a short summary |
+| `testlab-repositories.yml` | CA01 (enterprise root CA, LDAPS on the DCs), WSUS01 (WSUS over HTTPS and its client GPO) and FILE01 (RHEL 9 binary repository with the seed sync), then end-to-end tests and a short summary |
 
 All settings come from `inventory/testlab/group_vars/all/lab.yml`, overridden
 by your git-ignored `local.yml`. Passwords come from Bitwarden Secrets Manager

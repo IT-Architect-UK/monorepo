@@ -1,0 +1,32 @@
+# =============================================================================
+# sftpgo.container — Podman Quadlet unit for the binary repository
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo). systemd
+# turns this file into sftpgo.service. The container shares the host's
+# network, so firewalld decides who reaches it.
+# =============================================================================
+
+[Unit]
+Description=SFTPGo binary repository (HTTPS)
+Wants=network-online.target
+After=network-online.target {{ lab_binary_repo_root | regex_replace('^/', '') | replace('/', '-') }}.mount
+
+[Container]
+Image={{ lab_binary_repo_image }}
+ContainerName=sftpgo
+Network=host
+EnvironmentFile=/etc/testlab/sftpgo.env
+# The repository content, read only: it changes only through the seed sync.
+Volume={{ lab_binary_repo_data_dir }}:/srv/sftpgo/data:ro,z
+Volume={{ lab_binary_repo_evidence_dir }}:/srv/sftpgo/evidence:Z
+Volume={{ lab_binary_repo_state_dir }}:/var/lib/sftpgo:Z
+Volume={{ lab_binary_repo_config_dir }}:/etc/sftpgo/lab:ro,Z
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

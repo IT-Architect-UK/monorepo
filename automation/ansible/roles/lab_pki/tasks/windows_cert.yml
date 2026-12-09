@@ -1,0 +1,59 @@
+---
+# =============================================================================
+# roles/lab_pki — windows_cert.yml: a web server certificate on a Windows server
+# =============================================================================
+# Run on a domain-joined Windows server. Keeps a certificate from the lab CA in
+# the computer's personal store for the names in lab_pki_windows_cert_dns_names
+# (default: the server's lab FQDN and short name), asking for a new one when
+# there is none or it expires within lab_pki_renew_days. Returns
+# lab_pki_windows_cert_thumbprint.
+#
+# Enrolment talks to the CA from this server, which a WinRM (network) logon
+# cannot do on the user's behalf, so it runs through runas.
+# =============================================================================
+
+- name: Get or renew the web server certificate on {{ inventory_hostname }}
+  ansible.windows.win_powershell:
+    parameters:
+      DnsNames: >-
+        {{ lab_pki_windows_cert_dns_names if lab_pki_windows_cert_dns_names | length > 0
+           else [inventory_hostname | lower ~ '.' ~ lab_domain, inventory_hostname | lower] }}
+      Template: "{{ lab_pki_web_template }}"
+      CaThumbprint: "{{ hostvars[lab_pki_ca_host].lab_pki_root_thumbprint }}"
+      RenewDays: "{{ lab_pki_renew_days | int }}"
+    script: |
+      param([string[]] $DnsNames, [string] $Template, [string] $CaThumbprint, [int] $RenewDays)
+      $ErrorActionPreference = 'Stop'
+      $root = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $CaThumbprint
+      if (-not $root) {
+          # A brand-new member fetches the CA certificate from AD at its next
+          # policy refresh; do that now.
+          gpupdate /target:computer /force | Out-Null
+          $root = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $CaThumbprint
+          if (-not $root) { throw 'The lab CA certificate is not in the trusted roots yet.' }
+      }
+      $current = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
+          $_.Issuer -eq $root.Subject -and
+          $_.NotAfter -gt (Get-Date).AddDays($RenewDays) -and
+          -not (Compare-Object @($_.DnsNameList.Unicode) $DnsNames)
+      } | Sort-Object NotAfter -Descending | Select-Object -First 1
+      $Ansible.Changed = -not $current
+      if (-not $current) {
+          $request = Get-Certificate -Template $Template -DnsName $DnsNames -SubjectName "CN=$($DnsNames[0])" `
+              -CertStoreLocation Cert:\LocalMachine\My
+          if ($request.Status -ne 'Issued') { throw "The CA did not issue the certificate (status $($request.Status))." }
+          $current = $request.Certificate
+      }
+      [pscustomobject] @{ thumbprint = $current.Thumbprint; not_after = $current.NotAfter.ToString('yyyy-MM-dd') }
+  vars:
+    lab_pki_ca_host: "{{ groups['lab_certificate_authority'][0] }}"
+    ansible_become_password: "{{ ansible_password }}"
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: "{{ lab_netbios }}\\Administrator"
+  register: lab_pki_windows_cert
+
+- name: Remember the certificate
+  ansible.builtin.set_fact:
+    lab_pki_windows_cert_thumbprint: "{{ lab_pki_windows_cert.output[0].thumbprint }}"
+    lab_pki_windows_cert_not_after: "{{ lab_pki_windows_cert.output[0].not_after }}"

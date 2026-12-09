@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — defaults
+# =============================================================================
+# What the repository serves, who may read it and where it pulls from are the
+# lab_binary_repo_* and lab_seed_* variables in lab.yml. These are the server's
+# own paths and ports, which nothing outside FILE01 needs to know.
+
+# Mount point of the data disk; everything the repository keeps lives here.
+lab_binary_repo_root: /srv/repo
+
+# Files served to builds: a checked copy of the seed store.
+lab_binary_repo_data_dir: "{{ lab_binary_repo_root }}/data"
+
+# Where each pull from the seed store lands before it is checked.
+lab_binary_repo_staging_dir: "{{ lab_binary_repo_root }}/staging"
+
+# Build evidence (written by later steps; admins can read it).
+lab_binary_repo_evidence_dir: "{{ lab_binary_repo_root }}/evidence"
+
+# SFTPGo's own database.
+lab_binary_repo_state_dir: "{{ lab_binary_repo_root }}/sftpgo"
+
+# Configuration, certificate and key handed to the container (read only).
+lab_binary_repo_config_dir: /etc/testlab/sftpgo
+
+# Settings for the seed sync, including the NAS password (root only).
+lab_binary_repo_seed_env: /etc/testlab/seed-sync.env
+
+# The NAS's SSH host key, recorded on the first pull and checked on every pull.
+lab_binary_repo_seed_known_hosts: /etc/testlab/seed-known-hosts
+
+# Result of the last pull, as JSON, for the run summary.
+lab_binary_repo_seed_status: "{{ lab_binary_repo_root }}/seed-sync-status.json"
+
+# Port SFTPGo's WebDAV server listens on. The firewall forwards 443 to it, so
+# the container never needs to bind a privileged port.
+lab_binary_repo_webdav_port: 10443
+
+# User ID the SFTPGo container runs as (fixed in the image).
+lab_binary_repo_container_uid: 1000
+
+# Seconds an AD sign-in is cached, so a build downloading many files does not
+# check the password with a DC for every file.
+lab_binary_repo_auth_cache_seconds: 300
+
+# Days before expiry at which the HTTPS certificate is renewed on the next run.
+lab_binary_repo_renew_days: 30
+
+# Address of the control node, which may always reach SSH and the web pages.
+lab_binary_repo_control_node_ip: ""
+
+# Domain controllers to check sign-ins against (FQDNs).
+lab_binary_repo_ldap_servers: []

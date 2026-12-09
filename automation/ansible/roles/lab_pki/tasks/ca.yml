@@ -1,0 +1,154 @@
+---
+# =============================================================================
+# roles/lab_pki — ca.yml: the enterprise root CA (run on the CA server)
+# =============================================================================
+# 1. AD CS with the IIS site that publishes the CA certificate and revocation
+#    list over HTTP, so Linux servers can check revocation too
+# 2. The enterprise root CA itself, stored in Active Directory, so every
+#    domain member trusts it without being told
+# 3. HTTP revocation and CA certificate addresses in every certificate issued;
+#    a weekly revocation list with no delta lists (simpler to serve)
+# 4. The web server certificate template published
+# 5. The CA certificate returned as lab_pki_root_pem
+#
+# Creating an enterprise CA writes to the forest's configuration in AD, which
+# a WinRM (network) logon cannot pass on to a domain controller (the "double
+# hop"). Those steps run through runas as the domain Administrator.
+# =============================================================================
+
+- name: Install AD CS, its tools and IIS
+  ansible.windows.win_feature:
+    name:
+      - ADCS-Cert-Authority
+      - RSAT-ADCS
+      - RSAT-ADCS-Mgmt
+      - Web-Server
+    state: present
+  register: lab_pki_features
+
+- name: Restart if the features need it
+  ansible.windows.win_reboot:
+  when: lab_pki_features.reboot_required
+
+- name: Create the enterprise root CA {{ lab_pki_ca_common_name }}
+  ansible.windows.win_powershell:
+    parameters:
+      CommonName: "{{ lab_pki_ca_common_name }}"
+      KeyLength: "{{ lab_pki_ca_key_length | int }}"
+      Years: "{{ lab_pki_ca_validity_years | int }}"
+    script: |
+      param([string] $CommonName, [int] $KeyLength, [int] $Years)
+      $ErrorActionPreference = 'Stop'
+      # A configured CA has an entry under CertSvc\Configuration.
+      $configured = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration' -ErrorAction SilentlyContinue
+      $Ansible.Changed = -not $configured
+      if ($configured) {
+          if ($configured.PSChildName -ne $CommonName) {
+              throw "This server already runs a CA called '$($configured.PSChildName)', not '$CommonName'."
+          }
+          return
+      }
+      Install-AdcsCertificationAuthority -CAType EnterpriseRootCA -CACommonName $CommonName `
+          -CryptoProviderName 'RSA#Microsoft Software Key Storage Provider' -KeyLength $KeyLength `
+          -HashAlgorithmName SHA256 -ValidityPeriod Years -ValidityPeriodUnits $Years -Force | Out-Null
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: "{{ lab_netbios }}\\Administrator"
+  vars:
+    ansible_become_password: "{{ ansible_password }}"
+
+- name: Publish the CA certificate and revocation list over HTTP
+  ansible.windows.win_powershell:
+    parameters:
+      Fqdn: "{{ inventory_hostname | lower }}.{{ lab_domain }}"
+    script: |
+      param([string] $Fqdn)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      Import-Module WebAdministration
+
+      # IIS serves AD CS's own CertEnroll folder as http://<CA>/CertEnroll/.
+      $folder = Join-Path $env:SystemRoot 'System32\CertSrv\CertEnroll'
+      if (-not (Get-WebVirtualDirectory -Site 'Default Web Site' -Name CertEnroll)) {
+          New-WebVirtualDirectory -Site 'Default Web Site' -Name CertEnroll -PhysicalPath $folder | Out-Null
+          $Ansible.Changed = $true
+      }
+
+      # Addresses written into every certificate the CA issues. The CA's own
+      # placeholders (<CaName> and so on) are filled in by AD CS.
+      $crl = "http://$Fqdn/CertEnroll/<CaName><CRLNameSuffix><DeltaCRLAllowed>.crl"
+      $aia = "http://$Fqdn/CertEnroll/<ServerDNSName>_<CaName><CertificateName>.crt"
+      if (-not (Get-CACrlDistributionPoint | Where-Object Uri -eq $crl)) {
+          Add-CACrlDistributionPoint -Uri $crl -AddToCertificateCdp -Force | Out-Null
+          $Ansible.Changed = $true
+      }
+      if (-not (Get-CAAuthorityInformationAccess | Where-Object Uri -eq $aia)) {
+          Add-CAAuthorityInformationAccess -Uri $aia -AddToCertificateAia -Force | Out-Null
+          $Ansible.Changed = $true
+      }
+
+      # Weekly revocation list, no delta lists.
+      $wanted = @{ CRLPeriod = 'Weeks'; CRLPeriodUnits = 1; CRLDeltaPeriodUnits = 0 }
+      $key = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration\$((Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration').PSChildName)"
+      foreach ($name in $wanted.Keys) {
+          if ("$($key.$name)" -ne "$($wanted[$name])") {
+              certutil -setreg "CA\$name" $wanted[$name] | Out-Null
+              $Ansible.Changed = $true
+          }
+      }
+
+      if ($Ansible.Changed) {
+          Restart-Service -Name CertSvc
+          # Wait for the CA to answer before publishing a fresh list.
+          foreach ($attempt in 1..30) {
+              certutil -ping | Out-Null
+              if ($LASTEXITCODE -eq 0) { break }
+              Start-Sleep -Seconds 2
+          }
+          certutil -crl | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "certutil -crl failed with $LASTEXITCODE." }
+      }
+
+- name: Offer the {{ lab_pki_web_template }} certificate template
+  ansible.windows.win_powershell:
+    parameters:
+      Template: "{{ lab_pki_web_template }}"
+    script: |
+      param([string] $Template)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = -not (Get-CATemplate | Where-Object Name -eq $Template)
+      if ($Ansible.Changed) { Add-CATemplate -Name $Template -Force }
+  # The list of offered templates is kept on the CA's object in AD.
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: "{{ lab_netbios }}\\Administrator"
+  vars:
+    ansible_become_password: "{{ ansible_password }}"
+
+- name: Read the CA certificate
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $file = Join-Path $env:TEMP 'lab-root-ca.cer'
+      certutil -f -ca.cert $file | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "certutil -ca.cert failed with $LASTEXITCODE." }
+      $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($file)
+      Remove-Item $file
+      [pscustomobject] @{
+          pem        = "-----BEGIN CERTIFICATE-----`n" +
+                       [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks').Replace("`r`n", "`n") +
+                       "`n-----END CERTIFICATE-----`n"
+          thumbprint = $cert.Thumbprint
+          not_after  = $cert.NotAfter.ToString('yyyy-MM-dd')
+          config     = "$env:COMPUTERNAME.$((Get-CimInstance Win32_ComputerSystem).Domain)\$((Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration').PSChildName)"
+      }
+  register: lab_pki_root
+
+- name: Remember the CA certificate for the other stages
+  ansible.builtin.set_fact:
+    lab_pki_root_pem: "{{ lab_pki_root.output[0].pem }}"
+    lab_pki_root_thumbprint: "{{ lab_pki_root.output[0].thumbprint }}"
+    lab_pki_root_not_after: "{{ lab_pki_root.output[0].not_after }}"
+    # "<server>\<CA name>", as certreq and certutil want it.
+    lab_pki_ca_config: "{{ lab_pki_root.output[0].config }}"

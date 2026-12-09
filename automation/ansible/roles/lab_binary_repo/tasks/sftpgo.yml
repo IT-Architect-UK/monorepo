@@ -1,0 +1,73 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — sftpgo.yml: run SFTPGo in Podman
+# =============================================================================
+# SFTPGo runs as a Podman Quadlet: a systemd service that pulls the pinned
+# image and runs it with the settings below. Changing any of them restarts it.
+# =============================================================================
+
+- name: Give SFTPGo the lab CA certificate (to check the DCs' LDAPS)
+  ansible.builtin.copy:
+    content: "{{ hostvars[groups['lab_certificate_authority'][0]].lab_pki_root_pem }}"
+    dest: "{{ lab_binary_repo_config_dir }}/root-ca.crt"
+    owner: root
+    group: "{{ lab_binary_repo_container_uid }}"
+    mode: "0644"
+  notify: Restart SFTPGo
+
+- name: Write the groups and folders file
+  ansible.builtin.template:
+    src: groups.json.j2
+    dest: "{{ lab_binary_repo_config_dir }}/groups.json"
+    owner: root
+    group: "{{ lab_binary_repo_container_uid }}"
+    mode: "0640"
+  notify: Restart SFTPGo
+
+- name: Write the SFTPGo settings (holds passwords)
+  ansible.builtin.template:
+    src: sftpgo.env.j2
+    dest: /etc/testlab/sftpgo.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart SFTPGo
+
+- name: Write the Quadlet unit
+  ansible.builtin.template:
+    src: sftpgo.container.j2
+    dest: /etc/containers/systemd/sftpgo.container
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart SFTPGo
+
+- name: Pull the SFTPGo image ({{ lab_binary_repo_image }})
+  ansible.builtin.command:
+    cmd: podman pull --quiet {{ lab_binary_repo_image | quote }}
+  register: lab_binary_repo_pull
+  # podman prints the image ID; compare it with what was there before.
+  changed_when: false
+  retries: 3
+  delay: 10
+  until: lab_binary_repo_pull is succeeded
+
+- name: Apply any change now
+  ansible.builtin.meta: flush_handlers
+
+# Quadlet services cannot be "enabled": the [Install] section in the unit
+# file starts them at boot. Starting it here covers the first run.
+- name: Start SFTPGo
+  ansible.builtin.systemd_service:
+    name: sftpgo.service
+    state: started
+    daemon_reload: true
+
+- name: Wait for SFTPGo to answer on both ports
+  ansible.builtin.wait_for:
+    port: "{{ item }}"
+    timeout: 120
+  loop:
+    - "{{ lab_binary_repo_webdav_port }}"
+    - "{{ lab_binary_repo_web_port }}"

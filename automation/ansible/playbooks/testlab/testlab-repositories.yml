@@ -1,0 +1,649 @@
+---
+# =============================================================================
+# testlab-repositories.yml — certificate authority, WSUS and binary repository
+# =============================================================================
+# Builds the three shared servers listed in resource-servers.csv with roles
+# certificate_authority (CA01), wsus (WSUS01) and binary_repository (FILE01):
+#
+#   1. checks everything it depends on, before creating anything
+#   2. updates the directory (groups, accounts, DNS) on the first DC
+#   3. builds the three VMs in parallel: Windows from the ISO, RHEL from the DVD
+#   4. joins CA01 and WSUS01 to the domain
+#   5. CA01: enterprise root CA; the control node and DCs trust it, DCs get
+#      certificates and so LDAPS
+#   6. FILE01: SFTPGo over HTTPS with AD sign-in, filled from the seed store
+#   7. WSUS01: WSUS over HTTPS, products, rules and schedule; the client GPO
+#   8. tests every service end to end and writes a short summary
+#
+# Every stage is idempotent: after a failure, fix the cause and run it again.
+# Usually run through infrastructure/testlab/lab.sh repositories, or:
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-repositories.yml
+#
+# Needs the identity phase first, and the Bitwarden secrets listed in
+# infrastructure/testlab/docs/repositories.md.
+# =============================================================================
+
+- name: Check, then build the VMs
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+          - lab_bws_binary_repo_password_id
+          - lab_bws_binary_repo_admin_password_id
+          - lab_bws_seed_password_id
+
+  tasks:
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    # ── Who is who ────────────────────────────────────────────────────────────
+    - name: Read the shared server list
+      ansible.builtin.set_fact:
+        lab_repositories_servers: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+
+    - name: Pick out the servers this phase needs
+      ansible.builtin.set_fact:
+        lab_repositories_ca: "{{ lab_repositories_servers | selectattr('role', 'equalto', 'certificate_authority') | list }}"
+        lab_repositories_wsus: "{{ lab_repositories_servers | selectattr('role', 'equalto', 'wsus') | list }}"
+        lab_repositories_file: "{{ lab_repositories_servers | selectattr('role', 'equalto', 'binary_repository') | list }}"
+        lab_repositories_dcs: "{{ lab_repositories_servers | selectattr('role', 'equalto', lab_ad_dc_role) | list }}"
+        lab_repositories_control_node_ip: "{{ lab_repositories_servers | selectattr('role', 'equalto', 'aap') | map(attribute='ip_address') | first }}"
+
+    - name: Check there is exactly one of each
+      ansible.builtin.assert:
+        that:
+          - lab_repositories_ca | length == 1
+          - lab_repositories_wsus | length == 1
+          - lab_repositories_file | length == 1
+          - lab_repositories_dcs | length > 0
+        fail_msg: >-
+          resource-servers.csv needs exactly one row each with role
+          certificate_authority, wsus and binary_repository, and at least one
+          domain_controller. Nothing has been created.
+        quiet: true
+
+    # ── Pre-checks: nothing is created until all of these pass ────────────────
+    - name: Check the settings only you can give are set
+      ansible.builtin.assert:
+        that:
+          - lab_rhsm_org_id | length > 0
+          - lab_rhsm_activation_key | length > 0
+          - "'example' not in lab_seed_host"
+        fail_msg: >-
+          Set lab_rhsm_org_id, lab_rhsm_activation_key and lab_seed_host in
+          local.yml. Nothing has been created.
+        quiet: true
+
+    - name: Check the passwords can be read from Bitwarden
+      ansible.builtin.assert:
+        that:
+          - lab_template_admin_password | length > 0
+          - lab_binary_repo_password | length > 0
+          - lab_binary_repo_admin_password | length > 0
+          - lab_seed_password | length > 0
+        fail_msg: >-
+          One of the build Administrator, svc-ansible, repo-admin or NAS
+          passwords is empty in Bitwarden. Nothing has been created.
+        quiet: true
+      no_log: true
+
+    - name: Check the domain controllers answer
+      ansible.builtin.wait_for:
+        host: "{{ item.ip_address }}"
+        port: "{{ lab_windows_winrm_port }}"
+        timeout: 10
+      loop: "{{ lab_repositories_dcs }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      register: lab_repositories_dc_check
+      failed_when: false
+
+    - name: Stop if a domain controller is down
+      ansible.builtin.assert:
+        that: lab_repositories_dc_check.results | selectattr('failed', 'defined') | selectattr('failed') | list | length == 0
+        fail_msg: >-
+          {{ lab_repositories_dc_check.results | selectattr('failed', 'defined') | selectattr('failed')
+             | map(attribute='item.hostname') | join(', ') }} did not answer on WinRM. Run
+          the identity phase first, or start the DC. Nothing has been created.
+        quiet: true
+
+    - name: Check the Windows and RHEL ISOs are in the ISO library
+      ansible.builtin.include_role:
+        name: lab_check_sources
+      vars:
+        lab_check_sources_isos:
+          - "{{ lab_iso_windows_server_2025 }}"
+          - "{{ lab_iso_rhel_9 }}"
+
+    - name: Look for each server's VM in the lab folder
+      community.vmware.vmware_guest_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_repositories_vcenter_folder }}"
+        name: "{{ item.hostname }}"
+      loop: "{{ lab_repositories_ca + lab_repositories_wsus + lab_repositories_file }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      register: lab_repositories_existing
+      failed_when: >-
+        lab_repositories_existing.failed | default(false)
+        and 'non-existing VM' not in (lab_repositories_existing.msg | default(''))
+
+    - name: Note which servers still need building
+      ansible.builtin.set_fact:
+        lab_repositories_to_build: >-
+          {{ lab_repositories_existing.results | rejectattr('instance', 'defined')
+             | map(attribute='item') | list }}
+
+    # A server not built yet must not have its address taken by something else.
+    - name: Check the new servers' addresses are free
+      ansible.builtin.command:
+        cmd: ping -c 2 -W 1 {{ item.ip_address }}
+      loop: "{{ lab_repositories_to_build }}"
+      loop_control:
+        label: "{{ item.hostname }} {{ item.ip_address }}"
+      register: lab_repositories_ping
+      changed_when: false
+      failed_when: lab_repositories_ping.rc == 0
+
+    - name: Read the datastore's free space
+      community.vmware.vmware_datastore_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        name: "{{ lab_vcenter_datastore }}"
+      register: lab_repositories_datastore
+      when: lab_repositories_to_build | length > 0
+
+    - name: Check there is room for the new servers
+      ansible.builtin.assert:
+        that: lab_repositories_free_gb | int >= lab_repositories_min_free_gb | int
+        fail_msg: >-
+          {{ lab_vcenter_datastore }} has {{ lab_repositories_free_gb }} GB free; this phase
+          wants {{ lab_repositories_min_free_gb }} GB (lab_repositories_min_free_gb).
+          Nothing has been created.
+        quiet: true
+      vars:
+        lab_repositories_free_gb: "{{ ((lab_repositories_datastore.datastores | first).freeSpace / 1024**3) | int }}"
+      when: lab_repositories_to_build | length > 0
+
+    # Signs in to the NAS exactly as FILE01 will, with the read-only account.
+    # The password reaches sftp through SSH_ASKPASS, never the command line.
+    - name: Check the seed store accepts the read-only account
+      block:
+        - name: Make a private working folder
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: -seed
+          register: lab_repositories_seed_tmp
+
+        - name: Write a helper that hands sftp the password
+          ansible.builtin.copy:
+            dest: "{{ lab_repositories_seed_tmp.path }}/askpass"
+            mode: "0700"
+            content: |
+              #!/bin/sh
+              printf '%s\n' "$LAB_SEED_PASSWORD"
+
+        - name: List the seed folder over SFTP
+          ansible.builtin.command:
+            # -o BatchMode=no comes before -b, which would otherwise turn
+            # password sign-in off (ssh keeps the first value it sees).
+            argv:
+              - sftp
+              - -o
+              - BatchMode=no
+              - -o
+              - StrictHostKeyChecking=accept-new
+              - -o
+              - UserKnownHostsFile={{ lab_repositories_seed_tmp.path }}/known_hosts
+              - -o
+              - ConnectTimeout=15
+              - -P
+              - "{{ lab_seed_sftp_port }}"
+              - -b
+              - "-"
+              - "{{ lab_seed_username }}@{{ lab_seed_host }}"
+            stdin: "ls {{ lab_seed_root }}"
+          environment:
+            LAB_SEED_PASSWORD: "{{ lab_seed_password }}"
+            SSH_ASKPASS: "{{ lab_repositories_seed_tmp.path }}/askpass"
+            SSH_ASKPASS_REQUIRE: force
+          register: lab_repositories_seed_check
+          changed_when: false
+          failed_when: false
+          no_log: true
+
+        - name: Stop if the seed store refused
+          ansible.builtin.assert:
+            that: lab_repositories_seed_check.rc == 0
+            fail_msg: >-
+              Could not list {{ lab_seed_root }} on {{ lab_seed_host }} over SFTP as
+              {{ lab_seed_username }}: {{ (lab_repositories_seed_check.stderr | default('') | trim | truncate(300)) or 'no details' }}.
+              Check the NAS user, its password in Bitwarden, that SFTP is on and
+              the folder exists. Nothing has been created.
+            quiet: true
+      always:
+        - name: Delete the working folder
+          ansible.builtin.file:
+            path: "{{ lab_repositories_seed_tmp.path }}"
+            state: absent
+
+    # ── Build the VMs in parallel ─────────────────────────────────────────────
+    - name: Describe each server for the build
+      ansible.builtin.set_fact:
+        lab_repositories_builds: >-
+          {{ lab_repositories_builds | default([]) + [{
+               'hostname': item.hostname,
+               'ip_address': item.ip_address,
+               'prefix': lab_resource_prefix,
+               'gateway': lab_resource_gateway,
+               'dns_servers': lab_repositories_dcs | map(attribute='ip_address') | list,
+               'vcenter_folder': lab_repositories_vcenter_folder,
+               'portgroup': lab_resource_portgroup,
+               'image_name': lab_repositories_windows_image_name,
+               'description': item.description,
+               'windows': 'Windows' in item.os }
+             | combine({'cpu': item.cpu} if item.cpu | default('') | length > 0 else {})
+             | combine({'memory_mb': item.memory_mb} if item.memory_mb | default('') | length > 0 else {})
+             | combine({'data_disk_gb': item.data_disk_gb} if item.data_disk_gb | default('') | length > 0 else {})] }}
+      loop: "{{ lab_repositories_ca + lab_repositories_wsus + lab_repositories_file }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+    - name: Create the Windows VMs and start Windows Setup
+      ansible.builtin.include_role:
+        name: lab_windows_iso_install
+        tasks_from: create
+      vars:
+        lab_windows_iso_install_server: "{{ lab_repositories_build }}"
+        lab_windows_iso_install_winrm_source: "{{ lab_repositories_control_node_ip }}"
+      loop: "{{ lab_repositories_builds | selectattr('windows') | list }}"
+      loop_control:
+        loop_var: lab_repositories_build
+        label: "{{ lab_repositories_build.hostname }}"
+
+    - name: Create the RHEL VMs and start the install
+      ansible.builtin.include_role:
+        name: lab_rhel_iso_install
+        tasks_from: create
+      vars:
+        lab_rhel_iso_install_server: "{{ lab_repositories_build }}"
+      loop: "{{ lab_repositories_builds | rejectattr('windows') | list }}"
+      loop_control:
+        loop_var: lab_repositories_build
+        label: "{{ lab_repositories_build.hostname }}"
+
+    - name: Wait for each Windows install (about 20 to 40 minutes)
+      ansible.builtin.include_role:
+        name: lab_windows_iso_install
+        tasks_from: finish
+      vars:
+        lab_windows_iso_install_server: "{{ lab_repositories_build }}"
+        lab_windows_iso_install_winrm_source: "{{ lab_repositories_control_node_ip }}"
+      loop: "{{ lab_repositories_builds | selectattr('windows') | list }}"
+      loop_control:
+        loop_var: lab_repositories_build
+        label: "{{ lab_repositories_build.hostname }}"
+
+    - name: Wait for each RHEL install (about 10 to 20 minutes)
+      ansible.builtin.include_role:
+        name: lab_rhel_iso_install
+        tasks_from: finish
+      vars:
+        lab_rhel_iso_install_server: "{{ lab_repositories_build }}"
+      loop: "{{ lab_repositories_builds | rejectattr('windows') | list }}"
+      loop_control:
+        loop_var: lab_repositories_build
+        label: "{{ lab_repositories_build.hostname }}"
+
+    # ── This run's inventory ──────────────────────────────────────────────────
+    - name: Read the Administrator password once for the WinRM connections
+      ansible.builtin.set_fact:
+        lab_repositories_admin_password: "{{ lab_template_admin_password }}"
+      no_log: true
+
+    - name: Add the Windows servers
+      ansible.builtin.add_host:
+        name: "{{ item.0.hostname }}"
+        groups: "{{ item.1 }}"
+        ansible_host: "{{ item.0.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_repositories_admin_password }}"
+        # Hosts added at run time have no inventory_dir, so pass the data folder on.
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop:
+        - ["{{ lab_repositories_dcs[0] }}", [lab_domain_controllers, lab_dc_first]]
+        - ["{{ lab_repositories_ca[0] }}", [lab_certificate_authority, lab_windows_members]]
+        - ["{{ lab_repositories_wsus[0] }}", [lab_wsus, lab_windows_members]]
+      loop_control:
+        label: "{{ item.0.hostname }}"
+      no_log: true
+
+    - name: Add the other domain controllers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: [lab_domain_controllers]
+        ansible_host: "{{ item.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_repositories_admin_password }}"
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: "{{ lab_repositories_dcs[1:] }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      no_log: true
+
+    - name: Add the binary repository server
+      ansible.builtin.add_host:
+        name: "{{ lab_repositories_file[0].hostname }}"
+        groups: [lab_binary_repository]
+        ansible_host: "{{ lab_repositories_file[0].ip_address }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        # A freshly built server's host key is new; a changed one still fails.
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+        lab_binary_repo_control_node_ip: "{{ lab_repositories_control_node_ip }}"
+        lab_binary_repo_ldap_servers: "{{ lab_repositories_dcs | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}"
+
+- name: Update the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Groups and accounts from the CSV files (enables svc-ansible now its password exists)
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: objects
+
+    - name: DNS records for every shared server
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: site
+
+- name: Join CA01 and WSUS01 to the domain
+  hosts: lab_windows_members
+  gather_facts: false
+  roles:
+    - role: lab_windows_member
+      vars:
+        lab_windows_member_ou: "{{ lab_repositories_windows_ou }}"
+
+- name: Create the certificate authority
+  hosts: lab_certificate_authority
+  gather_facts: false
+  tasks:
+    - name: Enterprise root CA
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: ca
+
+- name: Trust the lab CA on the control node
+  hosts: localhost
+  gather_facts: false
+  # The trust store is root's (labadmin has passwordless sudo); the role's
+  # handler that rebuilds it needs this too.
+  become: true
+  tasks:
+    - name: Add it to the system trust store
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: trust_linux
+
+- name: Certificates and LDAPS on the domain controllers
+  hosts: lab_domain_controllers
+  gather_facts: false
+  tasks:
+    - name: Enrol and check LDAPS
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: dc_ldaps
+
+- name: Prepare the binary repository server
+  hosts: lab_binary_repository
+  gather_facts: false
+  tasks:
+    - name: Operating system, data disk, CA trust and certificate request
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+
+- name: Sign the binary repository's certificate
+  hosts: lab_certificate_authority
+  gather_facts: false
+  tasks:
+    - name: Sign the request
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: sign_csr
+      vars:
+        lab_pki_csr_pem: "{{ hostvars[groups['lab_binary_repository'][0]].lab_binary_repo_csr_pem }}"
+      when: lab_pki_csr_pem | length > 0
+
+- name: Serve the binary repository
+  hosts: lab_binary_repository
+  gather_facts: false
+  tasks:
+    - name: Certificate, SFTPGo, firewall and content
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: serve
+
+- name: Build WSUS
+  hosts: lab_wsus
+  gather_facts: false
+  roles:
+    - role: lab_wsus
+
+- name: Create the WSUS client GPO
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: GPO and links
+      ansible.builtin.include_role:
+        name: lab_wsus
+        tasks_from: gpo
+
+# ── Tests ─────────────────────────────────────────────────────────────────────
+- name: Test WSUS with a real client
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Scan from the first DC
+      ansible.builtin.include_role:
+        name: lab_wsus
+        tasks_from: verify
+
+- name: Test the binary repository from a Windows server
+  hosts: lab_wsus
+  gather_facts: false
+  tasks:
+    - name: Download the test file as svc-ansible (certificate checked)
+      ansible.windows.win_powershell:
+        parameters:
+          Url: "{{ lab_binary_repo_url }}/repository.txt"
+          User: "{{ lab_binary_repo_username }}"
+          Password: "{{ lab_binary_repo_password }}"
+        script: |
+          param([string] $Url, [string] $User, [string] $Password)
+          $ErrorActionPreference = 'Stop'
+          $Ansible.Changed = $false
+          $credential = [pscredential]::new($User, (ConvertTo-SecureString $Password -AsPlainText -Force))
+          $file = New-TemporaryFile
+          try {
+              Invoke-WebRequest -Uri $Url -Credential $credential -OutFile $file -UseBasicParsing
+              (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          finally { Remove-Item $file -ErrorAction SilentlyContinue }
+      register: lab_repositories_windows_download
+      ignore_errors: true
+      # The password is a parameter; show the error only when asked to.
+      no_log: "{{ not (lab_repositories_debug | default(false) | bool) }}"
+
+- name: Test from the control node and write the summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_repositories_summary_file: "{{ lab_log_dir }}/repositories-summary.txt"
+    lab_repositories_file_host: "{{ groups['lab_binary_repository'][0] }}"
+    lab_repositories_wsus_host: "{{ groups['lab_wsus'][0] }}"
+    lab_repositories_ca_host: "{{ groups['lab_certificate_authority'][0] }}"
+    lab_repositories_expected_sha: "{{ hostvars[lab_repositories_file_host].lab_binary_repo_test_sha | default('none') }}"
+  tasks:
+    - name: Download the test file as svc-ansible (certificate checked)
+      ansible.builtin.uri:
+        url: "{{ lab_binary_repo_url }}/repository.txt"
+        url_username: "{{ lab_binary_repo_username }}"
+        url_password: "{{ lab_binary_repo_password }}"
+        force_basic_auth: true
+        validate_certs: true
+        return_content: true
+      register: lab_repositories_download
+      failed_when: false
+      no_log: true
+
+    - name: Try the same without a password
+      ansible.builtin.uri:
+        url: "{{ lab_binary_repo_url }}/repository.txt"
+        validate_certs: true
+        status_code: [401]
+      register: lab_repositories_anonymous
+      failed_when: false
+
+    - name: Open the web pages (admin networks and the control node only)
+      ansible.builtin.uri:
+        url: "{{ lab_binary_repo_url }}:{{ lab_binary_repo_web_port }}/web/client/login"
+        validate_certs: true
+      register: lab_repositories_web
+      failed_when: false
+
+    # A plain TCP connect: exit code 0 means the port answered, which it must not.
+    - name: Check no other port of SFTPGo is reachable (SFTP 2022, WebDAV directly)
+      ansible.builtin.command:
+        argv: [timeout, "5", bash, -c, "exec 3<>/dev/tcp/{{ lab_binary_repo_fqdn }}/{{ item }}"]
+      loop: [2022, 10443]
+      register: lab_repositories_closed
+      changed_when: false
+      failed_when: false
+
+    - name: Fetch the CA's revocation list over HTTP, as Linux clients do
+      ansible.builtin.uri:
+        url: "http://{{ lab_repositories_ca_host | lower }}.{{ lab_domain }}/CertEnroll/{{ lab_pki_ca_common_name }}.crl"
+        status_code: [200]
+      register: lab_repositories_crl
+      failed_when: false
+
+    # One { server, check, ok, detail } per test, in the order the summary shows them.
+    - name: Collect the certificate authority results
+      ansible.builtin.set_fact:
+        lab_repositories_results:
+          - server: "{{ lab_repositories_ca_host }}"
+            check: CA
+            ok: true
+            detail: "{{ lab_pki_ca_common_name }}, valid until {{ hostvars[lab_repositories_ca_host].lab_pki_root_not_after }}"
+          - server: "{{ lab_repositories_ca_host }}"
+            check: revocation list
+            ok: "{{ lab_repositories_crl.status | default(0) == 200 }}"
+            detail: "{{ 'served over HTTP' if lab_repositories_crl.status | default(0) == 200 else 'HTTP ' ~ (lab_repositories_crl.status | default('no answer')) }}"
+
+    - name: Collect the LDAPS results
+      ansible.builtin.set_fact:
+        lab_repositories_results: >-
+          {{ lab_repositories_results + [hostvars[item].lab_pki_ldaps_result
+             | default({'check': 'LDAPS', 'ok': false, 'detail': 'did not run'})
+             | combine({'server': item})] }}
+      loop: "{{ groups['lab_domain_controllers'] }}"
+
+    - name: Collect the binary repository results
+      ansible.builtin.set_fact:
+        lab_repositories_results: "{{ lab_repositories_results + lab_repositories_file_results }}"
+      vars:
+        lab_repositories_seed: "{{ hostvars[lab_repositories_file_host].lab_binary_repo_seed_result | default({}) }}"
+        lab_repositories_aap_ok: >-
+          {{ lab_repositories_download.status | default(0) == 200
+             and (lab_repositories_download.content | default('') | hash('sha256')) == lab_repositories_expected_sha }}
+        lab_repositories_win: "{{ hostvars[lab_repositories_wsus_host].lab_repositories_windows_download | default({}) }}"
+        lab_repositories_win_ok: >-
+          {{ lab_repositories_win is succeeded and (lab_repositories_win.output | default(['']))[0] == lab_repositories_expected_sha }}
+        lab_repositories_closed_count: "{{ lab_repositories_closed.results | rejectattr('rc', 'equalto', 0) | list | length }}"
+        lab_repositories_file_results:
+          - server: "{{ lab_repositories_file_host }}"
+            check: seed sync
+            ok: "{{ lab_repositories_seed.result | default('') == 'ok' }}"
+            detail: "{{ lab_repositories_seed.message | default('did not run') }}"
+          - server: "{{ lab_repositories_file_host }}"
+            check: download from AAP01
+            ok: "{{ lab_repositories_aap_ok }}"
+            detail: >-
+              {{ 'HTTPS, certificate trusted, SHA-256 matches' if lab_repositories_aap_ok | bool
+                 else 'HTTP ' ~ (lab_repositories_download.status | default('no answer')) ~ ' '
+                      ~ (lab_repositories_download.msg | default('') | truncate(120)) }}
+          - server: "{{ lab_repositories_file_host }}"
+            check: download from WSUS01
+            ok: "{{ lab_repositories_win_ok }}"
+            detail: >-
+              {{ 'Windows trusts the certificate, SHA-256 matches' if lab_repositories_win_ok | bool
+                 else 'failed: re-run with -e lab_repositories_debug=true to see why' }}
+          - server: "{{ lab_repositories_file_host }}"
+            check: no password
+            ok: "{{ lab_repositories_anonymous.status | default(0) == 401 }}"
+            detail: "{{ 'refused (401)' if lab_repositories_anonymous.status | default(0) == 401 else 'HTTP ' ~ (lab_repositories_anonymous.status | default('no answer')) }}"
+          - server: "{{ lab_repositories_file_host }}"
+            check: web pages
+            ok: "{{ lab_repositories_web.status | default(0) == 200 }}"
+            detail: >-
+              {{ lab_binary_repo_url ~ ':' ~ lab_binary_repo_web_port if lab_repositories_web.status | default(0) == 200
+                 else 'HTTP ' ~ (lab_repositories_web.status | default('no answer')) }}
+          - server: "{{ lab_repositories_file_host }}"
+            check: other ports
+            ok: "{{ lab_repositories_closed_count | int == 2 }}"
+            detail: "{{ 'SFTP and direct WebDAV closed' if lab_repositories_closed_count | int == 2 else 'a port that should be closed answered' }}"
+
+    - name: Collect the WSUS results
+      ansible.builtin.set_fact:
+        lab_repositories_results: >-
+          {{ lab_repositories_results
+             + (hostvars[groups['lab_dc_first'][0]].lab_wsus_verify_results
+                | default([{'check': 'WSUS scan', 'ok': false, 'detail': 'did not run'}])
+                | map('combine', {'server': lab_repositories_wsus_host}) | list) }}
+
+    - name: Write {{ lab_repositories_summary_file }}
+      ansible.builtin.template:
+        src: repositories-summary.txt.j2
+        dest: "{{ lab_repositories_summary_file }}"
+        mode: "0600"
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_repositories_summary_file).splitlines() }}"
+
+    - name: Fail the run if any test failed
+      ansible.builtin.assert:
+        that: lab_repositories_failures | int == 0
+        fail_msg: "{{ lab_repositories_failures }} test(s) failed. See the summary above."
+        success_msg: The certificate authority, WSUS and the binary repository all passed.
+      vars:
+        lab_repositories_failures: "{{ lab_repositories_results | map(attribute='ok') | map('bool') | reject | list | length }}"

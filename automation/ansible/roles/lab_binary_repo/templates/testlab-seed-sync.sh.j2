@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# =============================================================================
+# testlab-seed-sync — pull the seed store into the binary repository, safely
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo). Run by
+# testlab-seed-sync.timer every {{ lab_binary_repo_sync_minutes }} minutes, and once by every run of the
+# repositories phase.
+#
+#   1. mirror the seed folder on the NAS into the staging folder over SFTP
+#      (read-only account, NAS host key pinned on the first pull)
+#   2. check it: every file listed in the manifest is there with the right
+#      SHA-256, and there is no file the manifest does not list
+#   3. only then copy it over the served folder, so builds only ever see a
+#      complete, checked set. A failed check leaves the last good copy.
+#
+# Every run writes its result to {{ lab_binary_repo_seed_status }}.
+# Logs: journalctl -u testlab-seed-sync
+# =============================================================================
+set -euo pipefail
+
+# shellcheck disable=SC1091  # written by Ansible, root only
+source {{ lab_binary_repo_seed_env }}
+STAGING={{ lab_binary_repo_staging_dir }}
+DATA={{ lab_binary_repo_data_dir }}
+STATUS={{ lab_binary_repo_seed_status }}
+KNOWN_HOSTS={{ lab_binary_repo_seed_known_hosts }}
+# Folders builds expect, even when the seed store has nothing in them yet.
+FOLDERS=({{ [lab_binary_repo_packages_path, lab_binary_repo_cis_gpo_path, lab_binary_repo_deviations_gpo_path, lab_binary_repo_branding_path, lab_binary_repo_scripts_path] | map('regex_replace', '^/', '') | join(' ') }})
+
+started="$(date --iso-8601=seconds)"
+
+# Write the status file: result, message, file count, bytes.
+status() {
+  python3 -c 'import json, sys; print(json.dumps(dict(zip(
+      ["result", "message", "files", "bytes", "started", "finished"], sys.argv[1:]))))' \
+    "$1" "$2" "${3:-0}" "${4:-0}" "$started" "$(date --iso-8601=seconds)" > "$STATUS.tmp"
+  mv -f "$STATUS.tmp" "$STATUS"
+}
+
+fail() {
+  echo "FAILED: $1" >&2
+  status failed "$1"
+  exit 1
+}
+
+# Until this run finishes, say so: a run that dies midway never looks good.
+status running "did not finish: see journalctl -u testlab-seed-sync"
+
+# ── 1. Pull ──────────────────────────────────────────────────────────────────
+# NAS housekeeping (Synology @eaDir and #recycle folders, Thumbs.db, .DS_Store)
+# is skipped, as the manifest scripts skip it. The NAS password reaches lftp through LFTP_PASSWORD, never the command line.
+export LFTP_PASSWORD="$SEED_PASSWORD"
+lftp -c "
+  set net:max-retries 2; set net:timeout 30; set xfer:log false
+  set sftp:connect-program 'ssh -a -x -o BatchMode=no -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN_HOSTS'
+  open --env-password -u '$SEED_USER' -p '$SEED_PORT' 'sftp://$SEED_HOST'
+  mirror --delete --no-perms --parallel=4 -X '@*/' -X '#recycle/' -X Thumbs.db -X .DS_Store -X '$SEED_MANIFEST.tmp' '$SEED_ROOT' '$STAGING'
+" || fail "could not pull $SEED_ROOT from $SEED_HOST over SFTP (see the lines above)"
+
+# ── 2. Check ─────────────────────────────────────────────────────────────────
+cd "$STAGING"
+present="$(find . -type f ! -path "./$SEED_MANIFEST" -printf '%P\n' | LC_ALL=C sort)"
+if [[ ! -f "$SEED_MANIFEST" ]]; then
+  # An empty seed store is fine: the repository simply starts empty.
+  [[ -z "$present" ]] || fail "the seed store has files but no $SEED_MANIFEST"
+else
+  # The manifest without Windows line endings or blank lines.
+  entries="$(tr -d '\r' < "$SEED_MANIFEST" | sed '/^[[:space:]]*$/d')"
+  # Paths as the manifest lists them, without "./" or the binary-mode "*".
+  listed="$(echo "$entries" | sed -E 's/^[0-9a-fA-F]{64} [ *](\.\/)?//' | LC_ALL=C sort)"
+  if [[ -n "$entries" ]] && ! check="$(echo "$entries" | sha256sum --check --strict --quiet 2>&1)"; then
+    fail "checksum check failed: $(echo "$check" | head -n 5 | tr '\n' ';')"
+  fi
+  extra="$(LC_ALL=C comm -13 <(echo "$listed") <(echo "$present") | sed '/^$/d')"
+  [[ -z "$extra" ]] || fail "files not in $SEED_MANIFEST: $(echo "$extra" | head -n 5 | tr '\n' ';')"
+fi
+
+# ── 3. Publish ───────────────────────────────────────────────────────────────
+for folder in "${FOLDERS[@]}"; do mkdir -p "$STAGING/$folder"; done
+rsync -a --delete --exclude=/repository.txt "$STAGING/" "$DATA/"
+
+files="$(find "$DATA" -type f ! -name repository.txt | wc -l)"
+bytes="$(du -sb --exclude=repository.txt "$DATA" | cut -f1)"
+# A small file builds can always fetch to test the repository end to end.
+cat > "$DATA/repository.txt" <<TXT
+Binary repository {{ lab_binary_repo_fqdn }}
+Content from: sftp://$SEED_HOST$SEED_ROOT
+Last checked copy: $started
+Files: $files
+TXT
+chmod 0644 "$DATA/repository.txt"
+status ok "copied and checked $files file(s)" "$files" "$bytes"
+echo "OK: $files file(s), $bytes bytes."

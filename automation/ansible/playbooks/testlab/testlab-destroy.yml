@@ -7,9 +7,12 @@
 #   - VMs and templates that are inside the TestLab VM folder AND carry the
 #     testlab tag. Anything in the folder without the tag is reported and left
 #     alone, and the folders are then kept so it is not orphaned.
-#   - Generated answer-file ISOs in the build media folder on the datastore
-#     (the empty folder itself stays: vSphere cannot delete datastore folders
-#     through this API, and an empty folder costs nothing).
+#   - Generated answer-file ISOs and kickstart discs in the build media folder
+#     on the datastore (the empty folder itself stays: vSphere cannot delete
+#     datastore folders through this API, and an empty folder costs nothing).
+#   - The lab CA certificate from the control node's trust store (the next
+#     lab gets a new CA). The CA itself, WSUS's GPO and the lab's DNS records
+#     live in the forest, so they go with the domain controllers.
 #   - The empty TestLab folders, then the tag and tag category.
 #   - Every LAB_ alias, rule and rule group category on the OPNsense firewall
 #     (after saving its config.xml). Nothing else on the firewall is touched.
@@ -45,6 +48,13 @@
 
   vars:
     lab_folder_path: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_vcenter_folder }}"
+
+  handlers:
+    - name: Rebuild the control node's trust store
+      ansible.builtin.command:
+        cmd: update-ca-trust extract
+      become: true
+      changed_when: true
 
   tasks:
     - name: Require the lab domain as confirmation
@@ -132,6 +142,29 @@
       loop: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv | selectattr('os', 'search', 'Windows') | list }}"
       loop_control:
         label: "{{ item.hostname }}"
+
+    - name: Delete kickstart discs left by RHEL servers installed from the DVD
+      community.vmware.vsphere_file:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        # Normally deleted at the end of each build; this catches interrupted ones.
+        path: "{{ lab_build_media_folder }}/{{ item.hostname | lower }}-ks.iso"
+        state: absent
+        timeout: 60
+      loop: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv | selectattr('os', 'search', 'RHEL') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+    # The next lab gets a new CA, so the old one must stop being trusted here.
+    - name: Stop trusting the lab CA on the control node
+      ansible.builtin.file:
+        path: "{{ lab_pki_root_anchor }}"
+        state: absent
+      become: true
+      notify: Rebuild the control node's trust store
+
+    - name: Rebuild the trust store now if the anchor was removed
+      ansible.builtin.meta: flush_handlers
 
     # ── Remove the fence, only if nothing else is inside it ─────────────────
     - name: Remove the lab folders and tag

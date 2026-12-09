@@ -15,3 +15,5 @@ GG-AAP-Viewers,"OU=Automation Groups,OU=Domain Groups",global,Read-only access t
 GG-SME-Wintel,"OU=Automation Groups,OU=Domain Groups",global,Windows build experts: edit Windows build data and scripts
 GG-SME-Linux,"OU=Automation Groups,OU=Domain Groups",global,Linux build experts: edit Linux build data and scripts
 GG-SME-Apps,"OU=Automation Groups,OU=Domain Groups",global,Application build experts: edit application packages and scripts
+GG-Repo-Readers,"OU=Automation Groups,OU=Domain Groups",global,Download from the binary repository (FILE01)
+GG-Repo-Admins,"OU=Automation Groups,OU=Domain Groups",global,Read everything in the binary repository (FILE01) including build evidence

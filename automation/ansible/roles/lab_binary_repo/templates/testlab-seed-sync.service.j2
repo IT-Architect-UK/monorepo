@@ -1,0 +1,17 @@
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo).
+[Unit]
+Description=Pull the seed store into the binary repository
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/testlab-seed-sync
+# lftp and ssh keep their small state files here, not in /root.
+StateDirectory=testlab-seed-sync
+Environment=HOME=/var/lib/testlab-seed-sync
+# Read the NAS and write only the repository folders.
+ProtectSystem=strict
+ReadWritePaths={{ lab_binary_repo_root }}
+PrivateTmp=true
+NoNewPrivileges=true
