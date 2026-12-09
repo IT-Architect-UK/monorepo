@@ -60,6 +60,36 @@
           Set lab_vcenter_esxi_host in local.yml to the one the lab should use.
         quiet: true
 
+    # ── Check the network before creating anything ──────────────────────────
+    - name: List the port groups on the host's standard switches
+      community.vmware.vmware_portgroup_info:
+        esxi_hostname: "{{ lab_windows_iso_install_esxi_host }}"
+      register: lab_windows_iso_install_std_portgroups
+
+    - name: List the distributed port groups in the datacenter
+      community.vmware.vmware_dvs_portgroup_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+      register: lab_windows_iso_install_dvs_portgroups
+      # A host with no distributed switch is normal.
+      failed_when: false
+
+    - name: Stop if the port group does not exist
+      ansible.builtin.assert:
+        that: lab_windows_iso_install_server.portgroup in lab_windows_iso_install_portgroups
+        fail_msg: >-
+          Port group '{{ lab_windows_iso_install_server.portgroup }}' does not exist
+          on {{ lab_windows_iso_install_esxi_host }}. Port groups there:
+          {{ lab_windows_iso_install_portgroups | join(', ') }}.
+          Set the right name in local.yml (lab_resource_portgroup or
+          lab_servers_portgroup) and run again. Nothing has been created.
+        quiet: true
+      vars:
+        lab_windows_iso_install_portgroups: >-
+          {{ (lab_windows_iso_install_std_portgroups.hosts_portgroup_info.values() | flatten
+              | map(attribute='portgroup') | list)
+             + (lab_windows_iso_install_dvs_portgroups.dvs_portgroup_info | default({})).values()
+               | flatten | map(attribute='portgroup_name') | list }}
+
     # ── Answer-file ISO ─────────────────────────────────────────────────────
     - name: Make a private working folder for the answer files
       ansible.builtin.tempfile:

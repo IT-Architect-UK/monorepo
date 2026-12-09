@@ -27,6 +27,7 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ANSIBLE_DIR="$REPO_DIR/automation/ansible"
 LOCAL_YML="$ANSIBLE_DIR/inventory/testlab/group_vars/all/local.yml"
+LAB_YML="$ANSIBLE_DIR/inventory/testlab/group_vars/all/lab.yml"
 VENV_DIR="${VENV_DIR:-$HOME/venvs/testlab}"
 TOKEN_FILE="$HOME/.config/testlab/bws-token"
 LOG_DIR="$HOME/testlab-logs"
@@ -85,10 +86,24 @@ need_secret_id() {
   echo "Saved $name in local.yml."
 }
 
+# Ask for a plain setting (not a secret) unless local.yml already sets it.
+#   need_setting <setting> <question>
+need_setting() {
+  local name="$1" question="$2" answer
+  [[ -n "$(local_value "$name")" ]] && return
+  [[ -t 0 ]] || die "$name is not set in local.yml, and there is no terminal to ask on."
+  echo
+  while [[ -z "${answer:-}" ]]; do read -r -p "$question: " answer; done
+  set_local_value "$name" "\"$answer\"" "$question"
+  echo "Saved $name in local.yml."
+}
+
 # Settings each phase needs before it can run.
 phase_settings() {
   case "$1" in
     identity)
+      need_setting lab_resource_portgroup \
+        "vSphere port group for VLAN $(sed -n -E 's/^lab_resource_vlan_id:[[:space:]]*//p' "$LAB_YML") (the resource servers)"
       need_secret_id lab_bws_template_admin_password_id testlab-admin-password \
         "build Administrator, and the lab domain Administrator"
       need_secret_id lab_bws_dsrm_password_id testlab-dsrm-password \
