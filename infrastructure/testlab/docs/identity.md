@@ -79,7 +79,7 @@ first run and keeps it in your `local.yml`, out of the repository.
 |------------------|----------------------|--------|
 | `testlab-admin-password` | `lab_bws_template_admin_password_id` | Yes: the built-in Administrator, which becomes the domain Administrator |
 | `testlab-dsrm-password` | `lab_bws_dsrm_password_id` | Yes: Directory Services Restore Mode |
-| `binary-repo-svc-ansible` | `lab_bws_binary_repo_password_id` | No: `svc-ansible` stays disabled without it |
+| `svc-ansible` | `lab_bws_binary_repo_password_id` | No: `svc-ansible` stays disabled without it |
 | `testlab-scriptsync-password` | `lab_bws_scriptsync_password_id` | No: `svc-scriptsync` stays disabled without it |
 | `testlab-named-admin-password` | `lab_bws_named_admin_password_id` | No: your admin account stays disabled without it |
 

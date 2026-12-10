@@ -124,11 +124,11 @@ phase_settings() {
       ;;
     repositories)
       need_setting lab_seed_host "Host name or IP of the NAS that holds the seed store"
-      need_secret_id lab_bws_seed_password_id nas-svc-testlab-seed \
+      need_secret_id lab_bws_seed_password_id svc-testlab-seed \
         "password of the read-only NAS account svc-testlab-seed"
-      need_secret_id lab_bws_binary_repo_password_id binary-repo-svc-ansible \
+      need_secret_id lab_bws_binary_repo_password_id svc-ansible \
         "password of svc-ansible, which downloads from the binary repository"
-      need_secret_id lab_bws_binary_repo_admin_password_id testlab-repo-admin-password \
+      need_secret_id lab_bws_binary_repo_admin_password_id repo-admin \
         "password of repo-admin, the binary repository's local administrator"
       ;;
   esac

@@ -111,13 +111,14 @@ name if `local.yml` does not have them yet.
 1. **NAS**: the `testlab-seed` shared folder and the read-only SFTP user
    `svc-testlab-seed`: [source-files.md](source-files.md#access). An empty
    folder is fine; the repository simply starts empty.
-2. **Bitwarden** (project `testlab`), each a long random password:
+2. **Bitwarden** (project `testlab`): one secret per account, named exactly
+   like the account, holding its password:
 
-   | Secret | For |
-   |--------|-----|
-   | `nas-svc-testlab-seed` | The NAS account above (same password) |
-   | `binary-repo-svc-ansible` | `svc-ansible`, which downloads from the repository |
-   | `testlab-repo-admin-password` | `repo-admin`, the repository's break-glass admin |
+   | Secret | Account |
+   |--------|---------|
+   | `svc-testlab-seed` | The NAS account above (the password you gave it on the NAS) |
+   | `svc-ansible` | Lab domain account that downloads from the repository (new: any long random password) |
+   | `repo-admin` | The repository's break-glass admin (new: any long random password) |
 
 3. **ISOs**: the Windows Server 2025 and RHEL 9 ISOs in the ISO library
    (`lab_iso_windows_server_2025`, `lab_iso_rhel_9`). Both are already there
