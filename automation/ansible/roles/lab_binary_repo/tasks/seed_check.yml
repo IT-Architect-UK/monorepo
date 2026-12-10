@@ -1,0 +1,231 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — seed_check.yml: can the seed store be read?
+# =============================================================================
+# Run on the control node, before anything is built. Signs in to the seed
+# store with the same protocol, account and credential FILE01 will use, and
+# looks at the seed folder:
+#
+#   sftp   lists lab_seed_root (password or SSH key)
+#   smb    lists lab_seed_root on the share (smbprotocol, a Python package)
+#   https  fetches the manifest, which is what FILE01 downloads first
+#
+# Leaves { ok, detail } in lab_binary_repo_seed_check. On failure, detail is a
+# plain reason and what to fix. It never fails by itself: the caller decides.
+# =============================================================================
+
+- name: Check the seed store settings make sense
+  ansible.builtin.assert:
+    that:
+      - lab_seed_protocol in ['sftp', 'smb', 'https']
+      - lab_seed_auth in ['password', 'ssh_key']
+      - lab_seed_auth == 'password' or lab_seed_protocol == 'sftp'
+      - lab_seed_protocol == 'https' or lab_seed_username | length > 0
+      - lab_seed_username | length == 0 or (lab_seed_password ~ lab_seed_ssh_key) | length > 0
+    fail_msg: >-
+      Seed store settings: lab_seed_protocol must be sftp, smb or https;
+      lab_seed_auth password or ssh_key (ssh_key with sftp only); sftp and smb
+      need lab_seed_username; and the Bitwarden secret {{ lab_seed_username }}
+      (ID lab_bws_seed_password_id) must not be empty.
+    quiet: true
+
+- name: Describe the seed store
+  ansible.builtin.set_fact:
+    lab_binary_repo_seed_where: >-
+      {{ lab_seed_protocol }}://{{ lab_seed_host }}:{{ lab_seed_port }}{{ lab_seed_root }}
+      as {{ lab_seed_username or 'anonymous' }}
+
+# ── SFTP ─────────────────────────────────────────────────────────────────────
+- name: Sign in over SFTP and list the seed folder
+  when: lab_seed_protocol == 'sftp'
+  block:
+    - name: Make a private working folder
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: -seed
+      register: lab_binary_repo_seed_tmp
+
+    # The password reaches sftp through SSH_ASKPASS; a key through a file
+    # only this user can read. Neither is ever on a command line.
+    - name: Write a helper that hands sftp the password
+      ansible.builtin.copy:
+        dest: "{{ lab_binary_repo_seed_tmp.path }}/askpass"
+        mode: "0700"
+        content: |
+          #!/bin/sh
+          printf '%s\n' "$LAB_SEED_PASSWORD"
+      when: lab_seed_auth == 'password'
+
+    - name: Write the private key for sftp
+      ansible.builtin.copy:
+        dest: "{{ lab_binary_repo_seed_tmp.path }}/key"
+        mode: "0600"
+        content: "{{ lab_seed_ssh_key | trim }}\n"
+      when: lab_seed_auth == 'ssh_key'
+      no_log: true
+
+    - name: List the seed folder over SFTP
+      ansible.builtin.command:
+        # BatchMode=no comes before -b, which would otherwise turn password
+        # sign-in off (ssh keeps the first value it sees).
+        argv: >-
+          {{ ['sftp', '-o', 'BatchMode=no', '-o', 'StrictHostKeyChecking=accept-new',
+              '-o', 'UserKnownHostsFile=' ~ lab_binary_repo_seed_tmp.path ~ '/known_hosts',
+              '-o', 'ConnectTimeout=15', '-P', lab_seed_port | string]
+             + (['-o', 'IdentitiesOnly=yes', '-o', 'PasswordAuthentication=no',
+                 '-i', lab_binary_repo_seed_tmp.path ~ '/key'] if lab_seed_auth == 'ssh_key' else [])
+             + ['-b', '-', lab_seed_username ~ '@' ~ lab_seed_host] }}
+        stdin: "ls {{ lab_seed_root }}"
+      environment:
+        LAB_SEED_PASSWORD: "{{ lab_seed_password }}"
+        SSH_ASKPASS: "{{ lab_binary_repo_seed_tmp.path }}/askpass"
+        SSH_ASKPASS_REQUIRE: "{{ 'never' if lab_seed_auth == 'ssh_key' else 'force' }}"
+      register: lab_binary_repo_seed_sftp
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Turn the answer into a plain reason
+      ansible.builtin.set_fact:
+        lab_binary_repo_seed_check:
+          ok: "{{ lab_binary_repo_seed_sftp.rc == 0 }}"
+          detail: >-
+            {{ 'signed in and listed ' ~ lab_seed_root if lab_binary_repo_seed_sftp.rc == 0
+               else lab_binary_repo_seed_reasons | selectattr('match', 'in', lab_binary_repo_seed_err)
+                    | map(attribute='reason') | first | default('failed: ' ~ (lab_binary_repo_seed_err | truncate(200))) }}
+      vars:
+        lab_binary_repo_seed_err: "{{ lab_binary_repo_seed_sftp.stderr | default('') | trim }}"
+        # Checked in this order: the first match wins.
+        lab_binary_repo_seed_reasons:
+          - match: Could not resolve hostname
+            reason: "{{ lab_seed_host }} does not resolve: check lab_seed_host and DNS"
+          - match: Connection refused
+            reason: "nothing answers on port {{ lab_seed_port }}: turn SFTP on, or fix lab_seed_port"
+          - match: timed out
+            reason: "{{ lab_seed_host }} does not answer: check the address and the firewall"
+          - match: No route to host
+            reason: "{{ lab_seed_host }} does not answer: check the address and the firewall"
+          - match: not found
+            reason: "signed in, but {{ lab_seed_root }} does not exist: check lab_seed_root"
+          - match: No such file
+            reason: "signed in, but {{ lab_seed_root }} does not exist: check lab_seed_root"
+          - match: remote readdir
+            reason: "signed in, but {{ lab_seed_username }} may not read {{ lab_seed_root }}: give it read access"
+          - match: Permission denied
+            reason: >-
+              the sign-in was refused: check that {{ lab_seed_username }} exists and that the
+              {{ 'key' if lab_seed_auth == 'ssh_key' else 'password' }} in Bitwarden secret
+              {{ lab_seed_username }} is right{{ ' and its public key is on the NAS' if lab_seed_auth == 'ssh_key' else '' }}
+          - match: subsystem request failed
+            reason: "signed in, but {{ lab_seed_username }} may not use SFTP: allow it (Synology: the user's Applications tab)"
+          - match: Connection closed
+            reason: "signed in, but {{ lab_seed_username }} may not use SFTP: allow it (Synology: the user's Applications tab)"
+  always:
+    - name: Delete the working folder
+      ansible.builtin.file:
+        path: "{{ lab_binary_repo_seed_tmp.path }}"
+        state: absent
+      when: lab_binary_repo_seed_tmp.path is defined
+
+# ── SMB ──────────────────────────────────────────────────────────────────────
+- name: Sign in over SMB and list the seed folder
+  when: lab_seed_protocol == 'smb'
+  block:
+    - name: List the seed folder over SMB
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -c
+          - |
+            import json, os, sys
+            try:
+                import smbclient
+            except ImportError:
+                print("the control node lacks the smbprotocol package: run lab.sh again"); sys.exit(1)
+            host, port, root, user, domain = sys.argv[1:6]
+            path = "\\\\" + host + root.replace("/", "\\")
+            if domain:
+                user = domain + "\\" + user
+            try:
+                smbclient.listdir(path, username=user, password=os.environ["LAB_SEED_PASSWORD"],
+                                  port=int(port), connection_timeout=15)
+            except Exception as error:
+                print("%s: %s" % (type(error).__name__, error)); sys.exit(1)
+          - "{{ lab_seed_host }}"
+          - "{{ lab_seed_port | string }}"
+          - "{{ lab_seed_root }}"
+          - "{{ lab_seed_username }}"
+          - "{{ lab_seed_domain }}"
+      environment:
+        LAB_SEED_PASSWORD: "{{ lab_seed_password }}"
+      register: lab_binary_repo_seed_smb
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Turn the answer into a plain reason
+      ansible.builtin.set_fact:
+        lab_binary_repo_seed_check:
+          ok: "{{ lab_binary_repo_seed_smb.rc == 0 }}"
+          detail: >-
+            {{ 'signed in and listed ' ~ lab_seed_root if lab_binary_repo_seed_smb.rc == 0
+               else lab_binary_repo_seed_reasons | selectattr('match', 'in', lab_binary_repo_seed_err)
+                    | map(attribute='reason') | first | default('failed: ' ~ (lab_binary_repo_seed_err | truncate(200))) }}
+      vars:
+        lab_binary_repo_seed_err: "{{ (lab_binary_repo_seed_smb.stdout ~ ' ' ~ lab_binary_repo_seed_smb.stderr) | trim }}"
+        # Checked in this order: the first match wins.
+        lab_binary_repo_seed_reasons:
+          - match: smbprotocol
+            reason: "{{ lab_binary_repo_seed_err }}"
+          - match: STATUS_LOGON_FAILURE
+            reason: "the sign-in was refused: check that {{ lab_seed_username }} exists and the password in Bitwarden secret {{ lab_seed_username }}"
+          - match: STATUS_BAD_NETWORK_NAME
+            reason: "signed in, but there is no share called {{ (lab_seed_root | regex_replace('^/', '')).split('/')[0] }}: check lab_seed_root"
+          - match: NOT_FOUND
+            reason: "signed in, but {{ lab_seed_root }} does not exist: check lab_seed_root"
+          - match: STATUS_ACCESS_DENIED
+            reason: "signed in, but {{ lab_seed_username }} may not read {{ lab_seed_root }}: give it read access"
+          - match: Name or service not known
+            reason: "{{ lab_seed_host }} does not resolve: check lab_seed_host and DNS"
+          - match: Connection refused
+            reason: "nothing answers on port {{ lab_seed_port }}: turn SMB on, or fix lab_seed_port"
+          - match: Failed to connect
+            reason: "{{ lab_seed_host }} does not answer on port {{ lab_seed_port }}: check the address and the firewall"
+
+# ── HTTPS ────────────────────────────────────────────────────────────────────
+- name: Fetch the manifest over HTTPS
+  when: lab_seed_protocol == 'https'
+  block:
+    - name: Fetch {{ lab_seed_manifest }}
+      ansible.builtin.uri:
+        url: "https://{{ lab_seed_host }}:{{ lab_seed_port }}{{ lab_seed_root | regex_replace('/$', '') }}/{{ lab_seed_manifest }}"
+        url_username: "{{ lab_seed_username | default(omit, true) }}"
+        url_password: "{{ lab_seed_password | default(omit, true) }}"
+        force_basic_auth: "{{ lab_seed_username | length > 0 }}"
+        validate_certs: "{{ lab_seed_validate_certs }}"
+        timeout: 15
+      register: lab_binary_repo_seed_https
+      failed_when: false
+      no_log: true
+
+    - name: Turn the answer into a plain reason
+      ansible.builtin.set_fact:
+        lab_binary_repo_seed_check:
+          ok: "{{ lab_binary_repo_seed_status == 200 }}"
+          detail: >-
+            {{ 'signed in and fetched ' ~ lab_seed_manifest if lab_binary_repo_seed_status == 200
+               else lab_binary_repo_seed_reasons[lab_binary_repo_seed_status] | default(
+                    lab_binary_repo_seed_reasons | dict2items | selectattr('key', 'string')
+                    | selectattr('key', 'in', lab_binary_repo_seed_err) | map(attribute='value') | first
+                    | default('failed: HTTP ' ~ lab_binary_repo_seed_status ~ ' ' ~ (lab_binary_repo_seed_err | truncate(200)))) }}
+      vars:
+        lab_binary_repo_seed_status: "{{ lab_binary_repo_seed_https.status | default(-1) | int }}"
+        lab_binary_repo_seed_err: "{{ lab_binary_repo_seed_https.msg | default('') }}"
+        lab_binary_repo_seed_reasons:
+          401: "the sign-in was refused: check {{ lab_seed_username }} and the password in Bitwarden secret {{ lab_seed_username }}"
+          403: "signed in, but {{ lab_seed_username or 'anonymous' }} may not read {{ lab_seed_root }}"
+          404: "no {{ lab_seed_manifest }} at {{ lab_seed_root }}: check lab_seed_root (over HTTPS the manifest is required)"
+          CERTIFICATE_VERIFY_FAILED: "the server's certificate is not trusted by the control node"
+          Name or service not known: "{{ lab_seed_host }} does not resolve: check lab_seed_host and DNS"
+          Connection refused: "nothing answers on port {{ lab_seed_port }}: check HTTPS and lab_seed_port"
+          timed out: "{{ lab_seed_host }} does not answer: check the address and the firewall"

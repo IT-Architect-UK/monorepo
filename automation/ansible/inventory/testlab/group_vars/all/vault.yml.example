@@ -21,8 +21,8 @@ vault_lab_vcenter_password: "change-me"
 # Built-in Administrator during builds; also the lab domain Administrator (12+ characters).
 vault_lab_template_admin_password: "change-me-to-12+-chars"
 
-# Read-only SFTP account on the seed store NAS.
-vault_lab_seed_password: "change-me"
+# Seed store account: its password, or its private key for lab_seed_auth: ssh_key.
+vault_lab_seed_credential: "change-me"
 
 # Read-only lab account that downloads from the binary repository.
 vault_lab_binary_repo_password: "change-me"

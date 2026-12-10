@@ -160,3 +160,11 @@ def test_categories_are_never_updated_only_added_or_deleted():
 def test_multi_endpoint_rules_are_labelled_by_policy_names():
     keys = [r["key"] for r in plan()["rules"] if "GitLab and its runner" in r["key"]]
     assert any(k.endswith("(role_gitlab to internet)") for k in keys)
+
+
+def test_settings_can_set_a_service_port():
+    """The seed store's port follows the lab settings (e.g. SMB instead of SFTP)."""
+    smb = dict(SETTINGS, services={"seed_store": {"description": "Seed store (smb)", "tcp": [445]}})
+    assert alias(plan(), "LAB_SVC_SEED_STORE_TCP")["content"] == "22"
+    assert alias(plan(settings=smb), "LAB_SVC_SEED_STORE_TCP")["content"] == "445"
+    assert POLICY["services"]["seed_store"]["tcp"] == [22]   # the policy itself is untouched

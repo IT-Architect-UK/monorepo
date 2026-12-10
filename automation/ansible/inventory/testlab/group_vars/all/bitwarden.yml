@@ -28,8 +28,9 @@ vault_lab_vcenter_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_vcent
 # Built-in Administrator password inside templates during a build.
 vault_lab_template_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_template_admin_password_id, base_url=lab_bws_base_url) }}"
 
-# Read-only SFTP account on the seed store NAS.
-vault_lab_seed_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_seed_password_id, base_url=lab_bws_base_url) }}"
+# Read-only account on the seed store: its password, or its private key when
+# lab_seed_auth is ssh_key (one secret, named after the account).
+vault_lab_seed_credential: "{{ lookup('bitwarden.secrets.lookup', lab_bws_seed_password_id, base_url=lab_bws_base_url) }}"
 
 # Local administrator of the binary repository (SFTPGo) on FILE01.
 vault_lab_binary_repo_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_binary_repo_admin_password_id, base_url=lab_bws_base_url) }}"

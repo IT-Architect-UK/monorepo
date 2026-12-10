@@ -52,7 +52,7 @@ values from the Bitwarden generator.
 | `testlab-dsrm-password` | Directory Services Restore Mode password of the domain controllers | Identity step |
 | `testlab-scriptsync-password` | Script sync account `svc-scriptsync` (optional until the GitLab step) | Identity step |
 | `testlab-named-admin-password` | Your personal admin account in the lab domain (optional) | Identity step |
-| `svc-testlab-seed` | Read-only SFTP account `svc-testlab-seed` on the NAS | Repositories step |
+| `svc-testlab-seed` | Read-only seed store account `svc-testlab-seed`: its password, or its private key when `lab_seed_auth` is `ssh_key` | Repositories step |
 | `svc-ansible` | Read-only download account `svc-ansible`, also used by FILE01 to look users up in AD | Repositories step |
 | `repo-admin` | Local administrator `repo-admin` of the binary repository's web admin pages | Repositories step |
 | `opnsense-api-key` | API key of the firewall API user `svc-testlab-fw` ([network.md](network.md)) | Network step |

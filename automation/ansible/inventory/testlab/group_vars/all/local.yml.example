@@ -68,7 +68,7 @@ lab_bws_vcenter_password_id: 00000000-0000-0000-0000-000000000000
 # Build Administrator password (also the lab domain Administrator password).
 lab_bws_template_admin_password_id: 00000000-0000-0000-0000-000000000000
 
-# Seed store SFTP password.
+# Seed store account svc-testlab-seed: password (or private key for ssh_key sign-in).
 lab_bws_seed_password_id: 00000000-0000-0000-0000-000000000000
 
 # Binary repository download account password (svc-ansible).
@@ -97,11 +97,13 @@ lab_bws_opnsense_api_secret_id: 00000000-0000-0000-0000-000000000000
 
 # ── Seed store ────────────────────────────────────────────────────────────────
 
-# NAS host name or IP.
+# Seed store host name or IP, protocol (sftp, smb or https) and folder.
 lab_seed_host: nas.home.example
-
-# Seed folder as the SFTP account sees it.
+lab_seed_protocol: sftp
 lab_seed_root: /testlab-seed
+
+# How the seed account signs in: password, or ssh_key (sftp only).
+lab_seed_auth: password
 
 # ── Network firewall ──────────────────────────────────────────────────────────
 

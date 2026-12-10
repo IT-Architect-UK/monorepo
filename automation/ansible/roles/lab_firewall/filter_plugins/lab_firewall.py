@@ -94,7 +94,9 @@ def lab_firewall_plan(policy, servers, settings):
     policy    the parsed firewall-policy.yml
     servers   CSV rows (dicts with at least ip_address, os and role)
     settings  dict with: prefix, ranges (list of [start, end]), admin_networks,
-              upstream_dns, vcenter, seed_host, sequence_start
+              upstream_dns, vcenter, seed_host, sequence_start, and optionally
+              services: service groups whose ports come from lab settings
+              (they replace the policy's entry of the same name)
     """
     prefix = settings["prefix"]
 
@@ -153,7 +155,8 @@ def lab_firewall_plan(policy, servers, settings):
     endpoints["internet"] = {"net": name("NET", "private"), "not": True}
 
     # Service groups: one port alias per protocol that has ports.
-    services = policy.get("services", {})
+    services = dict(policy.get("services", {}))
+    services.update(settings.get("services") or {})
     service_parts = {}
     for svc, spec in services.items():
         parts = []

@@ -6,8 +6,10 @@
 # testlab-seed-sync.timer every {{ lab_binary_repo_sync_minutes }} minutes, and once by every run of the
 # repositories phase.
 #
-#   1. mirror the seed folder on the NAS into the staging folder over SFTP
-#      (read-only account, NAS host key pinned on the first pull)
+#   1. copy the seed tree into the staging folder, by SFTP (password or SSH
+#      key, host key pinned on the first pull), SMB or HTTPS (only the files
+#      the manifest lists), with a read-only account
+#      Settings: {{ lab_binary_repo_seed_env }} (from the lab_seed_* variables)
 #   2. check it: every file listed in the manifest is there with the right
 #      SHA-256, and there is no file the manifest does not list
 #   3. only then copy it over the served folder, so builds only ever see a
@@ -47,15 +49,85 @@ fail() {
 status running "did not finish: see journalctl -u testlab-seed-sync"
 
 # ── 1. Pull ──────────────────────────────────────────────────────────────────
-# NAS housekeeping (Synology @eaDir and #recycle folders, Thumbs.db, .DS_Store)
-# is skipped, as the manifest scripts skip it. The NAS password reaches lftp through LFTP_PASSWORD, never the command line.
-export LFTP_PASSWORD="$SEED_PASSWORD"
-lftp -c "
-  set net:max-retries 2; set net:timeout 30; set xfer:log false
-  set sftp:connect-program 'ssh -a -x -o BatchMode=no -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN_HOSTS'
-  open --env-password -u '$SEED_USER' -p '$SEED_PORT' 'sftp://$SEED_HOST'
-  mirror --delete --no-perms --parallel=4 -X '@*/' -X '#recycle/' -X Thumbs.db -X .DS_Store -X '$SEED_MANIFEST.tmp' '$SEED_ROOT' '$STAGING'
-" || fail "could not pull $SEED_ROOT from $SEED_HOST over SFTP (see the lines above)"
+# Credentials reach the tools through the environment or private temporary
+# files, never the command line.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# Empty the staging folder, keeping the folder itself.
+clear_staging() { find "$STAGING" -mindepth 1 -delete; }
+
+pull_sftp() {
+  local ssh="ssh -a -x -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN_HOSTS"
+  local login="-u '$SEED_USER'"
+  if [[ "$SEED_AUTH" == ssh_key ]]; then
+    ssh+=" -o BatchMode=yes -o IdentitiesOnly=yes -i $SEED_KEY_FILE"
+    login="-u '$SEED_USER,'"      # an empty password: lftp leaves sign-in to the key
+  else
+    ssh+=" -o BatchMode=no"
+    login="--env-password $login"
+    export LFTP_PASSWORD="$SEED_PASSWORD"
+  fi
+  lftp -c "
+    set net:max-retries 2; set net:timeout 30; set xfer:log false
+    set sftp:connect-program '$ssh'
+    open $login -p '$SEED_PORT' 'sftp://$SEED_HOST'
+    mirror --delete --no-perms --parallel=4 -X '@*/' -X '#recycle/' -X Thumbs.db -X .DS_Store -X '$SEED_MANIFEST.tmp' '$SEED_ROOT' '$STAGING'
+  "
+}
+
+pull_smb() {
+  # /<share>/<folder> -> share and folder.
+  local path="${SEED_ROOT#/}" share folder
+  share="${path%%/*}"
+  folder=""; [[ "$path" == */* ]] && folder="${path#*/}"
+  {
+    echo "username = $SEED_USER"
+    echo "password = $SEED_PASSWORD"
+    [[ -z "$SEED_DOMAIN" ]] || echo "domain = $SEED_DOMAIN"
+  } > "$work/smb.auth"
+  chmod 0600 "$work/smb.auth"
+  clear_staging
+  local args=("//$SEED_HOST/$share" -p "$SEED_PORT" -A "$work/smb.auth" -m SMB3)
+  [[ -z "$folder" ]] || args+=(-D "$folder")
+  smbclient "${args[@]}" -c "prompt OFF; recurse ON; lcd \"$STAGING\"; mget *"
+}
+
+pull_https() {
+  local base="https://$SEED_HOST:$SEED_PORT${SEED_ROOT%/}" curl=(curl --fail --silent --show-error --location --max-time 3600)
+  [[ "$SEED_VERIFY" == yes ]] || curl+=(--insecure)
+  if [[ -n "$SEED_USER" ]]; then
+    # curl reads the user and password from a private config file.
+    local user="$SEED_USER:$SEED_PASSWORD"
+    user="${user//\\/\\\\}"; user="${user//\"/\\\"}"
+    printf 'user = "%s"\n' "$user" > "$work/curl.conf"
+    chmod 0600 "$work/curl.conf"
+    curl+=(--config "$work/curl.conf")
+  fi
+  clear_staging
+  # The manifest says what to fetch; HTTPS has no folder listing to mirror.
+  "${curl[@]}" -o "$STAGING/$SEED_MANIFEST" "$base/$SEED_MANIFEST" || return 1
+  local path
+  while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    if [[ "$path" == /* || "/$path/" == */../* ]]; then
+      echo "refusing unsafe path in the manifest: $path" >&2; return 1
+    fi
+    "${curl[@]}" --create-dirs -o "$STAGING/$path" \
+      "$base/$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$path")" || return 1
+  done < <(tr -d '\r' < "$STAGING/$SEED_MANIFEST" | sed -E -n 's/^[0-9a-fA-F]{64} [ *](\.\/)?//p')
+}
+
+case "$SEED_PROTOCOL" in
+  sftp | smb | https) "pull_$SEED_PROTOCOL" \
+      || fail "could not copy $SEED_ROOT from $SEED_HOST over $SEED_PROTOCOL (see journalctl -u testlab-seed-sync)" ;;
+  *) fail "unknown seed protocol '$SEED_PROTOCOL' (use sftp, smb or https)" ;;
+esac
+
+# NAS housekeeping (Synology @eaDir and #recycle folders, Thumbs.db,
+# .DS_Store) is never part of the seed, as the manifest scripts skip it too.
+find "$STAGING" -mindepth 1 -type d \( -name '@*' -o -name '#recycle' \) -prune -exec rm -rf {} +
+find "$STAGING" -type f \( -name Thumbs.db -o -name .DS_Store -o -name "$SEED_MANIFEST.tmp" \) -delete
 
 # ── 2. Check ─────────────────────────────────────────────────────────────────
 cd "$STAGING"
@@ -84,7 +156,7 @@ bytes="$(du -sb --exclude=repository.txt "$DATA" | cut -f1)"
 # A small file builds can always fetch to test the repository end to end.
 cat > "$DATA/repository.txt" <<TXT
 Binary repository {{ lab_binary_repo_fqdn }}
-Content from: sftp://$SEED_HOST$SEED_ROOT
+Content from: $SEED_PROTOCOL://$SEED_HOST:$SEED_PORT$SEED_ROOT
 Last checked copy: $started
 Files: $files
 TXT

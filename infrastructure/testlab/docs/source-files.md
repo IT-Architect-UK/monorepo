@@ -68,19 +68,40 @@ Either rename each file to the default name, or set its real name in
 
 ## 2. The seed store
 
-A shared folder on a NAS that is always on and is **not** part of the lab. You
-update it from your own machine; the lab reads it over **SFTP** with a
-read-only account. The binary repository (section 3) pulls from it, checking
-every file against the manifest.
+A shared folder on a file service (a NAS by default) that is always on and
+is **not** part of the lab. You update it from your own machine; the lab reads
+it with a read-only account, over **SFTP**, **SMB** or **HTTPS**. The binary
+repository (section 3) pulls from it, checking every file against the
+manifest.
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `lab_seed_host` | placeholder | NAS host name or IP |
-| `lab_seed_sftp_port` | `22` | SFTP port |
-| `lab_seed_username` | `svc-testlab-seed` | Read-only account |
-| `lab_seed_password` | from Bitwarden | Its password |
-| `lab_seed_root` | `/testlab-seed` | The seed folder, as the SFTP account sees it |
+| `lab_seed_host` | placeholder | Host name or IP |
+| `lab_seed_protocol` | `sftp` | `sftp`, `smb` or `https` |
+| `lab_seed_port` | the protocol's own (22, 445, 443) | Port |
+| `lab_seed_root` | `/testlab-seed` | sftp: folder path. smb: `/<share>/<folder>`. https: URL path |
+| `lab_seed_username` | `svc-testlab-seed` | Read-only account (https: empty for no sign-in) |
+| `lab_seed_auth` | `password` | `password`, or `ssh_key` (sftp only) |
+| `lab_seed_domain` | empty | smb only: Windows domain of the account |
+| `lab_seed_validate_certs` | `true` | https only: check the server certificate |
 | `lab_seed_manifest` | `checksums.sha256` | Manifest at the top of the seed folder |
+
+The account's credential is one Bitwarden secret **named after the account**
+(`svc-testlab-seed`), ID in `lab_bws_seed_password_id`: its password, or its
+OpenSSH private key when `lab_seed_auth` is `ssh_key`.
+
+How FILE01 copies the seed, by protocol:
+
+| Protocol | How | Notes |
+|----------|-----|-------|
+| `sftp` | Mirrors the folder (lftp) | Host key pinned on the first pull; password or SSH key |
+| `smb` | Copies the folder (smbclient, SMB 3) | Copies everything each time; fine for a lab-sized seed |
+| `https` | Fetches the manifest, then every file it lists (curl) | HTTPS has no folder listing, so the manifest is required even when empty |
+
+Before anything is built, the repositories phase signs in the same way from
+the control node and stops with a plain reason (wrong password, folder
+missing, protocol not allowed for the account, not reachable) if it cannot
+read the folder.
 
 ### Layout
 
@@ -123,10 +144,10 @@ infrastructure/testlab/scripts/new-seed-manifest.sh /mnt/testlab-seed
 | Who | Access | Why |
 |-----|--------|-----|
 | You (or a lab admins group) | Read/write | To add and replace files |
-| `svc-testlab-seed` | **Read only**, SFTP only | Used by the binary repository to pull files in |
+| `svc-testlab-seed` | **Read only**, one protocol only | Used by the binary repository to pull files in |
 | Everyone else | None | |
 
-On a Synology NAS, for example:
+On a Synology NAS with SFTP (the default), for example:
 
 1. **Control Panel › File Services › FTP › SFTP**: enable the SFTP service.
 2. **Control Panel › User & Group**: create `svc-testlab-seed` with a long
@@ -138,8 +159,14 @@ On a Synology NAS, for example:
 5. Test it from any machine: `sftp svc-testlab-seed@<nas>` then
    `ls /testlab-seed`.
 
-The network step adds a `LAB_` firewall rule that allows SFTP (TCP 22) from
-the binary repository server to the NAS and nothing else.
+For an SSH key instead of a password, add the public key to the account on
+the NAS, put the private key in the Bitwarden secret and set
+`lab_seed_auth: ssh_key` in `local.yml`.
+
+The network step adds a `LAB_` firewall rule that allows only the seed
+store's protocol port (`lab_seed_port`) from the binary repository server to
+the seed store. After changing the protocol or port, run the network phase
+again, then the repositories phase.
 
 ## 3. Working copies inside the lab
 

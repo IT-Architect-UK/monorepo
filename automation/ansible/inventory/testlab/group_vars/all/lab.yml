@@ -204,24 +204,43 @@ lab_iso_vmware_tools_windows: vmware-tools-windows.iso
 lab_iso_rhel_9: rhel-9.9-x86_64-dvd.iso
 
 # ── Seed store: master copies outside the lab ─────────────────────────────────
-# A NAS outside the lab holds the master copy of GPO backups, branding,
-# installers and scripts. The binary repository pulls from it over SFTP with a
-# read-only account. Placeholders: set your own in local.yml.
+# A file service outside the lab (a NAS by default) holds the master copy of
+# GPO backups, branding, installers and scripts. The binary repository pulls
+# from it with a read-only account and checks every file against the manifest.
+# Any of SFTP, SMB or HTTPS works. Placeholders: set your own in local.yml.
 
-# NAS host name or IP.
+# Host name or IP of the file service.
 lab_seed_host: nas.example.internal
 
-# SFTP port on the NAS.
-lab_seed_sftp_port: 22
+# How to reach it: sftp, smb or https.
+lab_seed_protocol: sftp
 
-# Read-only account on the NAS.
+# Port. Defaults to the protocol's usual port (22, 445 or 443).
+lab_seed_port: "{{ {'sftp': 22, 'smb': 445, 'https': 443}[lab_seed_protocol] }}"
+
+# Where the seed tree is, as the account sees it:
+#   sftp   a folder path, e.g. /testlab-seed
+#   smb    /<share>/<optional folder>, e.g. /testlab-seed or /files/testlab-seed
+#   https  the URL path, e.g. /testlab-seed (https://<host>:<port>/testlab-seed/)
+lab_seed_root: /testlab-seed
+
+# Read-only account. For https, leave empty if the files need no sign-in.
 lab_seed_username: svc-testlab-seed
 
-# Its password, from the secret store.
-lab_seed_password: "{{ vault_lab_seed_password }}"
+# How the account signs in: password (any protocol) or ssh_key (sftp only).
+lab_seed_auth: password
 
-# Folder that holds the seed tree, as the SFTP account sees it.
-lab_seed_root: /testlab-seed
+# Windows domain of the account, for smb only. Empty for a local NAS account.
+lab_seed_domain: ""
+
+# For https: check the server's certificate. Leave on.
+lab_seed_validate_certs: true
+
+# The account's credential, from the secret store: one secret named after the
+# account, holding its password, or its private key (OpenSSH format) when
+# lab_seed_auth is ssh_key.
+lab_seed_password: "{{ vault_lab_seed_credential if lab_seed_auth == 'password' else '' }}"
+lab_seed_ssh_key: "{{ vault_lab_seed_credential if lab_seed_auth == 'ssh_key' else '' }}"
 
 # Checksum manifest at the top of the seed tree.
 lab_seed_manifest: checksums.sha256

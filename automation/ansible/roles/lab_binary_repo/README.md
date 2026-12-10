@@ -3,7 +3,7 @@
 Turns a fresh RHEL 9 server into the lab's **binary repository**: files served
 over HTTPS by [SFTPGo](https://github.com/drakkan/sftpgo) in a Podman
 container, sign-in with lab domain accounts, and content pulled from the seed
-store on the NAS and checked against its manifest.
+store (SFTP, SMB or HTTPS, from `lab_seed_*`) and checked against its manifest.
 
 The private key never leaves the server, so the role has two entry points
 with a signing step on the CA server between them:
@@ -44,10 +44,16 @@ with a signing step on the CA server between them:
   Groups and folders come from `groups.json`, loaded at every start
 - firewalld: 443 forwarded to WebDAV for the lab and admin networks; SSH and
   the web pages for the admin networks and the control node only
-- `testlab-seed-sync` (script, service, hourly timer): mirror the seed store
-  over SFTP into staging, check it against `checksums.sha256`, then copy it
+- `testlab-seed-sync` (script, service, hourly timer): copy the seed store
+  into staging by `lab_seed_protocol` (SFTP with a password or SSH key, SMB,
+  or HTTPS file by file from the manifest), check it against `checksums.sha256`, then copy it
   over the served folder. A failed check keeps the last good copy. Runs once
   straight away; the result is in `lab_binary_repo_seed_result`
+
+**seed_check** (on the control node, before anything is built)
+- signs in to the seed store with the same protocol, account and credential
+  and lists the folder (HTTPS: fetches the manifest). Leaves `{ ok, detail }`
+  in `lab_binary_repo_seed_check`, with a plain reason on failure
 
 ## Access
 
@@ -76,4 +82,4 @@ paths and ports.
 | SFTPGo | `systemctl status sftpgo`, `journalctl -u sftpgo` |
 | Last seed pull | `cat /srv/repo/seed-sync-status.json`, `journalctl -u testlab-seed-sync` |
 | Pull now | `sudo systemctl start testlab-seed-sync` |
-| NAS host key changed (NAS replaced) | `sudo rm /etc/testlab/seed-known-hosts`, then run the phase again |
+| SFTP host key changed (NAS replaced) | `sudo rm /etc/testlab/seed-known-hosts`, then run the phase again |

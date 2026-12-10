@@ -124,8 +124,18 @@ phase_settings() {
       ;;
     repositories)
       need_setting lab_seed_host "Host name or IP of the NAS that holds the seed store"
-      need_secret_id lab_bws_seed_password_id svc-testlab-seed \
-        "password of the read-only NAS account svc-testlab-seed"
+      # One secret, named after the seed account: its password, or its
+      # private key when lab_seed_auth is ssh_key.
+      local seed_user seed_auth
+      seed_user="$(local_value lab_seed_username)"; seed_user="${seed_user:-svc-testlab-seed}"
+      seed_auth="$(local_value lab_seed_auth)"
+      if [[ "$seed_auth" == ssh_key ]]; then
+        need_secret_id lab_bws_seed_password_id "$seed_user" \
+          "private key of the read-only seed store account $seed_user"
+      else
+        need_secret_id lab_bws_seed_password_id "$seed_user" \
+          "password of the read-only seed store account $seed_user"
+      fi
       need_secret_id lab_bws_binary_repo_password_id svc-ansible \
         "password of svc-ansible, which downloads from the binary repository"
       need_secret_id lab_bws_binary_repo_admin_password_id repo-admin \

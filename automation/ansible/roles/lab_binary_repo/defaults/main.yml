@@ -27,6 +27,9 @@ lab_binary_repo_config_dir: /etc/testlab/sftpgo
 # Settings for the seed sync, including the NAS password (root only).
 lab_binary_repo_seed_env: /etc/testlab/seed-sync.env
 
+# The seed account's private key, when it signs in with one (root only).
+lab_binary_repo_seed_key_file: /etc/testlab/seed-key
+
 # The NAS's SSH host key, recorded on the first pull and checked on every pull.
 lab_binary_repo_seed_known_hosts: /etc/testlab/seed-known-hosts
 

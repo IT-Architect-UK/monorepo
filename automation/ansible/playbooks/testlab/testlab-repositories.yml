@@ -96,10 +96,9 @@
           - lab_template_admin_password | length > 0
           - lab_binary_repo_password | length > 0
           - lab_binary_repo_admin_password | length > 0
-          - lab_seed_password | length > 0
         fail_msg: >-
-          One of the build Administrator, svc-ansible, repo-admin or NAS
-          passwords is empty in Bitwarden. Nothing has been created.
+          One of the build Administrator, svc-ansible or repo-admin passwords
+          is empty in Bitwarden. Nothing has been created.
         quiet: true
       no_log: true
 
@@ -180,67 +179,20 @@
         lab_repositories_free_gb: "{{ ((lab_repositories_datastore.datastores | first).freeSpace / 1024**3) | int }}"
       when: lab_repositories_to_build | length > 0
 
-    # Signs in to the NAS exactly as FILE01 will, with the read-only account.
-    # The password reaches sftp through SSH_ASKPASS, never the command line.
-    - name: Check the seed store accepts the read-only account
-      block:
-        - name: Make a private working folder
-          ansible.builtin.tempfile:
-            state: directory
-            suffix: -seed
-          register: lab_repositories_seed_tmp
+    # Signs in to the seed store exactly as FILE01 will: same protocol,
+    # account and credential.
+    - name: Check the seed store can be read
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: seed_check
 
-        - name: Write a helper that hands sftp the password
-          ansible.builtin.copy:
-            dest: "{{ lab_repositories_seed_tmp.path }}/askpass"
-            mode: "0700"
-            content: |
-              #!/bin/sh
-              printf '%s\n' "$LAB_SEED_PASSWORD"
-
-        - name: List the seed folder over SFTP
-          ansible.builtin.command:
-            # -o BatchMode=no comes before -b, which would otherwise turn
-            # password sign-in off (ssh keeps the first value it sees).
-            argv:
-              - sftp
-              - -o
-              - BatchMode=no
-              - -o
-              - StrictHostKeyChecking=accept-new
-              - -o
-              - UserKnownHostsFile={{ lab_repositories_seed_tmp.path }}/known_hosts
-              - -o
-              - ConnectTimeout=15
-              - -P
-              - "{{ lab_seed_sftp_port }}"
-              - -b
-              - "-"
-              - "{{ lab_seed_username }}@{{ lab_seed_host }}"
-            stdin: "ls {{ lab_seed_root }}"
-          environment:
-            LAB_SEED_PASSWORD: "{{ lab_seed_password }}"
-            SSH_ASKPASS: "{{ lab_repositories_seed_tmp.path }}/askpass"
-            SSH_ASKPASS_REQUIRE: force
-          register: lab_repositories_seed_check
-          changed_when: false
-          failed_when: false
-          no_log: true
-
-        - name: Stop if the seed store refused
-          ansible.builtin.assert:
-            that: lab_repositories_seed_check.rc == 0
-            fail_msg: >-
-              Could not list {{ lab_seed_root }} on {{ lab_seed_host }} over SFTP as
-              {{ lab_seed_username }}: {{ (lab_repositories_seed_check.stderr | default('') | trim | truncate(300)) or 'no details' }}.
-              Check the NAS user, its password in Bitwarden, that SFTP is on and
-              the folder exists. Nothing has been created.
-            quiet: true
-      always:
-        - name: Delete the working folder
-          ansible.builtin.file:
-            path: "{{ lab_repositories_seed_tmp.path }}"
-            state: absent
+    - name: Stop if the seed store cannot be read
+      ansible.builtin.assert:
+        that: lab_binary_repo_seed_check.ok | bool
+        fail_msg: >-
+          Seed store {{ lab_binary_repo_seed_where }}: {{ lab_binary_repo_seed_check.detail }}.
+          Nothing has been created.
+        success_msg: "Seed store {{ lab_binary_repo_seed_where }}: {{ lab_binary_repo_seed_check.detail }}"
 
     # ── Build the VMs in parallel ─────────────────────────────────────────────
     - name: Describe each server for the build
@@ -590,6 +542,10 @@
           {{ lab_repositories_win is succeeded and (lab_repositories_win.output | default(['']))[0] == lab_repositories_expected_sha }}
         lab_repositories_closed_count: "{{ lab_repositories_closed.results | rejectattr('rc', 'equalto', 0) | list | length }}"
         lab_repositories_file_results:
+          - server: "{{ lab_repositories_file_host }}"
+            check: "seed store ({{ lab_seed_protocol }})"
+            ok: "{{ lab_binary_repo_seed_check.ok | default(false) }}"
+            detail: "{{ lab_binary_repo_seed_check.detail | default('not checked') }} (from the control node)"
           - server: "{{ lab_repositories_file_host }}"
             check: seed sync
             ok: "{{ lab_repositories_seed.result | default('') == 'ok' }}"

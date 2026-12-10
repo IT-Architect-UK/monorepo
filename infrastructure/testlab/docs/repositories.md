@@ -90,10 +90,12 @@ so to change a file, change it on the NAS and update the manifest.
 `repo-admin` is a local break-glass account for the admin pages only.
 
 **Seed sync.** `testlab-seed-sync.timer` pulls the seed store every 60 minutes
-(`lab_binary_repo_sync_minutes`) over SFTP with the read-only NAS account:
+(`lab_binary_repo_sync_minutes`) with the read-only seed account, over SFTP,
+SMB or HTTPS (`lab_seed_protocol`, see
+[source-files.md](source-files.md#2-the-seed-store)):
 
-1. mirror the seed folder into a staging folder (NAS host key pinned on the
-   first pull)
+1. copy the seed folder into a staging folder (for SFTP, the NAS host key is
+   pinned on the first pull)
 2. check every file against `checksums.sha256`, and refuse any file the
    manifest does not list
 3. only then copy it over the served folder; a failed check keeps the last
@@ -108,15 +110,16 @@ Logs: `journalctl -u testlab-seed-sync`. Last result:
 Only you can do these. `lab.sh` asks for the three secret IDs and the NAS
 name if `local.yml` does not have them yet.
 
-1. **NAS**: the `testlab-seed` shared folder and the read-only SFTP user
-   `svc-testlab-seed`: [source-files.md](source-files.md#access). An empty
-   folder is fine; the repository simply starts empty.
+1. **Seed store**: the `testlab-seed` folder and the read-only account
+   `svc-testlab-seed`, allowed to use the chosen protocol (SFTP by default):
+   [source-files.md](source-files.md#access). An empty folder is fine; the
+   repository simply starts empty.
 2. **Bitwarden** (project `testlab`): one secret per account, named exactly
    like the account, holding its password:
 
    | Secret | Account |
    |--------|---------|
-   | `svc-testlab-seed` | The NAS account above (the password you gave it on the NAS) |
+   | `svc-testlab-seed` | The seed account above: the password you gave it, or its private key for `lab_seed_auth: ssh_key` |
    | `svc-ansible` | Lab domain account that downloads from the repository (new: any long random password) |
    | `repo-admin` | The repository's break-glass admin (new: any long random password) |
 
@@ -126,7 +129,8 @@ name if `local.yml` does not have them yet.
 
 The run checks all of this, plus free addresses, datastore space and the DCs,
 **before** it creates anything, and stops with a clear message if something
-is missing.
+is missing. For the seed store it signs in exactly as FILE01 will and lists
+the folder; the result is also the `seed store` line of the summary.
 
 ## Known limits
 

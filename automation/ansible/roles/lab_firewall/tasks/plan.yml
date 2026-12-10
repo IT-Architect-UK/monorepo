@@ -29,6 +29,9 @@
              'vcenter': [lab_vcenter_server] | reject('search', 'example') | list,
              'seed_host': [lab_seed_host] | reject('search', 'example') | list,
              'sequence_start': lab_firewall_sequence_start,
+             'services': {'seed_store': {
+               'description': 'Seed store (' ~ lab_seed_protocol ~ ')',
+               'tcp': [lab_seed_port | int]}},
            }) }}
 
 - name: Report the plan

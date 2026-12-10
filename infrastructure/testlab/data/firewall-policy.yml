@@ -80,6 +80,11 @@ services:
   repo_web:
     description: Binary repository web pages
     tcp: [8443]
+  # Port set by lab_seed_protocol / lab_seed_port (22 SFTP, 445 SMB, 443
+  # HTTPS); the network phase fills it in from the lab settings.
+  seed_store:
+    description: Seed store
+    tcp: [22]
   icmp:
     description: Ping
     icmp: true
@@ -185,7 +190,7 @@ rule_groups:
       - description: Binary repository pulls from the seed store
         from: role_binary_repository
         to: seed
-        services: [ssh]
+        services: [seed_store]
       - description: Admin networks to the shared services' web pages
         from: admin
         to: [role_aap, role_gitlab, role_binary_repository]
