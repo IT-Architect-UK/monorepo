@@ -132,6 +132,20 @@ The run checks all of this, plus free addresses, datastore space and the DCs,
 is missing. For the seed store it signs in exactly as FILE01 will and lists
 the folder; the result is also the `seed store` line of the summary.
 
+## Start again from clean
+
+```bash
+~/monorepo/infrastructure/testlab/lab.sh destroy repositories
+~/monorepo/infrastructure/testlab/lab.sh repositories
+```
+
+The first command removes only what this phase built: the CA01, WSUS01 and
+FILE01 VMs and their build discs; their computer accounts and DNS records;
+the WSUS GPO; the CA's objects in AD and the certificates it issued to the
+DCs; and the control node's trust in the CA and FILE01's old SSH host key.
+DC01, DC02 and everything else stay. It asks you to type the lab domain
+first, and can be run again safely.
+
 ## Known limits
 
 - **FILE01 is not joined to the domain.** It does not need to be: it signs

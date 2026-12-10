@@ -1,0 +1,274 @@
+---
+# =============================================================================
+# testlab-destroy-repositories.yml — undo the repositories phase only
+# =============================================================================
+# Removes everything the repositories phase made, so it can be run again from
+# clean, and leaves the domain controllers and the rest of the lab alone:
+#
+#   vCenter       CA01, WSUS01 and FILE01 (only if inside the lab folder AND
+#                 tagged), and their answer-file and kickstart discs
+#   directory     their computer accounts and DNS records (A and PTR), the
+#                 WSUS client GPO, and the CA's objects in AD (AIA, CDP,
+#                 Certification Authorities, Enrollment Services, KRA, NTAuth)
+#   DCs           certificates issued by the lab CA, and the CA certificate,
+#                 from every DC's stores (LDAPS returns with the next CA)
+#   control node  the trust in the lab CA, and FILE01's old SSH host key
+#
+# The servers come from resource-servers.csv (roles certificate_authority,
+# wsus and binary_repository). Safe to run more than once, and on a phase
+# that only got part of the way.
+#
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy repositories
+# or
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy-repositories.yml \
+#     -e confirm_destroy=testlab.private
+# =============================================================================
+
+- name: Remove the repositories servers from vCenter
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+
+  handlers:
+    - name: Rebuild the control node's trust store
+      ansible.builtin.command:
+        cmd: update-ca-trust extract
+      become: true
+      changed_when: true
+
+  tasks:
+    - name: Require the lab domain as confirmation
+      ansible.builtin.assert:
+        that: (confirm_destroy | default('')) == lab_domain
+        fail_msg: >-
+          This removes CA01, WSUS01 and FILE01 and their objects in {{ lab_domain }}.
+          Re-run with -e confirm_destroy={{ lab_domain }}.
+        quiet: true
+
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Pick out the servers from the shared server list
+      ansible.builtin.set_fact:
+        lab_teardown_servers: >-
+          {{ lab_teardown_all | selectattr('role', 'in', ['certificate_authority', 'wsus', 'binary_repository']) | list }}
+        lab_teardown_dcs: "{{ lab_teardown_all | selectattr('role', 'equalto', lab_ad_dc_role) | list }}"
+      vars:
+        lab_teardown_all: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+
+    # ── vCenter ─────────────────────────────────────────────────────────────
+    - name: List the VMs in the lab's resources folder
+      community.vmware.vmware_vm_info:
+        folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_repositories_vcenter_folder }}"
+        vm_type: vm
+        show_tag: true
+      register: lab_teardown_inventory
+      failed_when: >-
+        lab_teardown_inventory.virtual_machines is not defined
+        and 'Failed to find folder' not in (lab_teardown_inventory.msg | default(''))
+
+    - name: Keep only this phase's servers that carry the lab tag
+      ansible.builtin.set_fact:
+        lab_teardown_vms: "{{ lab_teardown_vms | default([]) + ([item] if lab_teardown_owned else []) }}"
+      vars:
+        lab_teardown_owned: >-
+          {{ item.guest_name in lab_teardown_servers | map(attribute='hostname') | list
+             and item.tags | default([])
+                 | selectattr('category_name', 'equalto', lab_vcenter_tag_category)
+                 | selectattr('name', 'equalto', lab_vcenter_tag) | list | length > 0 }}
+      loop: "{{ lab_teardown_inventory.virtual_machines | default([]) }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Show what will be deleted
+      ansible.builtin.debug:
+        msg: "Deleting VMs: {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}"
+
+    - name: Delete the VMs (powering off first)
+      vmware.vmware.vm:
+        moid: "{{ item.moid }}"
+        allow_power_cycling: true
+        state: absent
+      loop: "{{ lab_teardown_vms | default([]) }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Delete their answer-file and kickstart discs
+      community.vmware.vsphere_file:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        path: "{{ lab_build_media_folder }}/{{ item.hostname | lower }}-{{ 'ks' if 'RHEL' in item.os else 'answer' }}.iso"
+        state: absent
+        timeout: 60
+      loop: "{{ lab_teardown_servers }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+    # ── Control node ────────────────────────────────────────────────────────
+    - name: Stop trusting the lab CA on the control node
+      ansible.builtin.file:
+        path: "{{ lab_pki_root_anchor }}"
+        state: absent
+      become: true
+      notify: Rebuild the control node's trust store
+
+    - name: Look for the control node's known_hosts file
+      ansible.builtin.stat:
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/known_hosts"
+      register: lab_teardown_known_hosts
+
+    - name: Forget the old SSH host keys of the rebuilt Linux servers
+      ansible.builtin.known_hosts:
+        name: "{{ item }}"
+        state: absent
+      when: lab_teardown_known_hosts.stat.exists
+      loop: >-
+        {{ lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='ip_address') | list
+           + lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='hostname') | map('lower') | list }}
+
+    # ── Connections to the DCs for the directory clean-up ───────────────────
+    - name: Add the domain controllers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: "{{ ['lab_domain_controllers'] + (['lab_dc_first'] if item == lab_teardown_dcs[0] else []) }}"
+        ansible_host: "{{ item.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_template_admin_password }}"
+        lab_teardown_servers: "{{ lab_teardown_servers }}"
+      loop: "{{ lab_teardown_dcs }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      no_log: true
+
+- name: Remove the phase's objects from the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Computer accounts, DNS records, the WSUS GPO and the CA's AD objects
+      ansible.windows.win_powershell:
+        parameters:
+          Computers: "{{ lab_teardown_servers | rejectattr('os', 'search', 'RHEL') | map(attribute='hostname') | list }}"
+          Names: "{{ lab_teardown_servers | map(attribute='hostname') | map('lower') | list }}"
+          Addresses: "{{ lab_teardown_servers | map(attribute='ip_address') | list }}"
+          Zone: "{{ lab_domain }}"
+          GpoName: "{{ lab_wsus_gpo_name }}"
+          CaName: "{{ lab_pki_ca_common_name }}"
+          CaHost: "{{ lab_teardown_servers | selectattr('role', 'equalto', 'certificate_authority') | map(attribute='hostname') | first }}"
+        script: |
+          param([string[]] $Computers, [string[]] $Names, [string[]] $Addresses, [string] $Zone,
+                [string] $GpoName, [string] $CaName, [string] $CaHost)
+          $ErrorActionPreference = 'Stop'
+          Import-Module ActiveDirectory, DnsServer, GroupPolicy
+          $removed = [System.Collections.Generic.List[string]]::new()
+
+          foreach ($name in $Computers) {
+              $computer = Get-ADComputer -Filter "Name -eq '$name'"
+              if ($computer) { $computer | Remove-ADObject -Recursive -Confirm:$false; $removed.Add("computer $name") }
+          }
+
+          foreach ($name in $Names) {
+              $records = Get-DnsServerResourceRecord -ZoneName $Zone -Name $name -RRType A -ErrorAction SilentlyContinue
+              if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $Zone -Force; $removed.Add("DNS A $name") }
+          }
+          foreach ($address in $Addresses) {
+              $octets = $address.Split('.')
+              $reverse = "$($octets[2]).$($octets[1]).$($octets[0]).in-addr.arpa"
+              $records = Get-DnsServerResourceRecord -ZoneName $reverse -Name $octets[3] -RRType Ptr -ErrorAction SilentlyContinue
+              if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $reverse -Force; $removed.Add("DNS PTR $address") }
+          }
+
+          $gpo = Get-GPO -All | Where-Object DisplayName -eq $GpoName
+          if ($gpo) { Remove-GPO -Guid $gpo.Id; $removed.Add("GPO $GpoName") }
+
+          # The enterprise CA's objects under Public Key Services.
+          $pks = "CN=Public Key Services,CN=Services,$((Get-ADRootDSE).configurationNamingContext)"
+          $objects = "CN=$CaName,CN=AIA,$pks", "CN=$CaName,CN=Certification Authorities,$pks",
+                     "CN=$CaName,CN=Enrollment Services,$pks", "CN=$CaName,CN=KRA,$pks", "CN=$CaHost,CN=CDP,$pks"
+          foreach ($dn in $objects) {
+              # Searched for rather than read, so a missing object (or container) is not an error.
+              $object = try {
+                  Get-ADObject -Filter * -SearchBase ($dn -replace '^[^,]+,', '') -SearchScope OneLevel |
+                      Where-Object DistinguishedName -eq $dn
+              } catch { $null }
+              if ($object) { $object | Remove-ADObject -Recursive -Confirm:$false; $removed.Add($dn.Split(',')[0..1] -join ',') }
+          }
+          # NTAuth: drop the lab CA's certificate, keep any other.
+          $ntauth = Get-ADObject -Filter "Name -eq 'NTAuthCertificates'" -SearchBase $pks -SearchScope OneLevel -Properties cACertificate
+          if ($ntauth -and $ntauth.cACertificate) {
+              $pattern = "^CN=$([regex]::Escape($CaName))(,|$)"
+              $keep = @($ntauth.cACertificate | Where-Object {
+                  [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([byte[]] $_).Subject -notmatch $pattern })
+              if ($keep.Count -lt @($ntauth.cACertificate).Count) {
+                  if ($keep.Count) { Set-ADObject -Identity $ntauth -Replace @{ cACertificate = $keep } }
+                  else { Set-ADObject -Identity $ntauth -Clear cACertificate }
+                  $removed.Add('NTAuth entry')
+              }
+          }
+          $Ansible.Changed = $removed.Count -gt 0
+          @($removed)
+      register: lab_teardown_directory
+
+- name: Remove the lab CA's certificates from the domain controllers
+  hosts: lab_domain_controllers
+  gather_facts: false
+  tasks:
+    - name: Certificates it issued and the CA certificate itself
+      ansible.windows.win_powershell:
+        parameters:
+          CaName: "{{ lab_pki_ca_common_name }}"
+        script: |
+          param([string] $CaName)
+          $ErrorActionPreference = 'Stop'
+          $pattern = "^CN=$([regex]::Escape($CaName))(,|$)"
+          $found = foreach ($store in 'My', 'Root', 'CA') {
+              Get-ChildItem -Path "Cert:\LocalMachine\$store" |
+                  Where-Object { $_.Issuer -match $pattern -or $_.Subject -match $pattern }
+          }
+          $found | Remove-Item -Force
+          # Copies AD placed in the enterprise stores.
+          foreach ($store in 'Root', 'NTAuth', 'CA') { certutil -enterprise -delstore $store $CaName | Out-Null }
+          $Ansible.Changed = @($found).Count -gt 0
+          "$(@($found).Count) certificate(s) removed"
+      register: lab_teardown_dc_certs
+
+- name: Summary
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Write {{ lab_log_dir }}/destroy-repositories-summary.txt
+      ansible.builtin.copy:
+        dest: "{{ lab_log_dir }}/destroy-repositories-summary.txt"
+        mode: "0600"
+        content: |
+          Repositories phase removed   {{ now(fmt='%Y-%m-%d %H:%M') }}
+          VMs deleted: {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}
+          Directory:   {{ (hostvars[groups['lab_dc_first'][0]].lab_teardown_directory.output | default([])) | join(', ') or 'nothing left to remove' }}
+          {% for dc in groups['lab_domain_controllers'] %}
+          {{ dc }}:       {{ (hostvars[dc].lab_teardown_dc_certs.output | default(['not reached']))[0] }}
+          {% endfor %}
+          DC01, DC02 and the rest of the lab are untouched. Rebuild with: lab.sh repositories
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_log_dir ~ '/destroy-repositories-summary.txt').splitlines() }}"

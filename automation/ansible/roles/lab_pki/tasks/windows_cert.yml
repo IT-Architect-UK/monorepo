@@ -24,25 +24,48 @@
     script: |
       param([string[]] $DnsNames, [string] $Template, [string] $CaThumbprint, [int] $RenewDays)
       $ErrorActionPreference = 'Stop'
-      $root = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $CaThumbprint
-      if (-not $root) {
-          # A brand-new member fetches the CA certificate from AD at its next
-          # policy refresh; do that now.
-          gpupdate /target:computer /force | Out-Null
-          $root = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $CaThumbprint
-          if (-not $root) { throw 'The lab CA certificate is not in the trusted roots yet.' }
+
+      # True when the certificate chains to this lab CA (not just one with the
+      # same name: a rebuilt lab has a new CA with the same name).
+      function Test-LabIssued($Cert) {
+          $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+          $chain.ChainPolicy.RevocationMode = 'NoCheck'
+          $null = $chain.Build($Cert)
+          $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.Thumbprint -eq $CaThumbprint
       }
+
+      # A new CA reaches each server through AD, from whichever DC it asks,
+      # so allow time for replication: refresh policy until the CA is trusted.
+      $root = $null
+      foreach ($attempt in 1..20) {
+          $root = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $CaThumbprint
+          if ($root) { break }
+          gpupdate /target:computer /force | Out-Null
+          certutil -pulse | Out-Null
+          Start-Sleep -Seconds 30
+      }
+      if (-not $root) { throw 'The lab CA is still not trusted on this server after 10 minutes of policy refreshes.' }
+
       $current = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
-          $_.Issuer -eq $root.Subject -and
           $_.NotAfter -gt (Get-Date).AddDays($RenewDays) -and
-          -not (Compare-Object @($_.DnsNameList.Unicode) $DnsNames)
+          -not (Compare-Object @($_.DnsNameList.Unicode) $DnsNames) -and
+          (Test-LabIssued $_)
       } | Sort-Object NotAfter -Descending | Select-Object -First 1
       $Ansible.Changed = -not $current
       if (-not $current) {
-          $request = Get-Certificate -Template $Template -DnsName $DnsNames -SubjectName "CN=$($DnsNames[0])" `
-              -CertStoreLocation Cert:\LocalMachine\My
-          if ($request.Status -ne 'Issued') { throw "The CA did not issue the certificate (status $($request.Status))." }
-          $current = $request.Certificate
+          # The template list can also lag behind on a DC: retry the request.
+          $lastError = $null
+          foreach ($attempt in 1..10) {
+              try {
+                  $request = Get-Certificate -Template $Template -DnsName $DnsNames -SubjectName "CN=$($DnsNames[0])" `
+                      -CertStoreLocation Cert:\LocalMachine\My
+                  if ($request.Status -eq 'Issued') { $current = $request.Certificate; break }
+                  $lastError = "status $($request.Status)"
+              }
+              catch { $lastError = $_.Exception.Message }
+              Start-Sleep -Seconds 30
+          }
+          if (-not $current) { throw "The CA did not issue the certificate after 10 tries: $lastError" }
       }
       [pscustomobject] @{ thumbprint = $current.Thumbprint; not_after = $current.NotAfter.ToString('yyyy-MM-dd') }
   vars:

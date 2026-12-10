@@ -8,6 +8,7 @@
 #
 #   ~/monorepo/infrastructure/testlab/lab.sh identity           # build it
 #   ~/monorepo/infrastructure/testlab/lab.sh network --check    # preview only
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy repositories   # undo one phase
 #
 # What it does, in order:
 #   1. pulls the latest code from GitHub (fast-forward only)
@@ -21,6 +22,8 @@
 #      if something failed, the failure. That summary is what to share.
 #
 # Phases are the tags in automation/ansible/playbooks/testlab/testlab-create.yml.
+# "destroy <phase>" runs playbooks/testlab/testlab-destroy-<phase>.yml instead,
+# for the phases that have one (DESTROYABLE), after you type the lab domain.
 # =============================================================================
 set -euo pipefail
 
@@ -34,13 +37,16 @@ LOG_DIR="$HOME/testlab-logs"
 STATE_DIR="$HOME/.cache/testlab"
 UNSET_ID="00000000-0000-0000-0000-000000000000"
 PHASES="foundation sources network identity repositories"
+DESTROYABLE="repositories"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 die()  { printf '\n\033[1;31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
 
 usage() {
   echo "Usage: $(basename "$0") <phase> [ansible-playbook options]"
+  echo "       $(basename "$0") destroy <phase>"
   echo "Phases: $PHASES"
+  echo "Can be destroyed on their own: $DESTROYABLE"
   exit 2
 }
 
@@ -147,8 +153,16 @@ phase_settings() {
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 [[ $# -ge 1 ]] || usage
+ACTION=create
+if [[ "$1" == destroy ]]; then
+  ACTION=destroy; shift
+  [[ $# -ge 1 ]] || usage
+  [[ " $DESTROYABLE " == *" $1 "* ]] || { echo "No destroy for phase: $1"; usage; }
+fi
 PHASE="$1"; shift
 [[ " $PHASES " == *" $PHASE "* ]] || { echo "Unknown phase: $PHASE"; usage; }
+# Logs and the summary are named after what ran: "identity", "destroy-repositories".
+RUN_NAME="$PHASE"; [[ "$ACTION" == create ]] || RUN_NAME="destroy-$PHASE"
 [[ -f "$LOCAL_YML" ]] || die "No local.yml at $LOCAL_YML. See infrastructure/testlab/docs/phase-0-prerequisites.md."
 
 say "1/5  Latest code"
@@ -159,6 +173,7 @@ if [[ "$before" == "$after" ]]; then echo "Up to date at $after."; else echo "Up
 git -C "$REPO_DIR" log -1 --format='Latest: %h %s (%cr)'
 # The pull may have changed this script; re-run the new copy once.
 if [[ "$before" != "$after" && -z "${LAB_SH_REEXEC:-}" ]]; then
+  if [[ "$ACTION" == destroy ]]; then LAB_SH_REEXEC=1 exec "$0" destroy "$PHASE" "$@"; fi
   LAB_SH_REEXEC=1 exec "$0" "$PHASE" "$@"
 fi
 
@@ -183,25 +198,36 @@ export BWS_ACCESS_TOKEN
 # Use the system CA bundle, which trusts the vCenter root CA.
 export REQUESTS_CA_BUNDLE="${REQUESTS_CA_BUNDLE:-/etc/pki/tls/certs/ca-bundle.crt}"
 
-say "3/5  Settings for the $PHASE phase"
-phase_settings "$PHASE"
-echo "local.yml has everything this phase needs."
+if [[ "$ACTION" == create ]]; then
+  say "3/5  Settings for the $PHASE phase"
+  phase_settings "$PHASE"
+  echo "local.yml has everything this phase needs."
+  playbook=(playbooks/testlab/testlab-create.yml --tags "$PHASE")
+else
+  say "3/5  Confirm: destroy the $PHASE phase"
+  domain="$(local_value lab_domain)"
+  [[ -n "$domain" ]] || domain="$(sed -n -E 's/^lab_domain:[[:space:]]*"?([^"#]*)"?.*$/\1/p' "$LAB_YML" | xargs)"
+  [[ -t 0 ]] || die "No terminal to confirm on."
+  read -r -p "This deletes what the $PHASE phase built. Type $domain to go on: " answer
+  [[ "$answer" == "$domain" ]] || die "Not confirmed. Nothing was changed."
+  playbook=(playbooks/testlab/testlab-destroy-"$PHASE".yml -e "confirm_destroy=$domain")
+fi
 
-say "4/5  Running the $PHASE phase"
+say "4/5  Running: $RUN_NAME"
 mkdir -p "$LOG_DIR"
 chmod 700 "$LOG_DIR"
-log="$LOG_DIR/$PHASE-$(date +%Y%m%d-%H%M%S).log"
-summary="$LOG_DIR/$PHASE-summary.txt"
+log="$LOG_DIR/$RUN_NAME-$(date +%Y%m%d-%H%M%S).log"
+summary="$LOG_DIR/$RUN_NAME-summary.txt"
 rm -f "$summary"
 started="$(date '+%H:%M')"
 echo "Started $started. Full log: $log"
 cd "$ANSIBLE_DIR"
 set +e
-ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml --tags "$PHASE" "$@" 2>&1 | tee "$log"
+ansible-playbook -i inventory/testlab "${playbook[@]}" "$@" 2>&1 | tee "$log"
 rc="${PIPESTATUS[0]}"
 set -e
 
-say "5/5  Summary: $PHASE, started $started, finished $(date '+%H:%M')"
+say "5/5  Summary: $RUN_NAME, started $started, finished $(date '+%H:%M')"
 echo "Code: $(git -C "$REPO_DIR" log -1 --format='%h %s')"
 if [[ -f "$summary" ]]; then
   echo

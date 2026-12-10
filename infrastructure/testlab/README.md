@@ -85,6 +85,9 @@ ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
   -e confirm_destroy=testlab.private
 ```
 
+To undo one phase and keep the rest, for example to rebuild step 4 without
+touching the DCs: `lab.sh destroy repositories`.
+
 Destroy deletes only VMs and templates that are both inside the `TestLab`
 VM folder **and** tagged `testlab`, then the empty folders and the tag.
 Anything else in that folder is reported

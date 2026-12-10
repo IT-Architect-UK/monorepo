@@ -3,34 +3,13 @@
 # roles/lab_pki — dc_ldaps.yml: LDAPS on a domain controller
 # =============================================================================
 # Domain controllers enrol for a certificate from an enterprise CA by
-# themselves. This asks for it now instead of within the next eight hours,
-# waits for it, then checks LDAPS (port 636) answers with a certificate this
-# DC trusts. Leaves { check, ok, detail } in lab_pki_ldaps_result.
+# themselves. Each try asks for it now (instead of within the next eight
+# hours) until the DC holds one from this lab CA, then checks LDAPS (port 636)
+# answers with a certificate this DC trusts. Leaves { check, ok, detail } in
+# lab_pki_ldaps_result.
 # =============================================================================
 
-- name: Trigger certificate enrolment on {{ inventory_hostname }}
-  ansible.windows.win_powershell:
-    parameters:
-      CaThumbprint: "{{ hostvars[lab_pki_ca_host].lab_pki_root_thumbprint }}"
-    script: |
-      param([string] $CaThumbprint)
-      $ErrorActionPreference = 'Stop'
-      $Ansible.Changed = $false
-      # Is there already a server certificate issued by the lab CA?
-      $root = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $CaThumbprint
-      $issued = $root -and (Get-ChildItem Cert:\LocalMachine\My | Where-Object {
-          $_.Issuer -eq $root.Subject -and $_.NotAfter -gt (Get-Date) -and
-          $_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.1' })
-      if (-not $issued) {
-          # Fetch the CA certificate from AD into the trusted roots, then enrol.
-          gpupdate /target:computer /force | Out-Null
-          certutil -pulse | Out-Null
-          $Ansible.Changed = $true
-      }
-  vars:
-    lab_pki_ca_host: "{{ groups['lab_certificate_authority'][0] }}"
-
-- name: Wait for the certificate and check LDAPS on {{ inventory_hostname }}
+- name: Enrol, wait for the certificate and check LDAPS on {{ inventory_hostname }}
   ansible.windows.win_powershell:
     parameters:
       Fqdn: "{{ inventory_hostname | lower }}.{{ lab_domain }}"
@@ -39,6 +18,28 @@
       param([string] $Fqdn, [string] $CaThumbprint)
       $ErrorActionPreference = 'Stop'
       $Ansible.Changed = $false
+
+      # Does this DC hold a server certificate that chains to this lab CA?
+      # (Matched by chain, not name: a rebuilt lab has a new CA of the same name.)
+      $issued = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
+          $_.NotAfter -gt (Get-Date) -and $_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.1'
+      } | Where-Object {
+          $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
+          $chain.ChainPolicy.RevocationMode = 'NoCheck'
+          $null = $chain.Build($_)
+          $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.Thumbprint -eq $CaThumbprint
+      }
+      if (-not $issued) {
+          # Not yet: fetch the CA from AD into the trusted roots and ask for
+          # enrolment again (the CA may not have replicated here last time),
+          # then fail this try so Ansible retries.
+          if (-not (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $CaThumbprint)) {
+              gpupdate /target:computer /force | Out-Null
+          }
+          certutil -pulse | Out-Null
+          throw 'No certificate from the lab CA yet: enrolment requested again.'
+      }
+
       $client = [System.Net.Sockets.TcpClient]::new($Fqdn, 636)
       try {
           # Default validation, as any LDAPS client does: the chain must reach a

@@ -14,6 +14,7 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 |----------|--------------|
 | `testlab-create.yml` | Runs every phase in order (tagged by phase, idempotent) |
 | `testlab-destroy.yml` | Removes lab VMs, templates, build media, folders and tag (never the ISO library), then every `LAB_` firewall object. Needs `-e confirm_destroy=testlab.private`; use `--check` to preview |
+| `testlab-destroy-repositories.yml` | Undoes only the repositories phase (CA01, WSUS01, FILE01 and their objects in AD and on the DCs), keeping the DCs. Needs `-e confirm_destroy=testlab.private`; `lab.sh destroy repositories` asks for it |
 | `testlab-foundation.yml` | vCenter folders, the `testlab` tag, the build media folder |
 | `check-sources.yml` | Checks every ISO the lab needs is in the ISO library on the datastore |
 | `testlab-network.yml` | `LAB_` rule groups on the OPNsense firewall (`--check` to preview) |

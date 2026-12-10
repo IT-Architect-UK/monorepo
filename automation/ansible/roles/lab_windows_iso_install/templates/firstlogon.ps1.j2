@@ -61,8 +61,25 @@ try {
             -DefaultGateway $Gateway | Out-Null
     }
     Set-DnsClientServerAddress -InterfaceIndex $nic.ifIndex -ServerAddresses $DnsServers
-    # New networks start as Public, which blocks most inbound rules.
-    Get-NetConnectionProfile -InterfaceIndex $nic.ifIndex | Set-NetConnectionProfile -NetworkCategory Private
+    # New networks start as Public, which blocks most inbound rules. Windows
+    # cannot change the category while it is still identifying the network
+    # (it starts again after the address change), so wait for that first.
+    # Not fatal: the lab's own rules apply to every profile, and joining the
+    # domain makes the network DomainAuthenticated anyway.
+    $netProfile = $null
+    foreach ($attempt in 1..60) {
+        $netProfile = Get-NetConnectionProfile -InterfaceIndex $nic.ifIndex -ErrorAction SilentlyContinue
+        if ($netProfile -and $netProfile.Name -notlike 'Identifying*') { break }
+        Start-Sleep -Seconds 2
+    }
+    if ($netProfile -and $netProfile.Name -notlike 'Identifying*') {
+        if ($netProfile.NetworkCategory -eq 'Public') {
+            $netProfile | Set-NetConnectionProfile -NetworkCategory Private
+        }
+    }
+    else {
+        Write-Warning 'The network is still being identified after two minutes: left as it is.'
+    }
     Write-Host "$($nic.Name): $IpAddress/$PrefixLength via $Gateway, DNS $($DnsServers -join ', ')"
 
     # ── 2. DVD drive letters ────────────────────────────────────────────────

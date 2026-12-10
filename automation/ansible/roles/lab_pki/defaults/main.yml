@@ -9,7 +9,7 @@
 lab_pki_renew_days: 30
 
 # Times to check for a domain controller certificate after asking for one.
-lab_pki_dc_cert_retries: 20
+lab_pki_dc_cert_retries: 40
 
 # Seconds between those checks.
 lab_pki_dc_cert_delay: 15

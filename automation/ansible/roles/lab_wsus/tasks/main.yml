@@ -38,7 +38,11 @@
       $Ansible.Changed = -not $setup.ContentDir
       if ($Ansible.Changed) {
           New-Item -ItemType Directory -Path $ContentDir -Force | Out-Null
+          # Windows PowerShell turns a native tool's stderr into errors under
+          # 'Stop', so let the exit code decide instead.
+          $ErrorActionPreference = 'Continue'
           $output = & "$env:ProgramFiles\Update Services\Tools\wsusutil.exe" postinstall "CONTENT_DIR=$ContentDir" 2>&1
+          $ErrorActionPreference = 'Stop'
           if ($LASTEXITCODE -ne 0) { throw "wsusutil postinstall failed: $($output -join ' ')" }
       }
       elseif ($setup.ContentDir.TrimEnd('\') -ne $ContentDir.TrimEnd('\')) {
@@ -88,7 +92,9 @@
 
       $setup = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Update Services\Server\Setup'
       if ($Ansible.Changed -or $setup.UsingSSL -ne 1 -or $setup.ServerCertificateName -ne $Fqdn) {
+          $ErrorActionPreference = 'Continue'   # stderr is not failure: the exit code is
           $output = & "$env:ProgramFiles\Update Services\Tools\wsusutil.exe" configuressl $Fqdn 2>&1
+          $ErrorActionPreference = 'Stop'
           if ($LASTEXITCODE -ne 0) { throw "wsusutil configuressl failed: $($output -join ' ')" }
           $Ansible.Changed = $true
       }

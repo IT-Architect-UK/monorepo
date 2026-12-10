@@ -11,7 +11,7 @@
 #     on the datastore (the empty folder itself stays: vSphere cannot delete
 #     datastore folders through this API, and an empty folder costs nothing).
 #   - The lab CA certificate from the control node's trust store (the next
-#     lab gets a new CA). The CA itself, WSUS's GPO and the lab's DNS records
+#     lab gets a new CA), and the old SSH host keys of the lab's Linux servers. The CA itself, WSUS's GPO and the lab's DNS records
 #     live in the forest, so they go with the domain controllers.
 #   - The empty TestLab folders, then the tag and tag category.
 #   - Every LAB_ alias, rule and rule group category on the OPNsense firewall
@@ -28,6 +28,8 @@
 #   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
 #     -e confirm_destroy=testlab.private
 #
+# To undo only one phase and keep the rest (e.g. the DCs), use its own
+# testlab-destroy-<phase>.yml through: lab.sh destroy <phase>.
 # Later steps add their own clean-up here as those steps are built.
 # =============================================================================
 
@@ -165,6 +167,25 @@
 
     - name: Rebuild the trust store now if the anchor was removed
       ansible.builtin.meta: flush_handlers
+
+    # Rebuilt Linux servers get new SSH host keys, which ssh would refuse.
+    - name: Look for the control node's known_hosts file
+      ansible.builtin.stat:
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/known_hosts"
+      register: lab_destroy_known_hosts
+
+    - name: Forget the SSH host keys of the lab's Linux servers
+      ansible.builtin.known_hosts:
+        name: "{{ item }}"
+        state: absent
+      when: lab_destroy_known_hosts.stat.exists
+      loop: >-
+        {{ lab_destroy_rhel | map(attribute='ip_address') | list
+           + lab_destroy_rhel | map(attribute='hostname') | map('lower') | list }}
+      vars:
+        lab_destroy_rhel: >-
+          {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+             | selectattr('os', 'search', 'RHEL') | list }}
 
     # ── Remove the fence, only if nothing else is inside it ─────────────────
     - name: Remove the lab folders and tag

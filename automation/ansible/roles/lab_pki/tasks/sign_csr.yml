@@ -21,7 +21,10 @@
       $answer = "$($request.FullName).cer"
       try {
           Set-Content -Path $request -Value $Csr -Encoding ascii
+          # Windows PowerShell turns stderr into errors under 'Stop': let the exit code decide.
+          $ErrorActionPreference = 'Continue'
           $output = certreq.exe -q -submit -attrib "CertificateTemplate:$Template" -config $Config $request $answer 2>&1
+          $ErrorActionPreference = 'Stop'
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $answer)) { throw "certreq failed: $($output -join ' ')" }
           $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($answer)
           [pscustomobject] @{
