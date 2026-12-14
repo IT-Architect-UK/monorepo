@@ -8,6 +8,7 @@ Each task file is one entry point, used with `include_role` and `tasks_from`:
 | Tasks | Run on | Does |
 |-------|--------|------|
 | `ca` (also `main`) | The CA server | Installs AD CS and IIS, creates the CA, publishes its certificate and revocation list over HTTP (`http://<ca>/CertEnroll/`), offers the web server template, returns `lab_pki_root_pem`, `lab_pki_root_thumbprint` and `lab_pki_ca_config` |
+| `ldap_publish` | The CA server, late in a run | Adds the default LDAP addresses back and publishes the CA certificate and revocation list in AD, retrying while AD replication catches up; returns `lab_pki_ldap_result` |
 | `dc_ldaps` | Each domain controller | Waits for the DC's automatic certificate, then checks LDAPS on 636 with a full chain check; returns `lab_pki_ldaps_result` |
 | `windows_cert` | A domain-joined Windows server | Issues (or renews within `lab_pki_renew_days`) a web server certificate for the server's names; returns `lab_pki_windows_cert_thumbprint` |
 | `sign_csr` | The CA server | Signs a PEM request from a server outside the domain (`lab_pki_csr_pem`); returns `lab_pki_signed_pem`. The private key never leaves that server |
@@ -35,8 +36,10 @@ certificates (`lab_pki_dc_cert_retries`, `lab_pki_dc_cert_delay`).
 - Creating the CA, offering templates and enrolling all need the domain
   Administrator's rights in AD, which a WinRM logon cannot pass on (the
   "double hop"), so those tasks run through `runas`.
-- Revocation is published weekly with no delta lists, so plain HTTP serving
-  is enough. Re-running the role keeps these settings and changes nothing
-  else.
+- Revocation is published weekly with no delta lists. The CA starts with
+  HTTP addresses only, so its first steps never race AD replication;
+  `ldap_publish` adds the LDAP ones at the end of the run. Certificates issued
+  before that carry HTTP addresses only. Re-running the role keeps these
+  settings and changes nothing else.
 - The CA lives as long as the lab. `testlab-destroy.yml` removes the
   control node's trust in it, because the next lab gets a new CA.

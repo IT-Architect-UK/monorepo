@@ -6,8 +6,10 @@
 #    list over HTTP, so Linux servers can check revocation too
 # 2. The enterprise root CA itself, stored in Active Directory, so every
 #    domain member trusts it without being told
-# 3. HTTP revocation and CA certificate addresses in every certificate issued;
-#    a weekly revocation list with no delta lists (simpler to serve)
+# 3. HTTP revocation and CA certificate addresses in every certificate issued
+#    (LDAP ones are added late in the run by ldap_publish.yml, so the CA
+#    never waits on AD replication while it starts); a weekly
+#    revocation list with no delta lists (simpler to serve)
 # 4. The web server certificate template published
 # 5. The CA certificate returned as lab_pki_root_pem
 #
@@ -56,13 +58,15 @@
   become_user: "{{ lab_netbios }}\\Administrator"
   vars:
     ansible_become_password: "{{ ansible_password }}"
+  register: lab_pki_ca_install
 
 - name: Publish the CA certificate and revocation list over HTTP
   ansible.windows.win_powershell:
     parameters:
       Fqdn: "{{ inventory_hostname | lower }}.{{ lab_domain }}"
+      NewCa: "{{ lab_pki_ca_install is changed }}"
     script: |
-      param([string] $Fqdn)
+      param([string] $Fqdn, [bool] $NewCa)
       $ErrorActionPreference = 'Stop'
       $Ansible.Changed = $false
       Import-Module WebAdministration
@@ -86,6 +90,19 @@
           Add-CAAuthorityInformationAccess -Uri $aia -AddToCertificateAia -Force | Out-Null
           $Ansible.Changed = $true
       }
+      # A brand-new CA gets no LDAP addresses yet: publishing to AD straight
+      # away races AD replication (its folder in AD may not have reached the
+      # DC it writes to). ldap_publish.yml adds them back late in the run.
+      if ($NewCa) {
+          Get-CACrlDistributionPoint | Where-Object Uri -like 'ldap:*' | ForEach-Object {
+              Remove-CACrlDistributionPoint -Uri $_.Uri -Force | Out-Null
+              $Ansible.Changed = $true
+          }
+          Get-CAAuthorityInformationAccess | Where-Object Uri -like 'ldap:*' | ForEach-Object {
+              Remove-CAAuthorityInformationAccess -Uri $_.Uri -Force | Out-Null
+              $Ansible.Changed = $true
+          }
+      }
 
       # Weekly revocation list, no delta lists.
       $wanted = @{ CRLPeriod = 'Weeks'; CRLPeriodUnits = 1; CRLDeltaPeriodUnits = 0 }
@@ -105,8 +122,15 @@
               if ($LASTEXITCODE -eq 0) { break }
               Start-Sleep -Seconds 2
           }
-          certutil -crl | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "certutil -crl failed with $LASTEXITCODE." }
+          # A just-restarted CA can still refuse for a moment: try a few times.
+          foreach ($attempt in 1..6) {
+              certutil -crl | Out-Null
+              if ($LASTEXITCODE -eq 0) { break }
+              Start-Sleep -Seconds 10
+          }
+          if ($LASTEXITCODE -ne 0) {
+              throw "certutil -crl failed with $LASTEXITCODE (0x$('{0:X8}' -f $LASTEXITCODE))."
+          }
       }
 
 - name: Offer the {{ lab_pki_web_template }} certificate template

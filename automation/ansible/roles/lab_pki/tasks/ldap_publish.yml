@@ -1,0 +1,73 @@
+---
+# =============================================================================
+# roles/lab_pki — ldap_publish.yml: also publish to Active Directory (LDAP)
+# =============================================================================
+# Run on the CA server, late in a run. ca.yml starts the CA with HTTP
+# addresses only, so nothing early in a build waits on AD replication. By the
+# time this runs, the CA's objects have reached every DC, so the Windows
+# default is put back: the CA certificate and revocation list are also
+# published in AD, and certificates issued from now on carry both the LDAP and
+# the HTTP addresses. (Certificates issued earlier in the run keep HTTP only,
+# which every lab client can use.)
+#
+# If the CA's revocation list folder in AD is still missing after the retries,
+# it is created with certutil -dspublish. Leaves { check, ok, detail } in
+# lab_pki_ldap_result.
+# =============================================================================
+
+- name: Publish the CA certificate and revocation list in AD as well
+  ansible.windows.win_powershell:
+    parameters:
+      Minutes: "{{ lab_pki_ldap_publish_minutes | int }}"
+    script: |
+      param([int] $Minutes)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      # The Windows defaults, with AD CS's own placeholders.
+      $crl = 'ldap:///CN=<CATruncatedName><CRLNameSuffix>,CN=<ServerShortName>,CN=CDP,CN=Public Key Services,CN=Services,<ConfigurationContainer><CDPObjectClass>'
+      $aia = 'ldap:///CN=<CATruncatedName>,CN=AIA,CN=Public Key Services,CN=Services,<ConfigurationContainer><CAObjectClass>'
+      if (-not (Get-CACrlDistributionPoint | Where-Object Uri -eq $crl)) {
+          Add-CACrlDistributionPoint -Uri $crl -PublishToServer -AddToCertificateCdp -AddToCrlCdp -Force | Out-Null
+          $Ansible.Changed = $true
+      }
+      if (-not (Get-CAAuthorityInformationAccess | Where-Object Uri -eq $aia)) {
+          Add-CAAuthorityInformationAccess -Uri $aia -AddToCertificateAia -Force | Out-Null
+          $Ansible.Changed = $true
+      }
+      if ($Ansible.Changed) {
+          Restart-Service -Name CertSvc
+          foreach ($attempt in 1..30) {
+              certutil -ping | Out-Null
+              if ($LASTEXITCODE -eq 0) { break }
+              Start-Sleep -Seconds 2
+          }
+      }
+
+      # Publish, giving AD time to catch up if it has not yet.
+      $deadline = (Get-Date).AddMinutes($Minutes)
+      $created = $false
+      while ($true) {
+          certutil -crl | Out-Null
+          if ($LASTEXITCODE -eq 0) { break }
+          # 0x8007208D: the CA's folder in AD is not on this DC (yet).
+          if ((Get-Date) -gt $deadline -and -not $created -and ('{0:X8}' -f $LASTEXITCODE) -eq '8007208D') {
+              $name = (Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration').PSChildName
+              certutil -f -dspublish "$env:SystemRoot\System32\CertSrv\CertEnroll\$name.crl" $env:COMPUTERNAME | Out-Null
+              $created = $true
+              continue
+          }
+          if ((Get-Date) -gt $deadline) {
+              throw "certutil -crl still fails after $Minutes minutes: 0x$('{0:X8}' -f $LASTEXITCODE)."
+          }
+          Start-Sleep -Seconds 20
+      }
+      "published in AD and over HTTP$(if ($created) { ' (AD folder created)' })"
+  register: lab_pki_ldap
+  ignore_errors: true
+
+- name: Record the result for the summary
+  ansible.builtin.set_fact:
+    lab_pki_ldap_result:
+      check: AD publishing
+      ok: "{{ lab_pki_ldap is succeeded }}"
+      detail: "{{ lab_pki_ldap.output[0] if lab_pki_ldap is succeeded else (lab_pki_ldap.msg | default('failed') | truncate(160)) }}"

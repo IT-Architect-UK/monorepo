@@ -455,6 +455,15 @@
       # The password is a parameter; show the error only when asked to.
       no_log: "{{ not (lab_repositories_debug | default(false) | bool) }}"
 
+- name: Publish the CA in AD too, now replication has caught up
+  hosts: lab_certificate_authority
+  gather_facts: false
+  tasks:
+    - name: LDAP addresses and AD publishing
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: ldap_publish
+
 - name: Test from the control node and write the summary
   hosts: localhost
   gather_facts: false
@@ -520,6 +529,8 @@
             check: revocation list
             ok: "{{ lab_repositories_crl.status | default(0) == 200 }}"
             detail: "{{ 'served over HTTP' if lab_repositories_crl.status | default(0) == 200 else 'HTTP ' ~ (lab_repositories_crl.status | default('no answer')) }}"
+          - "{{ hostvars[lab_repositories_ca_host].lab_pki_ldap_result | default({'check': 'AD publishing', 'ok': false, 'detail': 'did not run'})
+                | combine({'server': lab_repositories_ca_host}) }}"
 
     - name: Collect the LDAPS results
       ansible.builtin.set_fact:

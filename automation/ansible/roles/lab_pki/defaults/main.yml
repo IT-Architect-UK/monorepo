@@ -20,3 +20,6 @@ lab_pki_windows_cert_dns_names: []
 
 # A certificate request in PEM form, to sign with sign_csr.yml.
 lab_pki_csr_pem: ""
+
+# Minutes ldap_publish.yml keeps retrying while AD catches up with a new CA.
+lab_pki_ldap_publish_minutes: 10
