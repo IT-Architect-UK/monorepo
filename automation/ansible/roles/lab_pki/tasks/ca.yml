@@ -150,22 +150,29 @@
     ansible_become_password: "{{ ansible_password }}"
 
 - name: Read the CA certificate
+  # Read straight from this server's certificate store rather than asking
+  # the CA service for it (certutil -ca.cert): no RPC call, so nothing to
+  # wait for after a restart and nothing that depends on the logon type.
   ansible.windows.win_powershell:
     script: |
       $ErrorActionPreference = 'Stop'
       $Ansible.Changed = $false
-      $file = Join-Path $env:TEMP 'lab-root-ca.cer'
-      certutil -f -ca.cert $file | Out-Null
-      if ($LASTEXITCODE -ne 0) { throw "certutil -ca.cert failed with $LASTEXITCODE." }
-      $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($file)
-      Remove-Item $file
+      $config = Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration'
+      # CACertHash lists the thumbprint of every CA certificate this CA has
+      # had (one per renewal, newest last), written as hex with spaces.
+      $hashes = @((Get-ItemProperty $config.PSPath).CACertHash)
+      if (-not $hashes) { throw "The CA '$($config.PSChildName)' has no CACertHash in the registry." }
+      $thumbprint = ($hashes[-1] -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+      $cert = Get-ChildItem Cert:\LocalMachine\My, Cert:\LocalMachine\Root |
+          Where-Object Thumbprint -eq $thumbprint | Select-Object -First 1
+      if (-not $cert) { throw "The CA certificate $thumbprint is not in this server's My or Root store." }
       [pscustomobject] @{
           pem        = "-----BEGIN CERTIFICATE-----`n" +
                        [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks').Replace("`r`n", "`n") +
                        "`n-----END CERTIFICATE-----`n"
           thumbprint = $cert.Thumbprint
           not_after  = $cert.NotAfter.ToString('yyyy-MM-dd')
-          config     = "$env:COMPUTERNAME.$((Get-CimInstance Win32_ComputerSystem).Domain)\$((Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\CertSvc\Configuration').PSChildName)"
+          config     = "$env:COMPUTERNAME.$((Get-CimInstance Win32_ComputerSystem).Domain)\$($config.PSChildName)"
       }
   register: lab_pki_root
 
