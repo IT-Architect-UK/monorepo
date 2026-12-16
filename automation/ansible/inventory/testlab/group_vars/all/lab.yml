@@ -556,11 +556,14 @@ lab_wsus_content_dir: 'D:\WSUS'
 lab_wsus_https_port: 8531
 
 # Products to synchronise, as WSUS names them. "Microsoft Server operating
-# system-24H2" is Windows Server 2025.
-lab_wsus_products: [Microsoft Server operating system-24H2]
+# system-24H2" is Windows Server 2025. Defender's definitions are a product of
+# their own, so servers get them from WSUS and never need the internet.
+lab_wsus_products: [Microsoft Server operating system-24H2, Microsoft Defender Antivirus]
 
-# Update classifications to synchronise.
-lab_wsus_classifications: [Critical Updates, Security Updates, Definition Updates, Updates, Update Rollups]
+# Update classifications to synchronise. Kept to what the lab needs, to save
+# disk space: the monthly cumulative updates are Security Updates; "Updates"
+# and "Update Rollups" (mostly optional previews) are left out.
+lab_wsus_classifications: [Critical Updates, Security Updates, Definition Updates]
 
 # Update languages.
 lab_wsus_languages: [en]

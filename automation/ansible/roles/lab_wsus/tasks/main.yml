@@ -119,18 +119,23 @@
       $config = $wsus.GetConfiguration()
       $before = @($config.SyncFromMicrosoftUpdate, $config.AllUpdateLanguagesEnabled,
           (@($config.GetEnabledUpdateLanguages()) | Sort-Object) -join ',',
-          $config.DownloadExpressPackages, $config.TargetingMode) -join '|'
+          $config.DownloadExpressPackages, $config.DownloadUpdateBinariesAsNeeded,
+          $config.TargetingMode) -join '|'
 
       $config.SyncFromMicrosoftUpdate = $true
       $config.AllUpdateLanguagesEnabled = $false
       $config.SetEnabledUpdateLanguages([string[]] $Languages)
       $config.DownloadExpressPackages = $false
+      # Download an update's files only once it is approved, not every
+      # update that synchronises: saves most of the disk space.
+      $config.DownloadUpdateBinariesAsNeeded = $true
       # Servers choose their computer group through group policy.
       $config.TargetingMode = [Microsoft.UpdateServices.Administration.TargetingMode]::Client
 
       $after = @($config.SyncFromMicrosoftUpdate, $config.AllUpdateLanguagesEnabled,
           (@($Languages) | Sort-Object) -join ',',
-          $config.DownloadExpressPackages, $config.TargetingMode) -join '|'
+          $config.DownloadExpressPackages, $config.DownloadUpdateBinariesAsNeeded,
+          $config.TargetingMode) -join '|'
       $Ansible.Changed = $before -ne $after
       if ($Ansible.Changed) { $config.Save() }
 

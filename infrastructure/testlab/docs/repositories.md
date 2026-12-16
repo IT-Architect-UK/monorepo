@@ -47,8 +47,8 @@ removes them.
 | Database | Windows Internal Database | |
 | Content | `D:\WSUS` | `lab_wsus_content_dir` |
 | Clients connect on | HTTPS 8531, certificate from the lab CA | `lab_wsus_https_port` |
-| Products | Windows Server 2025 (`Microsoft Server operating system-24H2`) | `lab_wsus_products` |
-| Classifications | Critical, Security, Definition, Updates, Update Rollups | `lab_wsus_classifications` |
+| Products | Windows Server 2025 (`Microsoft Server operating system-24H2`) and `Microsoft Defender Antivirus` definitions | `lab_wsus_products` |
+| Classifications | Critical, Security and Definition updates (files downloaded only once approved) | `lab_wsus_classifications` |
 | Automatic approval | Critical, Security and Definition updates, for all computers | `lab_wsus_auto_approve_classifications` |
 | Computer groups | Templates, Test, Production (chosen by GPO) | `lab_wsus_computer_groups` |
 | Sync | Daily at 02:00 UTC from Microsoft Update | `lab_wsus_sync_hour_utc` |
