@@ -34,8 +34,15 @@
     script: |
       param([string] $ContentDir)
       $ErrorActionPreference = 'Stop'
+      # Installing the feature already writes a default ContentDir (under
+      # Program Files) to the registry, so that value alone does not show the
+      # install was finished. Finished means: the registry names our folder
+      # and postinstall has created its WsusContent folder there. The folder
+      # is chosen at build time; to change it, rebuild WSUS01 from clean.
       $setup = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Update Services\Server\Setup' -ErrorAction SilentlyContinue
-      $Ansible.Changed = -not $setup.ContentDir
+      $finished = ("$($setup.ContentDir)".TrimEnd('\') -eq $ContentDir.TrimEnd('\')) -and
+          (Test-Path -LiteralPath (Join-Path $ContentDir 'WsusContent'))
+      $Ansible.Changed = -not $finished
       if ($Ansible.Changed) {
           New-Item -ItemType Directory -Path $ContentDir -Force | Out-Null
           # Windows PowerShell turns a native tool's stderr into errors under
@@ -44,9 +51,9 @@
           $output = & "$env:ProgramFiles\Update Services\Tools\wsusutil.exe" postinstall "CONTENT_DIR=$ContentDir" 2>&1
           $ErrorActionPreference = 'Stop'
           if ($LASTEXITCODE -ne 0) { throw "wsusutil postinstall failed: $($output -join ' ')" }
-      }
-      elseif ($setup.ContentDir.TrimEnd('\') -ne $ContentDir.TrimEnd('\')) {
-          throw "WSUS already keeps its content in $($setup.ContentDir), not $ContentDir. Moving it is not automated."
+          if (-not (Test-Path -LiteralPath (Join-Path $ContentDir 'WsusContent'))) {
+              throw "wsusutil postinstall finished but $ContentDir\WsusContent was not created."
+          }
       }
 
 - name: Get the HTTPS certificate from the lab CA
