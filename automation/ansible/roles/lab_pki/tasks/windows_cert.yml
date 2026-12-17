@@ -59,7 +59,7 @@
       $groupEntry = $found.GetDirectoryEntry()
       $computerPath = ([adsisearcher] "(&(objectCategory=computer)(sAMAccountName=$env:COMPUTERNAME`$))").FindOne().Path
       if (-not $groupEntry.IsMember($computerPath)) {
-          $groupEntry.Add($computerPath)
+          [void] $groupEntry.Add($computerPath)
           $Ansible.Changed = $true
       }
 
@@ -96,7 +96,9 @@
   become_user: "{{ lab_netbios }}\\Administrator"
   register: lab_pki_windows_cert
 
+# The result is the script's last output (anything a step lets slip into the
+# output comes before it).
 - name: Remember the certificate
   ansible.builtin.set_fact:
-    lab_pki_windows_cert_thumbprint: "{{ lab_pki_windows_cert.output[0].thumbprint }}"
-    lab_pki_windows_cert_not_after: "{{ lab_pki_windows_cert.output[0].not_after }}"
+    lab_pki_windows_cert_thumbprint: "{{ (lab_pki_windows_cert.output | select | list | last).thumbprint }}"
+    lab_pki_windows_cert_not_after: "{{ (lab_pki_windows_cert.output | select | list | last).not_after }}"

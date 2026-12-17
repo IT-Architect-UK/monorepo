@@ -61,8 +61,8 @@
               # replaced). Tell LDAP to load its certificate again, then fail
               # this try so Ansible retries. The error lists what the DC holds.
               $rootDse = [adsi] "LDAP://$Fqdn/RootDSE"
-              $rootDse.Put('renewServerCertificate', 1)
-              $rootDse.SetInfo()
+              [void] $rootDse.Put('renewServerCertificate', 1)
+              [void] $rootDse.SetInfo()
               $held = @($issued | ForEach-Object {
                   "$($_.Thumbprint.Substring(0, 8)) $(Get-TemplateName $_) until $($_.NotAfter.ToString('yyyy-MM-dd'))" }) -join '; '
               throw "LDAPS handshake failed ($failure); asked LDAP to reload its certificate. Holds: $held"
