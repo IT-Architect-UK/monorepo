@@ -19,10 +19,19 @@
       $ErrorActionPreference = 'Stop'
       $Ansible.Changed = $false
 
-      # Does this DC hold a server certificate that chains to this lab CA?
-      # (Matched by chain, not name: a rebuilt lab has a new CA of the same name.)
+      # Which template a certificate came from (the template extension names it).
+      function Get-TemplateName($Cert) {
+          $ext = $Cert.Extensions | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.311.21.7' }
+          if ($ext) { ($ext.Format($false) -replace '^Template=([^(]+)\(.*$', '$1').Trim() } else { 'no template name' }
+      }
+
+      # Does this DC hold a certificate LDAPS can use: from this lab CA (matched
+      # by chain, not name: a rebuilt lab has a new CA of the same name), for
+      # Server Authentication, with its private key, and naming this DC?
       $issued = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
-          $_.NotAfter -gt (Get-Date) -and $_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.1'
+          $_.NotAfter -gt (Get-Date) -and $_.HasPrivateKey -and
+          $_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.1' -and
+          @($_.DnsNameList.Unicode) -contains $Fqdn
       } | Where-Object {
           $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
           $chain.ChainPolicy.RevocationMode = 'NoCheck'
@@ -44,21 +53,37 @@
           # Default validation, as any LDAPS client does: the chain must reach a
           # trusted root and the name must match, or this throws.
           $ssl = [System.Net.Security.SslStream]::new($client.GetStream(), $false)
-          $ssl.AuthenticateAsClient($Fqdn)
+          try { $ssl.AuthenticateAsClient($Fqdn) }
+          catch {
+              $failure = $_.Exception.InnerException.Message
+              # The DC has a usable certificate but LDAP is not serving it yet
+              # (for example, it still holds one that autoenrolment has since
+              # replaced). Tell LDAP to load its certificate again, then fail
+              # this try so Ansible retries. The error lists what the DC holds.
+              $rootDse = [adsi] "LDAP://$Fqdn/RootDSE"
+              $rootDse.Put('renewServerCertificate', 1)
+              $rootDse.SetInfo()
+              $held = @($issued | ForEach-Object {
+                  "$($_.Thumbprint.Substring(0, 8)) $(Get-TemplateName $_) until $($_.NotAfter.ToString('yyyy-MM-dd'))" }) -join '; '
+              throw "LDAPS handshake failed ($failure); asked LDAP to reload its certificate. Holds: $held"
+          }
           $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($ssl.RemoteCertificate)
           # And the root it reaches must be the lab CA.
           $chain = [System.Security.Cryptography.X509Certificates.X509Chain]::new()
           $null = $chain.Build($cert)
           $top = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.Thumbprint
           if ($top -ne $CaThumbprint) { throw "LDAPS certificate does not chain to the lab CA." }
-          # Which template it came from (the template extension names it).
-          $template = $cert.Extensions | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.311.21.7' }
-          $from = if ($template) { ' from ' + ($template.Format($false) -replace '^Template=([^(]+)\(.*$', '$1').Trim() } else { '' }
-          "$($ssl.SslProtocol), certificate$from valid until $($cert.NotAfter.ToString('yyyy-MM-dd'))"
+          "$($ssl.SslProtocol), certificate from $(Get-TemplateName $cert) valid until $($cert.NotAfter.ToString('yyyy-MM-dd'))"
       }
       finally { $client.Dispose() }
   vars:
     lab_pki_ca_host: "{{ groups['lab_certificate_authority'][0] }}"
+    ansible_become_password: "{{ ansible_password }}"
+  # Asking LDAP to reload its certificate is a write through LDAP, which a
+  # WinRM (network) logon cannot authenticate: run as the domain Administrator.
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: "{{ lab_netbios }}\\Administrator"
   register: lab_pki_ldaps
   until: lab_pki_ldaps is succeeded
   retries: "{{ lab_pki_dc_cert_retries }}"

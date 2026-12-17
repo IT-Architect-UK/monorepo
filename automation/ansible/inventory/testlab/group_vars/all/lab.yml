@@ -543,11 +543,12 @@ lab_pki_ca_validity_years: 10
 # template. Each entry:
 #   name / display_name    short name (no spaces) / name in the consoles
 #   source                 built-in template copied, by its display name
+#   subject                computer or user: who the certificate is for
 #   validity_days          certificate lifetime
 #   renewal_days           how long before expiry it renews
 #   key_size               smallest RSA key accepted
 #   ekus                   what the certificate is for, as OIDs
-#   name_flags             how the subject is built (omit: as the source does)
+#   name_flags             how the certificate's names are built
 #   enrol / autoenrol      who may ask for one / gets one automatically
 #                          (autoenrolment also needs the GPO below)
 #   supersedes             built-in templates it replaces (by short name);
@@ -556,6 +557,7 @@ lab_pki_templates:
   - name: "{{ lab_pki_web_template }}"
     display_name: TestLab Web Server
     source: Web Server
+    subject: computer
     validity_days: 730
     renewal_days: 42
     key_size: 3072
@@ -569,12 +571,15 @@ lab_pki_templates:
   - name: TestLabDomainController
     display_name: TestLab Domain Controller
     source: Kerberos Authentication
+    subject: computer
     validity_days: 365
     renewal_days: 42
     key_size: 3072
     # Client and Server Authentication, Smart Card Logon, KDC Authentication.
     # Server Authentication is what LDAPS uses.
     ekus: [1.3.6.1.5.5.7.3.2, 1.3.6.1.5.5.7.3.1, 1.3.6.1.4.1.311.20.2.2, 1.3.6.1.5.2.3.5]
+    # The DC's DNS name and the domain's, from AD.
+    name_flags: [subject_alt_require_domain_dns, subject_alt_require_dns]
     enrol: [Domain Controllers, NT AUTHORITY\ENTERPRISE DOMAIN CONTROLLERS]
     autoenrol: [Domain Controllers, NT AUTHORITY\ENTERPRISE DOMAIN CONTROLLERS]
     supersedes: [DomainController, DomainControllerAuthentication, KerberosAuthentication]
@@ -582,10 +587,13 @@ lab_pki_templates:
   - name: TestLabComputer
     display_name: TestLab Computer
     source: Computer
+    subject: computer
     validity_days: 365
     renewal_days: 42
     key_size: 3072
     ekus: [1.3.6.1.5.5.7.3.2, 1.3.6.1.5.5.7.3.1]  # Client and Server Authentication
+    # The computer's DNS name from AD, as subject and alternative name.
+    name_flags: [subject_require_dns_as_cn, subject_alt_require_dns]
     enrol: [Domain Computers]
     autoenrol: [Domain Computers]
     supersedes: [Machine]
@@ -593,6 +601,7 @@ lab_pki_templates:
   - name: TestLabUser
     display_name: TestLab User
     source: User
+    subject: user
     validity_days: 365
     renewal_days: 42
     key_size: 3072

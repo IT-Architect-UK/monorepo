@@ -182,44 +182,67 @@
   ansible.windows.win_powershell:
     parameters:
       Template: "{{ item.name }}"
+      Subject: "{{ item.subject }}"
       Ekus: "{{ item.ekus }}"
       Supersedes: "{{ item.supersedes }}"
       Enrol: "{{ item.enrol }}"
       Autoenrol: "{{ item.autoenrol }}"
       Netbios: "{{ lab_netbios }}"
     script: |
-      param([string] $Template, [string[]] $Ekus, [string[]] $Supersedes,
+      param([string] $Template, [string] $Subject, [string[]] $Ekus, [string[]] $Supersedes,
             [string[]] $Enrol, [string[]] $Autoenrol, [string] $Netbios)
       $ErrorActionPreference = 'Stop'
       $Ansible.Changed = $false
       Import-Module ActiveDirectory
       $dn = "CN=$Template,CN=Certificate Templates,CN=Public Key Services,CN=Services," +
             (Get-ADRootDSE).configurationNamingContext
-      $template = Get-ADObject -Identity $dn -Properties flags, 'msPKI-Enrollment-Flag',
-          'msPKI-Certificate-Application-Policy', 'msPKI-Supersede-Templates'
 
-      # What the template module leaves as the built-in source had it:
-      # - marked a default template (0x10000) rather than a modified one (0x20000)
-      # - key usages only in the old attribute; a version 2 template is read
-      #   from its application policy
-      # - no autoenrolment flag (0x20) and nothing superseded
-      function Join-Sorted($Values) { (@($Values | Where-Object { $_ }) | Sort-Object) -join ',' }
-      $changes = @{}
-      $flags = ([int] $template.flags -band (-bnot 0x10000)) -bor 0x20000
-      if ($flags -ne [int] $template.flags) { $changes['flags'] = $flags }
-      $enrolFlag = [int] $template.'msPKI-Enrollment-Flag'
-      $enrolFlag = if ($Autoenrol) { $enrolFlag -bor 0x20 } else { $enrolFlag -band (-bnot 0x20) }
-      if ($enrolFlag -ne [int] $template.'msPKI-Enrollment-Flag') { $changes['msPKI-Enrollment-Flag'] = $enrolFlag }
-      if ((Join-Sorted $template.'msPKI-Certificate-Application-Policy') -ne (Join-Sorted $Ekus)) {
-          $changes['msPKI-Certificate-Application-Policy'] = [string[]] $Ekus
+      # The settings that decide who and what a template is for are written
+      # here in full, not trusted to the copy (a copy once lost the "machine"
+      # flag, so a server's request was refused as a user-only template).
+      #   flags: modified template (0x20000), template name extension (0x200),
+      #          for computers (0x40), autoenrolment (0x20)
+      #   msPKI-Enrollment-Flag: autoenrolment (0x20); for users, also publish
+      #          to AD (0x8) and include symmetric algorithms (0x1), as User does
+      $flags = 0x20000 -bor 0x200
+      if ($Subject -eq 'computer') { $flags = $flags -bor 0x40 }
+      $enrolFlag = if ($Subject -eq 'user') { 0x8 -bor 0x1 } else { 0 }
+      if ($Autoenrol) { $flags = $flags -bor 0x20; $enrolFlag = $enrolFlag -bor 0x20 }
+      $wanted = [ordered] @{
+          'flags'                                = @($flags)
+          'msPKI-Enrollment-Flag'                = @($enrolFlag)
+          'pKIDefaultKeySpec'                    = @(1)          # key exchange
+          'pKIMaxIssuingDepth'                   = @(0)
+          'msPKI-RA-Signature'                   = @(0)          # no approval signatures
+          # A version 2 template takes its key usages from its application policy.
+          'msPKI-Certificate-Application-Policy' = @($Ekus)
+          'msPKI-Supersede-Templates'            = @($Supersedes)
       }
+
+      # Read through ADSI, which returns every attribute as stored.
+      function Get-Values($Entry, [string] $Name) {
+          (@($Entry.Properties[$Name] | ForEach-Object { "$_" }) | Sort-Object) -join ','
+      }
+      $entry = [adsi] "LDAP://$dn"
+      $replace = @{}
       $clear = @()
-      if ((Join-Sorted $template.'msPKI-Supersede-Templates') -ne (Join-Sorted $Supersedes)) {
-          if ($Supersedes) { $changes['msPKI-Supersede-Templates'] = [string[]] $Supersedes }
-          else { $clear += 'msPKI-Supersede-Templates' }
+      foreach ($name in $wanted.Keys) {
+          $values = @($wanted[$name] | Where-Object { "$_" -ne '' })
+          if ((Get-Values $entry $name) -ne ((@($values | ForEach-Object { "$_" }) | Sort-Object) -join ',')) {
+              if ($values.Count -eq 0) { $clear += $name }
+              elseif ($values[0] -is [int]) { $replace[$name] = [int] $values[0] }
+              else { $replace[$name] = [string[]] $values }
+          }
       }
-      if ($changes.Count) { Set-ADObject -Identity $dn -Replace $changes; $Ansible.Changed = $true }
+      if ($replace.Count) { Set-ADObject -Identity $dn -Replace $replace; $Ansible.Changed = $true }
       if ($clear) { Set-ADObject -Identity $dn -Clear $clear; $Ansible.Changed = $true }
+
+      # Check they took.
+      $entry = [adsi] "LDAP://$dn"
+      $stored = [int] "$($entry.Properties['flags'])"
+      if ($Subject -eq 'computer' -and -not ($stored -band 0x40)) {
+          throw "$Template is still not marked as a computer template (flags $stored)."
+      }
 
       # Enroll and Autoenroll are extended rights on the template's object.
       $rights = @{
