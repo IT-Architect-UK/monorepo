@@ -37,3 +37,5 @@ collections:
   # which needs pywinrm on the control node.
   - name: ansible.windows
   - name: microsoft.ad
+    # 1.11.0 added cs_template (the lab's certificate template).
+    version: ">=1.11.0"

@@ -10,6 +10,11 @@
 #
 # Enrolment talks to the CA from this server, which a WinRM (network) logon
 # cannot do on the user's behalf, so it runs through runas.
+#
+# A certificate for the computer store is requested as the computer itself,
+# so the server first adds its computer account to lab_pki_web_enroll_group
+# (the group allowed to enrol) and refreshes its Kerberos tickets, which is
+# when a computer picks up a new group.
 # =============================================================================
 
 - name: Get or renew the web server certificate on {{ inventory_hostname }}
@@ -19,11 +24,13 @@
         {{ lab_pki_windows_cert_dns_names if lab_pki_windows_cert_dns_names | length > 0
            else [inventory_hostname | lower ~ '.' ~ lab_domain, inventory_hostname | lower] }}
       Template: "{{ lab_pki_web_template }}"
+      Group: "{{ lab_pki_web_enroll_group }}"
       CaThumbprint: "{{ hostvars[lab_pki_ca_host].lab_pki_root_thumbprint }}"
       RenewDays: "{{ lab_pki_renew_days | int }}"
     script: |
-      param([string[]] $DnsNames, [string] $Template, [string] $CaThumbprint, [int] $RenewDays)
+      param([string[]] $DnsNames, [string] $Template, [string] $Group, [string] $CaThumbprint, [int] $RenewDays)
       $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
 
       # True when the certificate chains to this lab CA (not just one with the
       # same name: a rebuilt lab has a new CA with the same name).
@@ -46,16 +53,29 @@
       }
       if (-not $root) { throw 'The lab CA is still not trusted on this server after 10 minutes of policy refreshes.' }
 
+      # This computer joins the group allowed to enrol.
+      $found = ([adsisearcher] "(&(objectCategory=group)(sAMAccountName=$Group))").FindOne()
+      if (-not $found) { throw "The group $Group does not exist in AD (the CA step creates it)." }
+      $groupEntry = $found.GetDirectoryEntry()
+      $computerPath = ([adsisearcher] "(&(objectCategory=computer)(sAMAccountName=$env:COMPUTERNAME`$))").FindOne().Path
+      if (-not $groupEntry.IsMember($computerPath)) {
+          $groupEntry.Add($computerPath)
+          $Ansible.Changed = $true
+      }
+
       $current = Get-ChildItem Cert:\LocalMachine\My | Where-Object {
           $_.NotAfter -gt (Get-Date).AddDays($RenewDays) -and
           -not (Compare-Object @($_.DnsNameList.Unicode) $DnsNames) -and
           (Test-LabIssued $_)
       } | Sort-Object NotAfter -Descending | Select-Object -First 1
-      $Ansible.Changed = -not $current
       if (-not $current) {
-          # The template list can also lag behind on a DC: retry the request.
+          $Ansible.Changed = $true
+          # The template, its permission and the group membership reach the CA
+          # and the DCs through AD replication, so they can lag behind: retry.
           $lastError = $null
-          foreach ($attempt in 1..10) {
+          foreach ($attempt in 1..20) {
+              # Fresh computer tickets, so the request carries the new group.
+              klist.exe -li 0x3e7 purge | Out-Null
               try {
                   $request = Get-Certificate -Template $Template -DnsName $DnsNames -SubjectName "CN=$($DnsNames[0])" `
                       -CertStoreLocation Cert:\LocalMachine\My
@@ -65,7 +85,7 @@
               catch { $lastError = $_.Exception.Message }
               Start-Sleep -Seconds 30
           }
-          if (-not $current) { throw "The CA did not issue the certificate after 10 tries: $lastError" }
+          if (-not $current) { throw "The CA did not issue the certificate after 20 tries (10 minutes): $lastError" }
       }
       [pscustomobject] @{ thumbprint = $current.Thumbprint; not_after = $current.NotAfter.ToString('yyyy-MM-dd') }
   vars:

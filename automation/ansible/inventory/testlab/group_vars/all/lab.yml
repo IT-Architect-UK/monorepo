@@ -537,10 +537,26 @@ lab_pki_ca_key_length: 4096
 # Years the CA certificate is valid for.
 lab_pki_ca_validity_years: 10
 
-# Certificate template for web servers. WebServer is built into AD CS: the
-# subject comes from the request, and only Domain Admins may enrol, which is
-# what the automation runs as.
-lab_pki_web_template: WebServer
+# Certificate template for web servers: the lab's own copy of the built-in
+# "Web Server" template (the built-in one is left as Windows made it). Created
+# and kept in step by the CA step; changing a value and re-running updates it.
+# Short name (no spaces) and the name shown in the consoles.
+lab_pki_web_template: TestLabWebServer
+lab_pki_web_template_display_name: TestLab Web Server
+
+# Days a certificate is valid, and how many days before expiry it may renew.
+lab_pki_web_template_validity_days: 730
+lab_pki_web_template_renewal_days: 42
+
+# Smallest RSA key the CA accepts on this template.
+lab_pki_web_template_key_size: 3072
+
+# Group allowed to enrol (besides Domain and Enterprise Admins). Each Windows
+# web server adds its own computer account when it asks for a certificate.
+lab_pki_web_enroll_group: GG-PKI-Web-Servers
+
+# Where that group lives, under the domain.
+lab_pki_web_enroll_group_path: OU=Automation Groups,OU=Domain Groups
 
 # Where the control node keeps the CA certificate (and trusts it from).
 lab_pki_root_anchor: /etc/pki/ca-trust/source/anchors/{{ lab_name }}-root-ca.crt

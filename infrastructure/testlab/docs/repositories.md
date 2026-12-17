@@ -38,7 +38,12 @@ removes them.
   The run checks LDAPS on every DC with a certificate chain check.
 - The control node (AAP01) trusts the CA, so Ansible checks every lab HTTPS
   certificate. `testlab-destroy.yml` removes that trust again.
-- Web server certificates use the built-in `WebServer` template.
+- Web server certificates use the lab's own **TestLab Web Server** template, a
+  copy of the built-in Web Server template (which is left untouched): 2 years,
+  RSA 3072 or more, key not exportable, Server Authentication only, names
+  supplied in the request. Enrolment is allowed for `GG-PKI-Web-Servers`
+  (each Windows web server adds itself) and the domain admins. All settings
+  are `lab_pki_web_template_*` in `lab.yml`.
 
 ### WSUS (WSUS01)
 
@@ -141,7 +146,7 @@ the folder; the result is also the `seed store` line of the summary.
 
 The first command removes only what this phase built: the CA01, WSUS01 and
 FILE01 VMs and their build discs; their computer accounts and DNS records;
-the WSUS GPO; the CA's objects in AD and the certificates it issued to the
+the TestLab Web Server template and `GG-PKI-Web-Servers`; the WSUS GPO; the CA's objects in AD and the certificates it issued to the
 DCs; and the control node's trust in the CA and FILE01's old SSH host key.
 DC01, DC02 and everything else stay. It asks you to type the lab domain
 first, and can be run again safely.

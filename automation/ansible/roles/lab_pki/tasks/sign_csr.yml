@@ -45,6 +45,10 @@
   vars:
     ansible_become_password: "{{ ansible_password }}"
   register: lab_pki_signed
+  # A new template takes a moment to reach the CA through AD: retry.
+  retries: 20
+  delay: 30
+  until: lab_pki_signed is succeeded
 
 - name: Return the signed certificate
   ansible.builtin.set_fact:
