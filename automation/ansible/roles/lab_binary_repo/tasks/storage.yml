@@ -2,29 +2,55 @@
 # =============================================================================
 # roles/lab_binary_repo — storage.yml: the data disk at /srv/repo
 # =============================================================================
-# The kickstart leaves the second disk blank. It becomes one LVM volume, so it
+# The kickstart leaves the data disk blank. It becomes one LVM volume, so it
 # can be grown later by enlarging the disk in vCenter and running pvresize and
 # lvextend.
 # =============================================================================
 
-- name: Check the data disk is there
-  ansible.builtin.stat:
-    path: "{{ lab_binary_repo_data_device }}"
-  register: lab_binary_repo_disk
+# Disk names (sda, sdb) follow the order the kernel finds the disks, which can
+# change from one boot to the next, so by default the data disk is found by
+# its SCSI address: it is disk 1 in vCenter, so SCSI target 1.
+- name: List the disks
+  ansible.builtin.command: lsblk --json --paths --output NAME,HCTL,TYPE,FSTYPE
+  changed_when: false
+  register: lab_binary_repo_lsblk
 
-- name: Stop if it is missing
+- name: Pick the data disk
+  ansible.builtin.set_fact:
+    lab_binary_repo_disk: >-
+      {{ (lab_binary_repo_disks | selectattr('hctl', 'match', '^\d+:\d+:1:\d+$') | list | first | default(none))
+         if lab_binary_repo_data_device == 'auto'
+         else (lab_binary_repo_disks | selectattr('name', 'equalto', lab_binary_repo_data_device) | list | first | default(none)) }}
+  vars:
+    lab_binary_repo_disks: >-
+      {{ (lab_binary_repo_lsblk.stdout | from_json).blockdevices | selectattr('type', 'equalto', 'disk') | list }}
+
+- name: Stop if there is no data disk
   ansible.builtin.assert:
-    that: lab_binary_repo_disk.stat.exists
+    that: lab_binary_repo_disk is not none
     fail_msg: >-
-      {{ lab_binary_repo_data_device }} does not exist on {{ inventory_hostname }}.
-      Give the server a data disk (data_disk_gb in resource-servers.csv) or set
-      lab_binary_repo_data_device to the right device.
+      No data disk found on {{ inventory_hostname }}
+      ({{ 'SCSI target 1' if lab_binary_repo_data_device == 'auto' else lab_binary_repo_data_device }}).
+      Give the server a data disk (data_disk_gb in resource-servers.csv) or set lab_binary_repo_data_device.
+    quiet: true
+
+# Never touch a disk that holds anything but this role's own volume group.
+- name: Stop if the disk is not blank (and not already the repository's)
+  ansible.builtin.assert:
+    that:
+      - lab_binary_repo_disk.fstype | default('', true) in ['', 'LVM2_member']
+      - >-
+        lab_binary_repo_disk.children | default([]) | length == 0
+        or (lab_binary_repo_disk.children | map(attribute='name') | list) == ['/dev/mapper/vg_repo-lv_repo']
+    fail_msg: >-
+      {{ lab_binary_repo_disk.name }} on {{ inventory_hostname }} is not blank (it has partitions or another
+      file system), so it is left alone. Check which disk is the data disk (lab_binary_repo_data_device).
     quiet: true
 
 - name: Create the volume group on the data disk
   community.general.lvg:
     vg: vg_repo
-    pvs: ["{{ lab_binary_repo_data_device }}"]
+    pvs: ["{{ lab_binary_repo_disk.name }}"]
 
 - name: Create one volume filling it
   community.general.lvol:

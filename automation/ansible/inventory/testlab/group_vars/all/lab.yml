@@ -287,8 +287,9 @@ lab_binary_repo_readers_group: GG-Repo-Readers
 # Readers' permissions plus read access to build evidence.
 lab_binary_repo_admins_group: GG-Repo-Admins
 
-# Disk FILE01's repository lives on (its second disk).
-lab_binary_repo_data_device: /dev/sdb
+# Disk FILE01's repository lives on. auto = its second disk in vCenter, found
+# by SCSI address (names like /dev/sdb can change between boots); or a path.
+lab_binary_repo_data_device: auto
 
 # Minutes between pulls from the seed store.
 lab_binary_repo_sync_minutes: 60

@@ -141,7 +141,8 @@
           boot_firmware: "{{ lab_rhel_iso_install_firmware }}"
           secure_boot: "{{ lab_rhel_iso_install_secure_boot | bool and lab_rhel_iso_install_firmware == 'efi' }}"
           scsi: paravirtual
-        # Disk 0 is the operating system (sda); disk 1, if any, is data (sdb).
+        # Disk 0 is the operating system (SCSI target 0); disk 1, if any, is data
+        # (target 1). The kickstart and the roles find them by that address.
         disk: >-
           {{ [{'size_gb': lab_rhel_iso_install_os_disk_gb | int, 'type': 'thin', 'datastore': lab_vcenter_datastore}]
              + ([{'size_gb': lab_rhel_iso_install_data_disk_gb | int, 'type': 'thin', 'datastore': lab_vcenter_datastore}]

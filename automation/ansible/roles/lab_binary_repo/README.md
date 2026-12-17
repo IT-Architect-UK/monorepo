@@ -30,7 +30,8 @@ with a signing step on the CA server between them:
 **main** (prepare)
 - registers with Red Hat (lab activation key), applies updates, restarts if
   they need it, installs Podman, lftp and rsync, and takes time from the DCs
-- the data disk (`lab_binary_repo_data_device`) as LVM + XFS on
+- the data disk (`lab_binary_repo_data_device`, by default found by its
+  SCSI address; a disk that is not blank is never touched) as LVM + XFS on
   `/srv/repo`
 - trusts the lab CA (`lab_pki` `trust_linux`)
 - makes a key and certificate request when there is no certificate or it

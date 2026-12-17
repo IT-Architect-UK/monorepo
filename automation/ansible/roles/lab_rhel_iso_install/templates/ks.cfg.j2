@@ -25,10 +25,9 @@ timezone {{ lab_rhel_timezone }} --utc
 network --device=link --bootproto=static --ip={{ lab_rhel_iso_install_server.ip_address }} --netmask={{ lab_rhel_iso_install_netmask }} --gateway={{ lab_rhel_iso_install_server.gateway }} --nameserver={{ lab_rhel_iso_install_server.dns_servers | join(',') }} --hostname={{ lab_rhel_iso_install_fqdn }} --noipv6 --activate --onboot=yes
 
 # ── Disk: the operating system disk only; any data disk is left for Ansible ──
-ignoredisk --only-use=sda
-zerombr
-clearpart --all --initlabel --drives=sda
-autopart --type=lvm
+# Written by %pre below: the OS disk is chosen by its SCSI address, not by
+# name (sda, sdb follow the order the kernel finds the disks, which varies).
+%include /tmp/disk.ks
 
 # ── Accounts: SSH key only ───────────────────────────────────────────────────
 rootpw --lock
@@ -40,6 +39,30 @@ sshkey --username={{ lab_rhel_admin_user }} "{{ key }}"
 # ── Security ─────────────────────────────────────────────────────────────────
 selinux --enforcing
 firewall --enabled --service=ssh
+
+%pre --log=/tmp/ks-pre.log
+# The OS disk is disk 0 in vCenter, so SCSI target 0 (address H:C:T:L, for
+# example 2:0:0:0); a data disk is target 1.
+os_disk=""
+for dev in /sys/block/sd*; do
+  address=$(basename "$(readlink -f "$dev/device")")
+  if [ "$(echo "$address" | cut -d: -f3)" = "0" ]; then
+    os_disk=$(basename "$dev")
+    break
+  fi
+done
+if [ -z "$os_disk" ]; then
+  echo "No disk at SCSI target 0." >&2
+  exit 1
+fi
+echo "OS disk: $os_disk"
+cat > /tmp/disk.ks <<DISK
+ignoredisk --only-use=$os_disk
+zerombr
+clearpart --all --initlabel --drives=$os_disk
+autopart --type=lvm
+DISK
+%end
 
 %packages
 @^minimal-environment

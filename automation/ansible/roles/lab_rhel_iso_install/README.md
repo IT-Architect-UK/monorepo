@@ -28,8 +28,9 @@ phase never rebuilds anything. To build several servers at once, call
 ## What the kickstart sets
 
 - static address, gateway, DNS servers and the lab search domain
-- the OS disk (`sda`) with LVM; a data disk (`sdb`) is left blank for the
-  server's own role to set up
+- the OS disk (disk 0 in vCenter, chosen by its SCSI address because names
+  like `sda` can change between boots) with LVM; a data disk (disk 1) is left
+  blank for the server's own role to set up
 - `labadmin` (`lab_rhel_admin_user`): no password, SSH keys only, passwordless
   sudo; root is locked. Its keys are the control node's lab key plus every key
   in `lab_rhel_extra_authorized_keys_file` (by default, the keys allowed on the
