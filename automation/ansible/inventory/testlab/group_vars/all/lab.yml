@@ -663,6 +663,9 @@ lab_wsus_default_group: Production
 # Classifications approved automatically, for every group.
 lab_wsus_auto_approve_classifications: [Critical Updates, Security Updates, Definition Updates]
 
+# Name of the lab's automatic approval rule in WSUS (letters and spaces only).
+lab_wsus_auto_approve_rule_name: TestLab automatic approval
+
 # Daily synchronisation time, in UTC (WSUS schedules in UTC).
 lab_wsus_sync_hour_utc: 2
 

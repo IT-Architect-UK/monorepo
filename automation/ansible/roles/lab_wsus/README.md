@@ -22,7 +22,7 @@ The WSUS server must be in the inventory group `lab_wsus`.
 - Once HTTPS is on, the WSUS web services refuse plain HTTP, so every task
   talks to WSUS by its certificate name over SSL (`lab_wsus_server_name`).
   Update files are still served on 8530, as WSUS is designed.
-- Only the approval rule whose name starts with the lab name is managed.
+- Only the approval rule named `lab_wsus_auto_approve_rule_name` is managed (WSUS accepts only plain names: letters and spaces).
   Approvals you make by hand are left alone.
 - Content cannot be moved by the role: if WSUS already keeps it elsewhere,
   the run stops and says so.

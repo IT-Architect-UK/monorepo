@@ -212,7 +212,7 @@
       Groups: "{{ lab_wsus_computer_groups }}"
       AutoApprove: "{{ lab_wsus_auto_approve_classifications }}"
       SyncHour: "{{ lab_wsus_sync_hour_utc | int }}"
-      RuleName: "{{ lab_name }}: {{ lab_wsus_auto_approve_classifications | join(', ') }}"
+      RuleName: "{{ lab_wsus_auto_approve_rule_name }}"
     script: |
       param([string[]] $Groups, [string[]] $AutoApprove, [int] $SyncHour, [string] $RuleName, [string] $WsusName, [int] $WsusPort)
       $ErrorActionPreference = 'Stop'
@@ -225,21 +225,26 @@
           $Ansible.Changed = $true
       }
 
-      # One approval rule owned by the lab: approve these classifications for
-      # every computer. Rules the lab did not create are left alone.
-      $prefix = $RuleName.Split(':')[0] + ':'
-      $rules = $wsus.GetInstallApprovalRules()
-      $rules | Where-Object { $_.Name.StartsWith($prefix) -and $_.Name -ne $RuleName } |
-          ForEach-Object { $wsus.DeleteInstallApprovalRule($_.Id); $Ansible.Changed = $true }
-      $rule = $rules | Where-Object Name -eq $RuleName
+      # One approval rule owned by the lab, found by its name (WSUS accepts
+      # only plain names): approve these classifications for every computer.
+      # Its classifications are brought into line on every run. Rules the lab
+      # did not create are left alone.
+      $rule = $wsus.GetInstallApprovalRules() | Where-Object Name -eq $RuleName
       if (-not $rule) {
           $rule = $wsus.CreateInstallApprovalRule($RuleName)
-          $classes = New-Object Microsoft.UpdateServices.Administration.UpdateClassificationCollection
-          $wsus.GetUpdateClassifications() | Where-Object Title -in $AutoApprove | ForEach-Object { [void] $classes.Add($_) }
-          $rule.SetUpdateClassifications($classes)
           $all = New-Object Microsoft.UpdateServices.Administration.ComputerTargetGroupCollection
           [void] $all.Add(($wsus.GetComputerTargetGroups() | Where-Object Name -eq 'All Computers'))
           $rule.SetComputerTargetGroups($all)
+          $Ansible.Changed = $true
+      }
+      $known = $wsus.GetUpdateClassifications()
+      $missing = $AutoApprove | Where-Object { $_ -notin $known.Title }
+      if ($missing) { throw "WSUS has no classification called: $($missing -join ', '). Check lab_wsus_auto_approve_classifications in lab.yml." }
+      $current = (@($rule.GetUpdateClassifications().Title) | Sort-Object) -join '|'
+      if ($Ansible.Changed -or $current -ne ((@($AutoApprove) | Sort-Object) -join '|') -or -not $rule.Enabled) {
+          $classes = New-Object Microsoft.UpdateServices.Administration.UpdateClassificationCollection
+          $known | Where-Object Title -in $AutoApprove | ForEach-Object { [void] $classes.Add($_) }
+          $rule.SetUpdateClassifications($classes)
           $rule.Enabled = $true
           $rule.Save()
           $Ansible.Changed = $true
@@ -302,11 +307,23 @@
       param([string[]] $Networks, [string[]] $Ports)
       $ErrorActionPreference = 'Stop'
       $name = 'Lab-WSUS-In'
+      # Windows reports networks as address/mask: write the wanted ones the same
+      # way, so an unchanged rule is recognised as unchanged.
+      function ConvertTo-MaskForm([string] $Network) {
+          if ($Network -notmatch '^([\d.]+)/(\d+)$') { return $Network }
+          $address = $Matches[1]
+          $bits = ('1' * [int] $Matches[2]).PadRight(32, '0')
+          $mask = (0..3 | ForEach-Object { [Convert]::ToByte($bits.Substring($_ * 8, 8), 2) }) -join '.'
+          "$address/$mask"
+      }
+      $wanted = ((@($Networks | ForEach-Object { ConvertTo-MaskForm $_ }) | Sort-Object) -join ',') + '|' +
+                ((@($Ports) | Sort-Object) -join ',')
       $rule = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
       $current = if ($rule) {
-          (@(($rule | Get-NetFirewallAddressFilter).RemoteAddress) -join ',') + '|' + (@(($rule | Get-NetFirewallPortFilter).LocalPort) -join ',')
+          ((@(($rule | Get-NetFirewallAddressFilter).RemoteAddress) | Sort-Object) -join ',') + '|' +
+          ((@(($rule | Get-NetFirewallPortFilter).LocalPort) | Sort-Object) -join ',')
       }
-      $Ansible.Changed = $current -ne (($Networks -join ',') + '|' + ($Ports -join ','))
+      $Ansible.Changed = $current -ne $wanted
       if ($Ansible.Changed) {
           if ($rule) { $rule | Remove-NetFirewallRule }
           New-NetFirewallRule -Name $name -DisplayName 'Lab: WSUS from the lab networks' -Direction Inbound `
