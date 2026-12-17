@@ -33,9 +33,8 @@
           # Not yet: fetch the CA from AD into the trusted roots and ask for
           # enrolment again (the CA may not have replicated here last time),
           # then fail this try so Ansible retries.
-          if (-not (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq $CaThumbprint)) {
-              gpupdate /target:computer /force | Out-Null
-          }
+          # (gpupdate also brings in the autoenrolment GPO.)
+          gpupdate /target:computer /force | Out-Null
           certutil -pulse | Out-Null
           throw 'No certificate from the lab CA yet: enrolment requested again.'
       }
@@ -52,7 +51,10 @@
           $null = $chain.Build($cert)
           $top = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.Thumbprint
           if ($top -ne $CaThumbprint) { throw "LDAPS certificate does not chain to the lab CA." }
-          "$($ssl.SslProtocol), certificate valid until $($cert.NotAfter.ToString('yyyy-MM-dd'))"
+          # Which template it came from (the template extension names it).
+          $template = $cert.Extensions | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.311.21.7' }
+          $from = if ($template) { ' from ' + ($template.Format($false) -replace '^Template=([^(]+)\(.*$', '$1').Trim() } else { '' }
+          "$($ssl.SslProtocol), certificate$from valid until $($cert.NotAfter.ToString('yyyy-MM-dd'))"
       }
       finally { $client.Dispose() }
   vars:

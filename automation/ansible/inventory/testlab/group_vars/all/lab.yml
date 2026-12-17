@@ -537,26 +537,87 @@ lab_pki_ca_key_length: 4096
 # Years the CA certificate is valid for.
 lab_pki_ca_validity_years: 10
 
-# Certificate template for web servers: the lab's own copy of the built-in
-# "Web Server" template (the built-in one is left as Windows made it). Created
-# and kept in step by the CA step; changing a value and re-running updates it.
-# Short name (no spaces) and the name shown in the consoles.
+# Certificate templates. Each is the lab's own version 2 copy of a built-in
+# template (the built-in ones stay as Windows made them), created by the CA
+# step and published on the CA. Changing a value and re-running updates the
+# template. Each entry:
+#   name / display_name    short name (no spaces) / name in the consoles
+#   source                 built-in template copied, by its display name
+#   validity_days          certificate lifetime
+#   renewal_days           how long before expiry it renews
+#   key_size               smallest RSA key accepted
+#   ekus                   what the certificate is for, as OIDs
+#   name_flags             how the subject is built (omit: as the source does)
+#   enrol / autoenrol      who may ask for one / gets one automatically
+#                          (autoenrolment also needs the GPO below)
+#   supersedes             built-in templates it replaces (by short name);
+#                          holders move to the lab template at renewal
+lab_pki_templates:
+  - name: "{{ lab_pki_web_template }}"
+    display_name: TestLab Web Server
+    source: Web Server
+    validity_days: 730
+    renewal_days: 42
+    key_size: 3072
+    ekus: [1.3.6.1.5.5.7.3.1]  # Server Authentication
+    # The server's names come in the request.
+    name_flags: [enrollee_supplies_subject]
+    enrol: ["{{ lab_pki_web_enroll_group }}"]
+    autoenrol: []
+    supersedes: []
+
+  - name: TestLabDomainController
+    display_name: TestLab Domain Controller
+    source: Kerberos Authentication
+    validity_days: 365
+    renewal_days: 42
+    key_size: 3072
+    # Client and Server Authentication, Smart Card Logon, KDC Authentication.
+    # Server Authentication is what LDAPS uses.
+    ekus: [1.3.6.1.5.5.7.3.2, 1.3.6.1.5.5.7.3.1, 1.3.6.1.4.1.311.20.2.2, 1.3.6.1.5.2.3.5]
+    enrol: [Domain Controllers, NT AUTHORITY\ENTERPRISE DOMAIN CONTROLLERS]
+    autoenrol: [Domain Controllers, NT AUTHORITY\ENTERPRISE DOMAIN CONTROLLERS]
+    supersedes: [DomainController, DomainControllerAuthentication, KerberosAuthentication]
+
+  - name: TestLabComputer
+    display_name: TestLab Computer
+    source: Computer
+    validity_days: 365
+    renewal_days: 42
+    key_size: 3072
+    ekus: [1.3.6.1.5.5.7.3.2, 1.3.6.1.5.5.7.3.1]  # Client and Server Authentication
+    enrol: [Domain Computers]
+    autoenrol: [Domain Computers]
+    supersedes: [Machine]
+
+  - name: TestLabUser
+    display_name: TestLab User
+    source: User
+    validity_days: 365
+    renewal_days: 42
+    key_size: 3072
+    # Client Authentication, Secure Email, Encrypting File System.
+    ekus: [1.3.6.1.5.5.7.3.2, 1.3.6.1.5.5.7.3.4, 1.3.6.1.4.1.311.10.3.4]
+    # Subject from the user's place in AD, sign-in name (UPN) in the
+    # alternative name; no email address needed, unlike the built-in one.
+    name_flags: [subject_require_directory_path, subject_alt_require_upn]
+    enrol: [Domain Users]
+    autoenrol: [Domain Users]
+    supersedes: [User]
+
+# The web servers' template, by short name (used when they ask for one).
 lab_pki_web_template: TestLabWebServer
-lab_pki_web_template_display_name: TestLab Web Server
 
-# Days a certificate is valid, and how many days before expiry it may renew.
-lab_pki_web_template_validity_days: 730
-lab_pki_web_template_renewal_days: 42
-
-# Smallest RSA key the CA accepts on this template.
-lab_pki_web_template_key_size: 3072
-
-# Group allowed to enrol (besides Domain and Enterprise Admins). Each Windows
-# web server adds its own computer account when it asks for a certificate.
+# Group allowed to enrol for it (besides Domain and Enterprise Admins). Each
+# Windows web server adds its own computer account when it asks.
 lab_pki_web_enroll_group: GG-PKI-Web-Servers
 
 # Where that group lives, under the domain.
 lab_pki_web_enroll_group_path: OU=Automation Groups,OU=Domain Groups
+
+# GPO that turns on autoenrolment (enrol, renew, replace superseded) for
+# computers and users, linked at the top of the domain.
+lab_pki_autoenrol_gpo_name: LAB - PKI Autoenrolment
 
 # Where the control node keeps the CA certificate (and trusts it from).
 lab_pki_root_anchor: /etc/pki/ca-trust/source/anchors/{{ lab_name }}-root-ca.crt

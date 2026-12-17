@@ -1,0 +1,43 @@
+---
+# =============================================================================
+# roles/lab_pki — autoenrol_gpo.yml: certificate autoenrolment (run on a DC)
+# =============================================================================
+# One GPO, lab_pki_autoenrol_gpo_name, linked at the top of the domain, that
+# turns on autoenrolment for computers and users: enrol, renew, and replace
+# certificates whose template is superseded. With it, every domain member,
+# domain controller and user gets the certificates its lab template allows
+# (lab_pki_templates). A value is only written when it differs, so a re-run
+# does not bump the GPO's version.
+# =============================================================================
+
+- name: Create and link {{ lab_pki_autoenrol_gpo_name }}
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ lab_pki_autoenrol_gpo_name }}"
+    script: |
+      param([string] $Name)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+
+      $gpo = Get-GPO -Name $Name -ErrorAction SilentlyContinue
+      if (-not $gpo) {
+          $gpo = New-GPO -Name $Name -Comment 'Certificate autoenrolment for computers and users. Managed by the lab automation.'
+          $Ansible.Changed = $true
+      }
+
+      # AEPolicy 7 = enabled, renew and replace superseded certificates, and
+      # update certificates that use templates.
+      foreach ($hive in 'HKLM', 'HKCU') {
+          $key = "$hive\Software\Policies\Microsoft\Cryptography\AutoEnrollment"
+          $current = Get-GPRegistryValue -Guid $gpo.Id -Key $key -ValueName AEPolicy -ErrorAction SilentlyContinue
+          if ("$($current.Value)" -ne '7') {
+              Set-GPRegistryValue -Guid $gpo.Id -Key $key -ValueName AEPolicy -Type DWord -Value 7 | Out-Null
+              $Ansible.Changed = $true
+          }
+      }
+
+      $domainDn = (Get-ADDomain).DistinguishedName
+      if ((Get-GPInheritance -Target $domainDn).GpoLinks.DisplayName -notcontains $Name) {
+          New-GPLink -Guid $gpo.Id -Target $domainDn -LinkEnabled Yes | Out-Null
+          $Ansible.Changed = $true
+      }

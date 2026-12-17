@@ -10,8 +10,8 @@
 #    (LDAP ones are added late in the run by ldap_publish.yml, so the CA
 #    never waits on AD replication while it starts); a weekly
 #    revocation list with no delta lists (simpler to serve)
-# 4. The lab's web server template (a copy of the built-in one), its
-#    enrolment group, and the template published on the CA
+# 4. The lab's certificate templates (copies of built-in ones, see
+#    lab_pki_templates), published on the CA, with who may (auto)enrol
 # 5. The CA certificate returned as lab_pki_root_pem
 #
 # Creating an enterprise CA writes to the forest's configuration in AD, which
@@ -135,25 +135,28 @@
           }
       }
 
-# The lab's own template, copied from the built-in "Web Server" one, so the
-# built-in templates stay as Windows made them. Version 2, so its settings can
-# be changed. Re-running applies any lab_pki_web_template_* change.
-- name: Create the {{ lab_pki_web_template_display_name }} certificate template
+# The lab's own templates (lab_pki_templates), each a version 2 copy of a
+# built-in one, so the built-in templates stay as Windows made them.
+# Re-running applies any change made in lab.yml.
+- name: Create the certificate templates
   microsoft.ad.cs_template:
-    name: "{{ lab_pki_web_template }}"
-    display_name: "{{ lab_pki_web_template_display_name }}"
-    source_template: Web Server
+    name: "{{ item.name }}"
+    display_name: "{{ item.display_name }}"
+    source_template: "{{ item.source }}"
     schema_version: 2
-    key_size: "{{ lab_pki_web_template_key_size | int }}"
+    key_size: "{{ item.key_size | int }}"
     key_usage: [digital_signature, key_encipherment]
-    extended_key_usages: [server_authentication]
-    # The server's names come in the request; the private key cannot be exported.
-    certificate_name_flag: [enrollee_supplies_subject]
+    extended_key_usages: "{{ item.ekus }}"
+    certificate_name_flag: "{{ item.name_flags | default(omit) }}"
+    # No template lets the private key be exported.
     private_key_flag: []
-    validity_period_days: "{{ lab_pki_web_template_validity_days | int }}"
-    renewal_period_days: "{{ lab_pki_web_template_renewal_days | int }}"
+    validity_period_days: "{{ item.validity_days | int }}"
+    renewal_period_days: "{{ item.renewal_days | int }}"
     publish_to_ca: ["{{ lab_pki_ca_common_name }}"]
     state: present
+  loop: "{{ lab_pki_templates }}"
+  loop_control:
+    label: "{{ item.display_name }}"
   # Templates live in the forest's configuration in AD (the double hop again).
   become: true
   become_method: ansible.builtin.runas
@@ -161,13 +164,13 @@
   vars:
     ansible_become_password: "{{ ansible_password }}"
 
-- name: Create the group allowed to enrol, {{ lab_pki_web_enroll_group }}
+- name: Create the group allowed to enrol for web server certificates, {{ lab_pki_web_enroll_group }}
   microsoft.ad.group:
     name: "{{ lab_pki_web_enroll_group }}"
     path: "{{ lab_pki_web_enroll_group_path }},{{ lab_domain.split('.') | map('regex_replace', '^', 'DC=') | join(',') }}"
     scope: global
     category: security
-    description: Windows servers allowed to enrol for {{ lab_pki_web_template_display_name }} certificates
+    description: Windows servers allowed to enrol for {{ lab_pki_web_template }} certificates
     state: present
   become: true
   become_method: ansible.builtin.runas
@@ -175,49 +178,78 @@
   vars:
     ansible_become_password: "{{ ansible_password }}"
 
-- name: Finish the template and let {{ lab_pki_web_enroll_group }} enrol
+- name: Finish the templates and set who may enrol
   ansible.windows.win_powershell:
     parameters:
-      Template: "{{ lab_pki_web_template }}"
-      Group: "{{ lab_pki_web_enroll_group }}"
+      Template: "{{ item.name }}"
+      Ekus: "{{ item.ekus }}"
+      Supersedes: "{{ item.supersedes }}"
+      Enrol: "{{ item.enrol }}"
+      Autoenrol: "{{ item.autoenrol }}"
+      Netbios: "{{ lab_netbios }}"
     script: |
-      param([string] $Template, [string] $Group)
+      param([string] $Template, [string[]] $Ekus, [string[]] $Supersedes,
+            [string[]] $Enrol, [string[]] $Autoenrol, [string] $Netbios)
       $ErrorActionPreference = 'Stop'
       $Ansible.Changed = $false
       Import-Module ActiveDirectory
       $dn = "CN=$Template,CN=Certificate Templates,CN=Public Key Services,CN=Services," +
             (Get-ADRootDSE).configurationNamingContext
-      $template = Get-ADObject -Identity $dn -Properties flags, 'msPKI-Certificate-Application-Policy'
+      $template = Get-ADObject -Identity $dn -Properties flags, 'msPKI-Enrollment-Flag',
+          'msPKI-Certificate-Application-Policy', 'msPKI-Supersede-Templates'
 
-      # Two settings the copy keeps from the built-in template that do not fit
-      # a version 2 copy: it is marked as a default template (0x10000) rather
-      # than a modified one (0x20000), and it has no application policy, which
-      # is where a version 2 template keeps its key usages (Server Authentication).
+      # What the template module leaves as the built-in source had it:
+      # - marked a default template (0x10000) rather than a modified one (0x20000)
+      # - key usages only in the old attribute; a version 2 template is read
+      #   from its application policy
+      # - no autoenrolment flag (0x20) and nothing superseded
+      function Join-Sorted($Values) { (@($Values | Where-Object { $_ }) | Sort-Object) -join ',' }
       $changes = @{}
       $flags = ([int] $template.flags -band (-bnot 0x10000)) -bor 0x20000
       if ($flags -ne [int] $template.flags) { $changes['flags'] = $flags }
-      $serverAuth = '1.3.6.1.5.5.7.3.1'
-      if ((@($template.'msPKI-Certificate-Application-Policy') -join ',') -ne $serverAuth) {
-          $changes['msPKI-Certificate-Application-Policy'] = [string[]] @($serverAuth)
+      $enrolFlag = [int] $template.'msPKI-Enrollment-Flag'
+      $enrolFlag = if ($Autoenrol) { $enrolFlag -bor 0x20 } else { $enrolFlag -band (-bnot 0x20) }
+      if ($enrolFlag -ne [int] $template.'msPKI-Enrollment-Flag') { $changes['msPKI-Enrollment-Flag'] = $enrolFlag }
+      if ((Join-Sorted $template.'msPKI-Certificate-Application-Policy') -ne (Join-Sorted $Ekus)) {
+          $changes['msPKI-Certificate-Application-Policy'] = [string[]] $Ekus
       }
-      if ($changes.Count) {
-          Set-ADObject -Identity $dn -Replace $changes
-          $Ansible.Changed = $true
+      $clear = @()
+      if ((Join-Sorted $template.'msPKI-Supersede-Templates') -ne (Join-Sorted $Supersedes)) {
+          if ($Supersedes) { $changes['msPKI-Supersede-Templates'] = [string[]] $Supersedes }
+          else { $clear += 'msPKI-Supersede-Templates' }
       }
+      if ($changes.Count) { Set-ADObject -Identity $dn -Replace $changes; $Ansible.Changed = $true }
+      if ($clear) { Set-ADObject -Identity $dn -Clear $clear; $Ansible.Changed = $true }
 
-      # Enroll (the "Certificate-Enrollment" extended right) for the group.
-      $enroll = [guid] '0e10c968-78fb-11d2-90d4-00c04f79dc55'
-      $sid = (Get-ADGroup -Identity $Group).SID
+      # Enroll and Autoenroll are extended rights on the template's object.
+      $rights = @{
+          Enroll     = [guid] '0e10c968-78fb-11d2-90d4-00c04f79dc55'
+          Autoenroll = [guid] 'a05b8cc2-17bc-4802-a710-e7c15ab866a2'
+      }
+      function Get-Sid([string] $Name) {
+          if ($Name -notmatch '\\') { $Name = "$Netbios\$Name" }
+          [System.Security.Principal.NTAccount]::new($Name).Translate([System.Security.Principal.SecurityIdentifier])
+      }
       $acl = Get-Acl -Path "AD:$dn"
-      $allowed = $acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) | Where-Object {
-          $_.IdentityReference -eq $sid -and $_.ObjectType -eq $enroll -and $_.AccessControlType -eq 'Allow'
+      $rules = @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))
+      $added = $false
+      foreach ($grant in @(@($Enrol | ForEach-Object { @{ Name = $_; Right = 'Enroll' } }) +
+                           @($Autoenrol | ForEach-Object { @{ Name = $_; Right = 'Autoenroll' } }))) {
+          $sid = Get-Sid $grant.Name
+          $guid = $rights[$grant.Right]
+          $has = $rules | Where-Object {
+              $_.IdentityReference -eq $sid -and $_.ObjectType -eq $guid -and $_.AccessControlType -eq 'Allow'
+          }
+          if (-not $has) {
+              $acl.AddAccessRule([System.DirectoryServices.ActiveDirectoryAccessRule]::new(
+                  $sid, [System.DirectoryServices.ActiveDirectoryRights]::ExtendedRight, 'Allow', $guid))
+              $added = $true
+          }
       }
-      if (-not $allowed) {
-          $acl.AddAccessRule([System.DirectoryServices.ActiveDirectoryAccessRule]::new(
-              $sid, [System.DirectoryServices.ActiveDirectoryRights]::ExtendedRight, 'Allow', $enroll))
-          Set-Acl -Path "AD:$dn" -AclObject $acl
-          $Ansible.Changed = $true
-      }
+      if ($added) { Set-Acl -Path "AD:$dn" -AclObject $acl; $Ansible.Changed = $true }
+  loop: "{{ lab_pki_templates }}"
+  loop_control:
+    label: "{{ item.display_name }}"
   become: true
   become_method: ansible.builtin.runas
   become_user: "{{ lab_netbios }}\\Administrator"

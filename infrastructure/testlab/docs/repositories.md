@@ -38,12 +38,21 @@ removes them.
   The run checks LDAPS on every DC with a certificate chain check.
 - The control node (AAP01) trusts the CA, so Ansible checks every lab HTTPS
   certificate. `testlab-destroy.yml` removes that trust again.
-- Web server certificates use the lab's own **TestLab Web Server** template, a
-  copy of the built-in Web Server template (which is left untouched): 2 years,
-  RSA 3072 or more, key not exportable, Server Authentication only, names
-  supplied in the request. Enrolment is allowed for `GG-PKI-Web-Servers`
-  (each Windows web server adds itself) and the domain admins. All settings
-  are `lab_pki_web_template_*` in `lab.yml`.
+- Certificates come from the lab's own templates, each a copy of a built-in
+  one (the built-ins are left untouched), all RSA 3072 or more with keys
+  that cannot be exported:
+
+  | Template | Copy of | For | Who gets one |
+  |----------|---------|-----|--------------|
+  | TestLab Web Server | Web Server | HTTPS (names in the request), 2 years | `GG-PKI-Web-Servers` (each Windows web server adds itself) and admins, on request |
+  | TestLab Domain Controller | Kerberos Authentication | Kerberos, LDAPS, smart card logon, 1 year | Domain controllers, automatically |
+  | TestLab Computer | Computer | Client and Server Authentication, 1 year | Every domain computer, automatically |
+  | TestLab User | User | Client Authentication, Secure Email, EFS, 1 year | Every domain user, automatically |
+
+  The last three replace (supersede) the built-in DC, Computer and User
+  templates. The GPO `LAB - PKI Autoenrolment`, linked at the top of the
+  domain, turns on autoenrolment. All of it is `lab_pki_templates` in
+  `lab.yml`.
 
 ### WSUS (WSUS01)
 
@@ -146,7 +155,7 @@ the folder; the result is also the `seed store` line of the summary.
 
 The first command removes only what this phase built: the CA01, WSUS01 and
 FILE01 VMs and their build discs; their computer accounts and DNS records;
-the TestLab Web Server template and `GG-PKI-Web-Servers`; the WSUS GPO; the CA's objects in AD and the certificates it issued to the
+the lab's certificate templates, `GG-PKI-Web-Servers`, the autoenrolment GPO and the user certificates the CA published in AD; the WSUS GPO; the CA's objects in AD and the certificates it issued to the
 DCs; and the control node's trust in the CA and FILE01's old SSH host key.
 DC01, DC02 and everything else stay. It asks you to type the lab domain
 first, and can be run again safely.

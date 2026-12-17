@@ -366,6 +366,15 @@
         name: lab_pki
         tasks_from: trust_linux
 
+- name: Turn on certificate autoenrolment
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Autoenrolment GPO for computers and users
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: autoenrol_gpo
+
 - name: Certificates and LDAPS on the domain controllers
   hosts: lab_domain_controllers
   gather_facts: false
