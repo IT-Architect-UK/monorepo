@@ -149,7 +149,9 @@ fi
 
 # ── 3. Publish ───────────────────────────────────────────────────────────────
 for folder in "${FOLDERS[@]}"; do mkdir -p "$STAGING/$folder"; done
-rsync -a --delete --exclude=/repository.txt "$STAGING/" "$DATA/"
+# rsync gives $DATA the mode of $STAGING (root only), which would lock out the
+# SFTPGo container. --chmod keeps everything world-readable and read-only.
+rsync -a --delete --chmod=D0755,F0644 --exclude=/repository.txt "$STAGING/" "$DATA/"
 
 files="$(find "$DATA" -type f ! -name repository.txt | wc -l)"
 bytes="$(du -sb --exclude=repository.txt "$DATA" | cut -f1)"
