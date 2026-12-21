@@ -156,12 +156,20 @@ rsync -a --delete --chmod=D0755,F0644 --exclude=/repository.txt "$STAGING/" "$DA
 files="$(find "$DATA" -type f ! -name repository.txt | wc -l)"
 bytes="$(du -sb --exclude=repository.txt "$DATA" | cut -f1)"
 # A small file builds can always fetch to test the repository end to end.
-cat > "$DATA/repository.txt" <<TXT
+# It changes only when the content does (no timestamp: the status file has
+# that), so a test can compare its SHA-256 while the timer keeps syncing.
+test_file="$(mktemp "$DATA/.repository.txt.XXXXXX")"
+cat > "$test_file" <<TXT
 Binary repository {{ lab_binary_repo_fqdn }}
 Content from: $SEED_PROTOCOL://$SEED_HOST:$SEED_PORT$SEED_ROOT
-Last checked copy: $started
 Files: $files
+Bytes: $bytes
 TXT
-chmod 0644 "$DATA/repository.txt"
+chmod 0644 "$test_file"
+if cmp -s "$test_file" "$DATA/repository.txt"; then
+  rm -f "$test_file"
+else
+  mv -f "$test_file" "$DATA/repository.txt"
+fi
 status ok "copied and checked $files file(s)" "$files" "$bytes"
 echo "OK: $files file(s), $bytes bytes."
