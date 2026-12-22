@@ -156,14 +156,14 @@ rsync -a --delete --chmod=D0755,F0644 --exclude=/repository.txt "$STAGING/" "$DA
 files="$(find "$DATA" -type f ! -name repository.txt | wc -l)"
 bytes="$(du -sb --exclude=repository.txt "$DATA" | cut -f1)"
 # A small file builds can always fetch to test the repository end to end.
-# It changes only when the content does (no timestamp: the status file has
-# that), so a test can compare its SHA-256 while the timer keeps syncing.
+# It changes only when the file count does: no timestamp (the status file has
+# that) and no byte count, which on XFS includes folder sizes that change when
+# this very file is added. So its SHA-256 holds while the timer keeps syncing.
 test_file="$(mktemp "$DATA/.repository.txt.XXXXXX")"
 cat > "$test_file" <<TXT
 Binary repository {{ lab_binary_repo_fqdn }}
 Content from: $SEED_PROTOCOL://$SEED_HOST:$SEED_PORT$SEED_ROOT
 Files: $files
-Bytes: $bytes
 TXT
 chmod 0644 "$test_file"
 if cmp -s "$test_file" "$DATA/repository.txt"; then

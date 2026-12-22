@@ -442,6 +442,15 @@
   hosts: lab_wsus
   gather_facts: false
   tasks:
+    # Read just before the download, so a seed sync earlier in the run
+    # cannot make the comparison stale.
+    - name: Read the test file's SHA-256 on the binary repository server
+      ansible.builtin.stat:
+        path: "{{ lab_binary_repo_data_dir }}/repository.txt"
+        checksum_algorithm: sha256
+      delegate_to: "{{ groups['lab_binary_repository'][0] }}"
+      register: lab_repositories_windows_expected
+
     - name: Download the test file as svc-ansible (certificate checked)
       ansible.windows.win_powershell:
         parameters:
@@ -481,8 +490,14 @@
     lab_repositories_file_host: "{{ groups['lab_binary_repository'][0] }}"
     lab_repositories_wsus_host: "{{ groups['lab_wsus'][0] }}"
     lab_repositories_ca_host: "{{ groups['lab_certificate_authority'][0] }}"
-    lab_repositories_expected_sha: "{{ hostvars[lab_repositories_file_host].lab_binary_repo_test_sha | default('none') }}"
   tasks:
+    - name: Read the test file's SHA-256 on the binary repository server
+      ansible.builtin.stat:
+        path: "{{ lab_binary_repo_data_dir }}/repository.txt"
+        checksum_algorithm: sha256
+      delegate_to: "{{ lab_repositories_file_host }}"
+      register: lab_repositories_aap_expected
+
     - name: Download the test file as svc-ansible (certificate checked)
       ansible.builtin.uri:
         url: "{{ lab_binary_repo_url }}/repository.txt"
@@ -554,12 +569,16 @@
         lab_repositories_results: "{{ lab_repositories_results + lab_repositories_file_results }}"
       vars:
         lab_repositories_seed: "{{ hostvars[lab_repositories_file_host].lab_binary_repo_seed_result | default({}) }}"
+        # Each download is compared with the hash read on FILE01 just before it.
+        lab_repositories_aap_want: "{{ lab_repositories_aap_expected.stat.checksum | default('missing') }}"
+        lab_repositories_aap_got: "{{ lab_repositories_download.content | default('') | hash('sha256') }}"
         lab_repositories_aap_ok: >-
-          {{ lab_repositories_download.status | default(0) == 200
-             and (lab_repositories_download.content | default('') | hash('sha256')) == lab_repositories_expected_sha }}
+          {{ lab_repositories_download.status | default(0) == 200 and lab_repositories_aap_got == lab_repositories_aap_want }}
         lab_repositories_win: "{{ hostvars[lab_repositories_wsus_host].lab_repositories_windows_download | default({}) }}"
-        lab_repositories_win_ok: >-
-          {{ lab_repositories_win is succeeded and (lab_repositories_win.output | default(['']))[0] == lab_repositories_expected_sha }}
+        lab_repositories_win_want: >-
+          {{ hostvars[lab_repositories_wsus_host].lab_repositories_windows_expected.stat.checksum | default('missing') }}
+        lab_repositories_win_got: "{{ (lab_repositories_win.output | default([''])) | select | list | last | default('') }}"
+        lab_repositories_win_ok: "{{ lab_repositories_win is succeeded and lab_repositories_win_got == lab_repositories_win_want }}"
         lab_repositories_closed_count: "{{ lab_repositories_closed.results | rejectattr('rc', 'equalto', 0) | list | length }}"
         lab_repositories_file_results:
           - server: "{{ lab_repositories_file_host }}"
@@ -576,13 +595,18 @@
             detail: >-
               {{ 'HTTPS, certificate trusted, SHA-256 matches' if lab_repositories_aap_ok | bool
                  else 'HTTP ' ~ (lab_repositories_download.status | default('no answer')) ~ ' '
-                      ~ (lab_repositories_download.msg | default('') | truncate(120)) }}
+                      ~ (lab_repositories_download.msg | default('') | truncate(60))
+                      ~ ', SHA-256 expected ' ~ lab_repositories_aap_want[:12]
+                      ~ ' got ' ~ lab_repositories_aap_got[:12] }}
           - server: "{{ lab_repositories_file_host }}"
             check: download from WSUS01
             ok: "{{ lab_repositories_win_ok }}"
+            # The error text never holds the password (it is a script parameter).
             detail: >-
               {{ 'Windows trusts the certificate, SHA-256 matches' if lab_repositories_win_ok | bool
-                 else 'failed: re-run with -e lab_repositories_debug=true to see why' }}
+                 else ('SHA-256 expected ' ~ lab_repositories_win_want[:12] ~ ' got ' ~ lab_repositories_win_got[:12])
+                      if lab_repositories_win is succeeded
+                 else 'failed: ' ~ (lab_repositories_win.msg | default('did not run') | truncate(100)) }}
           - server: "{{ lab_repositories_file_host }}"
             check: no password
             ok: "{{ lab_repositories_anonymous.status | default(0) == 401 }}"

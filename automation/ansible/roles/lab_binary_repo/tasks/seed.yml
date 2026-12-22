@@ -122,14 +122,3 @@
       {{ (lab_binary_repo_seed_status_file.content | b64decode | from_json)
          if lab_binary_repo_seed_status_file.content is defined
          else {'result': 'failed', 'message': 'the sync did not run: journalctl -u testlab-seed-sync', 'files': '0'} }}
-
-# The phase's tests download this file and compare its SHA-256 with this one.
-- name: Read the checksum of the test file
-  ansible.builtin.stat:
-    path: "{{ lab_binary_repo_data_dir }}/repository.txt"
-    checksum_algorithm: sha256
-  register: lab_binary_repo_test_file
-
-- name: Keep it for the tests
-  ansible.builtin.set_fact:
-    lab_binary_repo_test_sha: "{{ lab_binary_repo_test_file.stat.checksum | default('missing') }}"
