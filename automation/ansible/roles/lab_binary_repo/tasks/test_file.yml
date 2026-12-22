@@ -1,0 +1,18 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — test_file.yml: the hash the download tests expect
+# =============================================================================
+# Reads the SHA-256 of repository.txt, the small file the seed sync keeps in
+# the served folder, into lab_binary_repo_test_sha. The repositories phase
+# runs this right before its download tests.
+# =============================================================================
+
+- name: Read the checksum of the test file
+  ansible.builtin.stat:
+    path: "{{ lab_binary_repo_data_dir }}/repository.txt"
+    checksum_algorithm: sha256
+  register: lab_binary_repo_test_file
+
+- name: Keep it for the tests
+  ansible.builtin.set_fact:
+    lab_binary_repo_test_sha: "{{ lab_binary_repo_test_file.stat.checksum | default('missing') }}"
