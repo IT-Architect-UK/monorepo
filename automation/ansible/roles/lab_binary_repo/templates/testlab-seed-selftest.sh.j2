@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# =============================================================================
+# testlab-seed-selftest — prove a file from the seed store reaches builds
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo). Run twice
+# by every run of the repositories phase, around its download tests:
+#
+#   testlab-seed-selftest start
+#       Removes anything an earlier, interrupted test left behind. Then, when
+#       the seed account may write (sftp or smb), puts a small test file at
+#       <seed root>/{{ lab_binary_repo_selftest_path }}, adds its line to {{ lab_seed_manifest }}
+#       and syncs. When it may not (or over https), it picks the smallest file
+#       the manifest already lists instead. Prints one line of JSON:
+#       {"mode": "written|existing|none", "path": ..., "sha256": ..., "message": ...}
+#
+#   testlab-seed-selftest cleanup
+#       Removes only what start added: the test file, its folder when empty,
+#       and its manifest line (restoring the manifest byte for byte when
+#       nobody else changed it meanwhile). Then syncs again.
+#
+# The seed store is the master copy: nothing else on it is ever changed.
+# The hourly sync is paused from start to cleanup, so it never sees a
+# half-made change.
+# =============================================================================
+set -euo pipefail
+
+# shellcheck disable=SC1091  # written by Ansible, root only
+source {{ lab_binary_repo_seed_env }}
+DATA={{ lab_binary_repo_data_dir }}
+STATUS={{ lab_binary_repo_seed_status }}
+KNOWN_HOSTS={{ lab_binary_repo_seed_known_hosts }}
+STATE=/var/lib/testlab-seed-sync
+TEST_REL={{ lab_binary_repo_selftest_path }}
+TEST_DIR="${TEST_REL%/*}"
+# The manifest as it was before start, as start wrote it, and a mark when
+# start created it because the seed store had none.
+ORIGINAL="$STATE/selftest-manifest.original"
+WRITTEN="$STATE/selftest-manifest.written"
+CREATED="$STATE/selftest-manifest.created"
+
+mkdir -p "$STATE"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+json() {
+  python3 -c 'import json, sys; print(json.dumps(dict(zip(["mode", "path", "sha256", "message"], sys.argv[1:]))))' "$@"
+}
+
+# ── The seed store: one small command at a time ─────────────────────────────
+# Same sign-in as testlab-seed-sync. Each function returns non-zero on failure.
+lftp_do() {
+  local ssh="ssh -a -x -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN_HOSTS"
+  local login="-u '$SEED_USER'"
+  if [[ "$SEED_AUTH" == ssh_key ]]; then
+    ssh+=" -o BatchMode=yes -o IdentitiesOnly=yes -i $SEED_KEY_FILE"
+    login="-u '$SEED_USER,'"
+  else
+    ssh+=" -o BatchMode=no"
+    login="--env-password $login"
+    export LFTP_PASSWORD="$SEED_PASSWORD"
+  fi
+  lftp -c "
+    set net:max-retries 2; set net:timeout 30; set xfer:log false; set cmd:fail-exit yes
+    set sftp:connect-program '$ssh'
+    open $login -p '$SEED_PORT' 'sftp://$SEED_HOST'
+    cd '$SEED_ROOT'
+    $1
+  "
+}
+
+smb_do() {
+  local path="${SEED_ROOT#/}" share folder out
+  share="${path%%/*}"
+  folder=""; [[ "$path" == */* ]] && folder="${path#*/}"
+  {
+    echo "username = $SEED_USER"
+    echo "password = $SEED_PASSWORD"
+    [[ -z "$SEED_DOMAIN" ]] || echo "domain = $SEED_DOMAIN"
+  } > "$work/smb.auth"
+  chmod 0600 "$work/smb.auth"
+  local args=("//$SEED_HOST/$share" -p "$SEED_PORT" -A "$work/smb.auth" -m SMB3)
+  [[ -z "$folder" ]] || args+=(-D "$folder")
+  # smbclient can exit 0 after a failed command, so look for NT_STATUS too.
+  out="$(smbclient "${args[@]}" -c "$1" 2>&1)" || { echo "$out" >&2; return 1; }
+  if grep -q NT_STATUS_ <<<"$out"; then echo "$out" >&2; return 1; fi
+}
+
+# get <remote> <local>, put <local> <remote>, rm <remote>, mkdir and rmdir <remote>
+seed() {
+  local op="$1"; shift
+  case "$SEED_PROTOCOL:$op" in
+    sftp:get)   rm -f "$2"; lftp_do "get '$1' -o '$2'" ;;
+    sftp:put)   lftp_do "put '$1' -o '$2'" ;;
+    sftp:rm)    lftp_do "rm '$1'" ;;
+    sftp:mkdir) lftp_do "mkdir -f '$1'" ;;
+    sftp:rmdir) lftp_do "rmdir '$1'" ;;
+    smb:get)    rm -f "$2"; smb_do "get \"$1\" \"$2\"" ;;
+    smb:put)    smb_do "put \"$1\" \"$2\"" ;;
+    smb:rm)     smb_do "del \"$1\"" ;;
+    smb:mkdir)  smb_do "mkdir \"$1\"" ;;
+    smb:rmdir)  smb_do "rmdir \"$1\"" ;;
+    *) return 1 ;;
+  esac
+}
+
+# The hourly sync must not run between our steps.
+pause_timer() {
+  systemctl stop testlab-seed-sync.timer
+  while [[ "$(systemctl show -p ActiveState --value testlab-seed-sync.service)" == activating ]]; do sleep 2; done
+}
+
+sync_now() {
+  systemctl start testlab-seed-sync.service >&2 || true
+  python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); print(s["result"], s["message"])' "$STATUS"
+}
+
+# Lines that are ours: "<hash>  <TEST_REL>", any line ending, "*" or "./" forms.
+OUR_LINE="^[0-9a-fA-F]{64} [ *](\./)?${TEST_REL//./\\.}"$'\r'"?$"
+
+# Undo whatever start added. Quiet when there is nothing to undo.
+remove_test() {
+  local manifest="$work/manifest" cleaned="$work/manifest.cleaned"
+  if seed get "$SEED_MANIFEST" "$manifest" 2>/dev/null && grep -qE "$OUR_LINE" "$manifest"; then
+    if [[ -f "$CREATED" ]] && ! grep -q '[^[:space:]]' < <(grep -vE "$OUR_LINE" "$manifest"); then
+      # Start made the manifest and only our line is in it: take it away again.
+      seed rm "$SEED_MANIFEST" || return 1
+    elif [[ -f "$ORIGINAL" && -f "$WRITTEN" ]] && cmp -s "$manifest" "$WRITTEN"; then
+      # Nobody changed it since start: put back the original, byte for byte.
+      seed put "$ORIGINAL" "$SEED_MANIFEST" || return 1
+    else
+      # Changed meanwhile, or left by a run that died: drop our line only.
+      grep -vE "$OUR_LINE" "$manifest" > "$cleaned" || true
+      seed put "$cleaned" "$SEED_MANIFEST" || return 1
+    fi
+  fi
+  seed rm "$TEST_REL" 2>/dev/null || true
+  # Only when empty: a folder someone else uses keeps its files.
+  seed rmdir "$TEST_DIR" 2>/dev/null || true
+  rm -f "$ORIGINAL" "$WRITTEN" "$CREATED"
+}
+
+# Smallest file the published manifest lists, as "<sha256> <path>".
+smallest_existing() {
+  [[ -f "$DATA/$SEED_MANIFEST" ]] || return 0
+  cd "$DATA"
+  grep -vE "$OUR_LINE" "$SEED_MANIFEST" | tr -d '\r' \
+    | sed -E -n 's/^([0-9a-fA-F]{64}) [ *](\.\/)?(.+)$/\1 \3/p' \
+    | while read -r hash path; do
+        [[ -f "$path" ]] && printf '%s %s %s\n' "$(stat -c %s "$path")" "${hash,,}" "$path"
+      done \
+    | sort -n | head -n 1 | cut -d' ' -f2- || true
+}
+
+use_existing() {
+  local pick
+  sync_now > /dev/null     # pick from a current copy
+  pick="$(smallest_existing)"
+  if [[ -z "$pick" ]]; then
+    json none "" "" "$1; the seed store is empty, so nothing to download"
+  else
+    json existing "${pick#* }" "${pick%% *}" "$1; used a file already there"
+  fi
+}
+
+case "${1:-}" in
+  start)
+    pause_timer
+    if [[ "$SEED_PROTOCOL" == https ]]; then
+      use_existing "https is read only"; exit 0
+    fi
+    remove_test >&2 || true
+    printf 'TestLab seed self-test, %s\n' "$(date --iso-8601=seconds)" > "$work/test"
+    sha="$(sha256sum "$work/test" | cut -d' ' -f1)"
+    seed mkdir "$TEST_DIR" >&2 2>/dev/null || true
+    if ! seed put "$work/test" "$TEST_REL" >&2 2>"$work/err"; then
+      seed rmdir "$TEST_DIR" 2>/dev/null || true
+      use_existing "$SEED_USER may not write to the seed store"; exit 0
+    fi
+    # Remember the manifest exactly as it was, then add our line.
+    if seed get "$SEED_MANIFEST" "$ORIGINAL" 2>/dev/null; then
+      cp "$ORIGINAL" "$work/manifest"
+      [[ ! -s "$work/manifest" || "$(tail -c 1 "$work/manifest" | od -An -c | tr -d ' ')" == '\n' ]] \
+        || echo >> "$work/manifest"
+    else
+      : > "$ORIGINAL"; : > "$work/manifest"; touch "$CREATED"
+    fi
+    printf '%s  %s\n' "$sha" "$TEST_REL" >> "$work/manifest"
+    cp "$work/manifest" "$WRITTEN"
+    if ! seed put "$work/manifest" "$SEED_MANIFEST" >&2; then
+      remove_test >&2 || true
+      use_existing "could not update $SEED_MANIFEST"; exit 0
+    fi
+    read -r result message < <(sync_now)
+    json written "$TEST_REL" "$sha" "wrote a test file; sync: $result, $message"
+    ;;
+  cleanup)
+    if [[ "$SEED_PROTOCOL" == https ]] || remove_test; then
+      read -r result message < <(sync_now)
+      systemctl start testlab-seed-sync.timer
+      echo "seed store clean; sync: $result, $message"
+    else
+      systemctl start testlab-seed-sync.timer
+      echo "FAILED: could not remove the test file or its manifest line" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "Usage: $(basename "$0") start | cleanup" >&2
+    exit 2
+    ;;
+esac

@@ -36,6 +36,10 @@ lab_binary_repo_seed_known_hosts: /etc/testlab/seed-known-hosts
 # Result of the last pull, as JSON, for the run summary.
 lab_binary_repo_seed_status: "{{ lab_binary_repo_root }}/seed-sync-status.json"
 
+# Where the self-test puts its file on the seed store (relative to its root),
+# when the seed account may write there. Removed again after every test.
+lab_binary_repo_selftest_path: _testlab-selftest/seed-test.txt
+
 # Port SFTPGo's WebDAV server listens on. The firewall forwards 443 to it, so
 # the container never needs to bind a privileged port.
 lab_binary_repo_webdav_port: 10443

@@ -104,7 +104,7 @@ so to change a file, change it on the NAS and update the manifest.
 `repo-admin` is a local break-glass account for the admin pages only.
 
 **Seed sync.** `testlab-seed-sync.timer` pulls the seed store every 60 minutes
-(`lab_binary_repo_sync_minutes`) with the read-only seed account, over SFTP,
+(`lab_binary_repo_sync_minutes`) with the seed account, over SFTP,
 SMB or HTTPS (`lab_seed_protocol`, see
 [source-files.md](source-files.md#2-the-seed-store)):
 
@@ -119,13 +119,28 @@ Logs: `journalctl -u testlab-seed-sync`. Last result:
 `/srv/repo/seed-sync-status.json`. To pull now:
 `sudo systemctl start testlab-seed-sync`.
 
+**Seed self-test.** Every run proves a file from the NAS reaches builds
+intact (the `seed file test` line of the summary), with
+`testlab-seed-selftest` on FILE01:
+
+- if the seed account may write (SFTP or SMB), it puts
+  `_testlab-selftest/seed-test.txt` on the share, adds its line to
+  `checksums.sha256` and syncs; the control node downloads it from FILE01 and
+  checks the hash. Afterwards, even after a failed download, it removes only
+  that file, the folder when empty, and that one line (the manifest is put
+  back byte for byte if nobody changed it meanwhile). The hourly sync is
+  paused meanwhile. A run that dies midway is tidied up by the next run.
+- if it may not, it downloads the smallest file the manifest already lists;
+  with an empty share there is nothing to download, which still passes.
+
 ## Before the first run
 
 Only you can do these. `lab.sh` asks for the three secret IDs and the NAS
 name if `local.yml` does not have them yet.
 
-1. **Seed store**: the `testlab-seed` folder and the read-only account
-   `svc-testlab-seed`, allowed to use the chosen protocol (SFTP by default):
+1. **Seed store**: the `testlab-seed` folder and the account
+   `svc-testlab-seed` (read only is enough; with write access the run also
+   writes and removes a test file, see the seed self-test above), allowed to use the chosen protocol (SFTP by default):
    [source-files.md](source-files.md#access). An empty folder is fine; the
    repository simply starts empty.
 2. **Bitwarden** (project `testlab`): one secret per account, named exactly

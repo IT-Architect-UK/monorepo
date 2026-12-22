@@ -144,7 +144,7 @@ infrastructure/testlab/scripts/new-seed-manifest.sh /mnt/testlab-seed
 | Who | Access | Why |
 |-----|--------|-----|
 | You (or a lab admins group) | Read/write | To add and replace files |
-| `svc-testlab-seed` | **Read only**, one protocol only | Used by the binary repository to pull files in |
+| `svc-testlab-seed` | **Read only** is enough, one protocol only | Used by the binary repository to pull files in. With write access, each run also writes and removes one test file ([repositories.md](repositories.md)) |
 | Everyone else | None | |
 
 On a Synology NAS with SFTP (the default), for example:

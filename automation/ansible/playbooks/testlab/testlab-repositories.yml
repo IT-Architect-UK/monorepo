@@ -505,6 +505,41 @@
       failed_when: false
       no_log: true
 
+    # The file the seed self-test wrote to the share, or one already there.
+    - name: Download a file from the seed store, checked against its manifest hash
+      ansible.builtin.get_url:
+        url: "{{ lab_binary_repo_url }}/{{ lab_repositories_sample.path | urlencode }}"
+        url_username: "{{ lab_binary_repo_username }}"
+        url_password: "{{ lab_binary_repo_password }}"
+        force_basic_auth: true
+        validate_certs: true
+        dest: "{{ lab_log_dir }}/repositories-seed-sample.tmp"
+        checksum: "sha256:{{ lab_repositories_sample.sha256 }}"
+        mode: "0600"
+        force: true
+      vars:
+        lab_repositories_sample: "{{ hostvars[lab_repositories_file_host].lab_binary_repo_seed_sample | default({}) }}"
+      when: lab_repositories_sample.path | default('') | length > 0
+      register: lab_repositories_seed_download
+      # A wrong hash fails the task; the summary reports it.
+      ignore_errors: true
+      no_log: true
+
+    - name: Remove the downloaded copy
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}/repositories-seed-sample.tmp"
+        state: absent
+
+    # Runs whatever the download did, so the share never keeps the test file.
+    - name: Remove the self-test file from the seed store again
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/testlab-seed-selftest cleanup
+      delegate_to: "{{ lab_repositories_file_host }}"
+      become: true
+      register: lab_repositories_selftest_cleanup
+      changed_when: (hostvars[lab_repositories_file_host].lab_binary_repo_seed_sample | default({})).mode | default('') == 'written'
+      failed_when: false
+
     - name: Try the same without a password
       ansible.builtin.uri:
         url: "{{ lab_binary_repo_url }}/repository.txt"
@@ -573,6 +608,17 @@
         lab_repositories_win_want: "{{ lab_repositories_aap_want }}"
         lab_repositories_win_got: "{{ (lab_repositories_win.output | default([''])) | select | list | last | default('') }}"
         lab_repositories_win_ok: "{{ lab_repositories_win is succeeded and lab_repositories_win_got == lab_repositories_win_want }}"
+        lab_repositories_sample: "{{ hostvars[lab_repositories_file_host].lab_binary_repo_seed_sample | default({}) }}"
+        lab_repositories_seed_mode: "{{ lab_repositories_sample.mode | default('failed') }}"
+        lab_repositories_seed_fetched: >-
+          {{ lab_repositories_seed_download is not skipped and lab_repositories_seed_download is succeeded
+             and lab_repositories_seed_download.status_code | default(0) == 200 }}
+        lab_repositories_cleanup_ok: "{{ lab_repositories_selftest_cleanup.rc | default(1) == 0 }}"
+        # An empty seed store the account may not write to is allowed: nothing to fetch.
+        lab_repositories_seed_ok: >-
+          {{ lab_repositories_seed_mode == 'none'
+             or (lab_repositories_seed_mode == 'existing' and lab_repositories_seed_fetched | bool)
+             or (lab_repositories_seed_mode == 'written' and lab_repositories_seed_fetched | bool and lab_repositories_cleanup_ok | bool) }}
         lab_repositories_closed_count: "{{ lab_repositories_closed.results | rejectattr('rc', 'equalto', 0) | list | length }}"
         lab_repositories_file_results:
           - server: "{{ lab_repositories_file_host }}"
@@ -592,6 +638,23 @@
                       ~ (lab_repositories_download.msg | default('') | truncate(60))
                       ~ ', SHA-256 expected ' ~ lab_repositories_aap_want[:12]
                       ~ ' got ' ~ lab_repositories_aap_got[:12] }}
+          - server: "{{ lab_repositories_file_host }}"
+            check: seed file test
+            ok: "{{ lab_repositories_seed_ok }}"
+            detail: >-
+              {{ 'self-test did not run: ' ~ (lab_repositories_sample.message | default('') | truncate(80))
+                   if lab_repositories_seed_mode == 'failed'
+                 else lab_repositories_sample.message if lab_repositories_seed_mode == 'none'
+                 else lab_repositories_sample.path ~ ': '
+                      ~ ('SHA-256 does not match the manifest' if 'checksum' in lab_repositories_seed_download.msg | default('')
+                         else lab_repositories_seed_download.msg | default('did not run') | truncate(80))
+                   if not lab_repositories_seed_fetched | bool
+                 else 'wrote ' ~ lab_repositories_sample.path ~ ' to the share, downloaded it with a matching SHA-256, '
+                      ~ ('removed it again' if lab_repositories_cleanup_ok | bool
+                         else 'but could not remove it: ' ~ (lab_repositories_selftest_cleanup.stderr | default('') | truncate(80)))
+                   if lab_repositories_seed_mode == 'written'
+                 else lab_repositories_sample.path ~ ', SHA-256 matches the manifest ('
+                      ~ (lab_repositories_sample.message | default('')) ~ ')' }}
           - server: "{{ lab_repositories_file_host }}"
             check: download from WSUS01
             ok: "{{ lab_repositories_win_ok }}"

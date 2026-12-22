@@ -75,13 +75,14 @@
   when: lab_seed_protocol == 'sftp' and lab_binary_repo_known.rc != 0
   changed_when: true
 
-- name: Install the sync script
+- name: Install the sync and self-test scripts
   ansible.builtin.template:
-    src: testlab-seed-sync.sh.j2
-    dest: /usr/local/sbin/testlab-seed-sync
+    src: "{{ item }}.sh.j2"
+    dest: "/usr/local/sbin/{{ item }}"
     owner: root
     group: root
     mode: "0750"
+  loop: [testlab-seed-sync, testlab-seed-selftest]
 
 - name: Install the sync service and timer
   ansible.builtin.template:

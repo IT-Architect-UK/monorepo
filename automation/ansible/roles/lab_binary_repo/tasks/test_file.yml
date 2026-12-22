@@ -1,11 +1,32 @@
 ---
 # =============================================================================
-# roles/lab_binary_repo — test_file.yml: the hash the download tests expect
+# roles/lab_binary_repo — test_file.yml: what the download tests expect
 # =============================================================================
-# Reads the SHA-256 of repository.txt, the small file the seed sync keeps in
-# the served folder, into lab_binary_repo_test_sha. The repositories phase
-# runs this right before its download tests.
+# Run by the repositories phase right before its download tests:
+#
+#   1. testlab-seed-selftest start: puts a test file on the seed store and
+#      syncs it (when the seed account may write), or picks the smallest file
+#      already there. Leaves { mode, path, sha256, message } in
+#      lab_binary_repo_seed_sample. testlab-seed-selftest cleanup, run after
+#      the tests, removes the test file again.
+#   2. the SHA-256 of repository.txt, which the seed sync writes itself, in
+#      lab_binary_repo_test_sha
 # =============================================================================
+
+- name: Start the seed self-test
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/testlab-seed-selftest start
+  register: lab_binary_repo_selftest
+  changed_when: lab_binary_repo_selftest.rc == 0 and (lab_binary_repo_selftest.stdout_lines | last | from_json).mode == 'written'
+  failed_when: false
+
+- name: Keep the seed sample for the tests
+  ansible.builtin.set_fact:
+    lab_binary_repo_seed_sample: >-
+      {{ (lab_binary_repo_selftest.stdout_lines | last | from_json)
+         if lab_binary_repo_selftest.rc == 0 and lab_binary_repo_selftest.stdout_lines | length > 0
+         else {'mode': 'failed', 'path': '', 'sha256': '',
+               'message': (lab_binary_repo_selftest.stderr_lines | default(['did not run']) | last | default('did not run'))} }}
 
 - name: Read the checksum of the test file
   ansible.builtin.stat:
