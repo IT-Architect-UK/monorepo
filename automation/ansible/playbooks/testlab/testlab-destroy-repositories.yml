@@ -135,6 +135,7 @@
         path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/known_hosts"
       register: lab_teardown_known_hosts
 
+    # By address, short name and full name: any of them may have been used.
     - name: Forget the old SSH host keys of the rebuilt Linux servers
       ansible.builtin.known_hosts:
         name: "{{ item }}"
@@ -142,7 +143,9 @@
       when: lab_teardown_known_hosts.stat.exists
       loop: >-
         {{ lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='ip_address') | list
-           + lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='hostname') | map('lower') | list }}
+           + lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='hostname') | map('lower') | list
+           + lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='hostname') | map('lower')
+             | map('regex_replace', '$', '.' ~ lab_domain) | list }}
 
     # ── Connections to the DCs for the directory clean-up ───────────────────
     - name: Add the domain controllers
