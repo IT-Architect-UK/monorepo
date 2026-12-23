@@ -49,9 +49,9 @@
   register: lab_binary_repo_pull
   # podman prints the image ID; compare it with what was there before.
   changed_when: false
-  retries: 3
-  delay: 10
   until: lab_binary_repo_pull is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: Apply any change now
   ansible.builtin.meta: flush_handlers

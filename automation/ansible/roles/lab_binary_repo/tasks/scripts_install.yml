@@ -12,6 +12,10 @@
   ansible.builtin.dnf:
     name: git-core
     state: present
+  register: lab_binary_repo_git
+  until: lab_binary_repo_git is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: List the team repositories
   ansible.builtin.include_role:

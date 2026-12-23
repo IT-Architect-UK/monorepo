@@ -25,10 +25,18 @@
         dest: "/root/{{ lab_gitlab_package }}-repository.sh"
         mode: "0700"
         force: true
+      register: lab_gitlab_repo_script
+      until: lab_gitlab_repo_script is succeeded
+      retries: "{{ lab_download_retries }}"
+      delay: "{{ lab_download_retry_seconds }}"
 
     - name: Run it
       ansible.builtin.command:
         cmd: "bash /root/{{ lab_gitlab_package }}-repository.sh"
+      register: lab_gitlab_repo_added
+      until: lab_gitlab_repo_added is succeeded
+      retries: "{{ lab_download_retries }}"
+      delay: "{{ lab_download_retry_seconds }}"
       changed_when: true
 
 # "present" would keep an older patch; the version is held to one release.
@@ -36,3 +44,7 @@
   ansible.builtin.dnf:  # noqa: package-latest
     name: "{{ lab_gitlab_package }}-{{ lab_gitlab_version }}.*"
     state: latest
+  register: lab_gitlab_package_installed
+  until: lab_gitlab_package_installed is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"

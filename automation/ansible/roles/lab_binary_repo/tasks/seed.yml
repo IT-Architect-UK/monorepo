@@ -12,6 +12,10 @@
     name: samba-client
     state: present
   when: lab_seed_protocol == 'smb'
+  register: lab_binary_repo_smb_client
+  until: lab_binary_repo_smb_client is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: Write the seed sync settings (holds the seed account's password)
   ansible.builtin.copy:

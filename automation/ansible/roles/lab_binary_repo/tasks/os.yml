@@ -8,6 +8,10 @@
     activationkey: "{{ lab_rhsm_activation_key }}"
     org_id: "{{ lab_rhsm_org_id }}"
     state: present
+  register: lab_binary_repo_registration
+  until: lab_binary_repo_registration is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: Apply every available update
   ansible.builtin.dnf:
@@ -15,6 +19,9 @@
     state: latest
     update_only: true
   register: lab_binary_repo_updates
+  until: lab_binary_repo_updates is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: Install what the repository needs
   ansible.builtin.dnf:
@@ -28,6 +35,10 @@
       - yum-utils        # needs-restarting
       - firewalld
     state: present
+  register: lab_binary_repo_packages
+  until: lab_binary_repo_packages is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: Check whether the updates need a restart
   ansible.builtin.command:

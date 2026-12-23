@@ -11,6 +11,10 @@
     activationkey: "{{ lab_rhsm_activation_key }}"
     org_id: "{{ lab_rhsm_org_id }}"
     state: present
+  register: lab_rhel_server_registration
+  until: lab_rhel_server_registration is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: Apply every available update
   ansible.builtin.dnf:
@@ -18,11 +22,19 @@
     state: latest
     update_only: true
     exclude: "{{ lab_rhel_server_hold }}"
+  register: lab_rhel_server_updates
+  until: lab_rhel_server_updates is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: Install what the server needs
   ansible.builtin.dnf:
     name: "{{ ['chrony', 'firewalld', 'openssl', 'yum-utils'] + lab_rhel_server_packages }}"
     state: present
+  register: lab_rhel_server_installed
+  until: lab_rhel_server_installed is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
 
 - name: Check whether the updates need a restart
   ansible.builtin.command:
