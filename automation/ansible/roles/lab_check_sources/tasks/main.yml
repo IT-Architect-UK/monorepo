@@ -63,24 +63,28 @@
     timeout: 60
   loop: "{{ lab_check_sources_isos }}"
   register: lab_check_sources_isos_found
-  # state=file fails when a file is absent; the next task reports that with
-  # upload instructions. Anything else is unexpected after the check above.
-  failed_when: >-
-    lab_check_sources_isos_found.failed | default(false)
-    and 'is absent' not in (lab_check_sources_isos_found.msg | default(''))
+  # state=file fails when a file is absent. The next task explains any failure.
+  failed_when: false
 
-- name: Stop if an ISO is missing or empty
+- name: Stop if an ISO is missing, empty or cannot be looked up
   ansible.builtin.assert:
-    that: (item.size | default(0) | int) > 0
-    fail_msg: >-
-      {{ item.item }} is missing or empty in [{{ lab_iso_datastore }}]
-      {{ lab_iso_folder }}/. Upload it as described in
-      infrastructure/testlab/docs/source-files.md, or set its file name in
-      local.yml if yours is named differently.
+    that: (item.size | default(0, true) | int) > 0
+    fail_msg: "{{ lab_check_sources_missing if lab_check_sources_answered else lab_check_sources_failed }}"
     quiet: true
   loop: "{{ lab_check_sources_isos_found.results }}"
   loop_control:
     label: "{{ item.item }}"
+  vars:
+    # vCenter said the file is absent, or gave its size (0).
+    lab_check_sources_answered: "{{ 'is absent' in item.msg | default('') or item.size | default(none) is not none }}"
+    lab_check_sources_missing: >-
+      {{ item.item }} is missing or empty in [{{ lab_iso_datastore }}]
+      {{ lab_iso_folder }}/. Upload it as described in
+      infrastructure/testlab/docs/source-files.md, or set its file name in
+      local.yml if yours is named differently.
+    lab_check_sources_failed: >-
+      Could not look up {{ item.item }} in [{{ lab_iso_datastore }}]
+      {{ lab_iso_folder }}/: {{ item.msg | default('no answer from vCenter ' ~ lab_vcenter_server, true) }}.
 
 - name: Report the ISO library
   ansible.builtin.debug:

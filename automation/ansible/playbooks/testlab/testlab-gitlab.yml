@@ -29,6 +29,14 @@
   hosts: localhost
   gather_facts: false
 
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
   roles:
     - role: lab_preflight
       vars:
@@ -241,11 +249,7 @@
   gather_facts: false
 
   module_defaults:
-    group/vmware.vmware.vmware: &vcenter
-      hostname: "{{ lab_vcenter_server }}"
-      username: "{{ lab_vcenter_username }}"
-      password: "{{ lab_vcenter_password }}"
-      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/vmware.vmware.vmware: *vcenter
     group/community.vmware.vmware: *vcenter
 
   tasks:
