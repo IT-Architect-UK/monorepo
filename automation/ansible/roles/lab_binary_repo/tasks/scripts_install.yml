@@ -1,0 +1,60 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — scripts_install.yml: the team script sync, part 1
+# =============================================================================
+# Installs testlab-script-sync and asks it which teams still need a token.
+# Sets lab_binary_repo_script_tokens_needed: the GitLab groups whose token is
+# missing or no longer works. The control node makes those
+# (roles/lab_gitlab tasks_from: script_tokens), then scripts_start.yml runs.
+# =============================================================================
+
+- name: Install Git
+  ansible.builtin.dnf:
+    name: git-core
+    state: present
+
+- name: List the team repositories
+  ansible.builtin.include_role:
+    name: lab_gitlab
+    tasks_from: projects
+
+- name: Write which repository goes in which folder
+  ansible.builtin.copy:
+    dest: "{{ lab_binary_repo_script_list }}"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by the {{ lab_name }} automation (roles/lab_binary_repo).
+      # <GitLab group> <project> <folder>
+      {% for project in lab_gitlab_team_projects %}
+      {{ project.group }} {{ project.path }} {{ project.team }}/{{ project.environment }}
+      {% endfor %}
+
+- name: Install the script sync
+  ansible.builtin.template:
+    src: testlab-script-sync.sh.j2
+    dest: /usr/local/sbin/testlab-script-sync
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Install its service and timer
+  ansible.builtin.template:
+    src: "testlab-script-sync.{{ item }}.j2"
+    dest: "/etc/systemd/system/testlab-script-sync.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  notify: Reload systemd
+
+- name: Ask which teams need a token
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/testlab-script-sync tokens-needed
+  register: lab_binary_repo_script_token_check
+  changed_when: false
+
+- name: Hand the list to the control node
+  ansible.builtin.set_fact:
+    lab_binary_repo_script_tokens_needed: "{{ lab_binary_repo_script_token_check.stdout_lines }}"

@@ -1,0 +1,23 @@
+---
+# =============================================================================
+# roles/lab_gitlab — runner_token.yml: register a new runner in GitLab
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set, when RUNNER01's own
+# registration no longer works. The runner serves the copy job's project only.
+# Sets lab_gitlab_runner_new_token for roles/lab_gitlab_runner.
+# =============================================================================
+
+- name: Make a runner for {{ lab_gitlab_job_project }}
+  lab_gitlab_credential:
+    url: "{{ lab_gitlab_url }}"
+    token: "{{ lab_gitlab_api_token }}"
+    kind: runner
+    target: "{{ lab_gitlab_job_project }}"
+    name: "{{ lab_gitlab_runner_name }}"
+  register: lab_gitlab_runner_made
+  no_log: true
+
+- name: Keep its token for the runner
+  ansible.builtin.set_fact:
+    lab_gitlab_runner_new_token: "{{ lab_gitlab_runner_made.secret }}"
+  no_log: true

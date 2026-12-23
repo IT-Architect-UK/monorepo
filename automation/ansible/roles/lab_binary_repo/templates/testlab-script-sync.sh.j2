@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# =============================================================================
+# testlab-script-sync — copy the team scripts from GitLab, safely
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo). Run by
+# testlab-script-sync.timer every {{ lab_binary_repo_script_sync_minutes }} minutes, and by the gitlab phase.
+#
+#   testlab-script-sync                 copy the main branch of every repository
+#                                       in {{ lab_binary_repo_script_list }}
+#                                       to its folder in {{ lab_binary_repo_scripts_dir }}
+#   testlab-script-sync tokens-needed   list the teams whose token does not work
+#   testlab-script-sync write-refused   check that no token can write to GitLab
+#
+# Each repository is fetched and unpacked first, and only then copied over the
+# served folder: one that cannot be fetched keeps its last good copy. Links are
+# left out, because they could point outside the folder. SOURCE.txt in each
+# folder names the commit it holds.
+#
+# Tokens: {{ lab_binary_repo_script_tokens }}, one read-only token per team.
+# Result: {{ lab_binary_repo_script_status }}
+# Logs:   journalctl -u testlab-script-sync
+# =============================================================================
+set -euo pipefail
+
+GITLAB={{ lab_gitlab_url }}
+LIST={{ lab_binary_repo_script_list }}
+TOKENS={{ lab_binary_repo_script_tokens }}
+SCRIPTS={{ lab_binary_repo_scripts_dir }}
+WORK={{ lab_binary_repo_script_work_dir }}
+STATUS={{ lab_binary_repo_script_status }}
+export GIT_TERMINAL_PROMPT=0 HOME="$WORK"
+
+# The repository list without its comments: <group> <project> <folder>
+repositories() { grep -v '^#' "$LIST"; }
+
+# Use a team's token for the git and curl commands that follow. It goes in a
+# header read from the environment, so it is never on a command line.
+use_token() {
+  local username="" secret=""
+  if [[ -f "$TOKENS" ]]; then
+    read -r username secret < <(awk -v group="$1" '$1 == group { print $2, $3 }' "$TOKENS") || true
+  fi
+  AUTHORIZATION="Authorization: Basic $(printf '%s:%s' "$username" "$secret" | base64 -w 0)"
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="$AUTHORIZATION"
+}
+
+tokens_needed() {
+  local group project
+  while read -r group project _; do
+    use_token "$group"
+    git ls-remote --quiet "$GITLAB/$project.git" > /dev/null 2>&1 || echo "$group"
+  done < <(repositories) | sort -u
+}
+
+write_refused() {
+  local group project code count=0
+  while read -r group project _; do
+    use_token "$group"
+    # What "git push" asks first. 401 or 403 means it may not.
+    code="$(curl --silent --output /dev/null --write-out '%{http_code}' --header @<(echo "$AUTHORIZATION") \
+      "$GITLAB/$project.git/info/refs?service=git-receive-pack")" || true
+    [[ "$code" == 401 || "$code" == 403 ]] || { echo "writing to $project was not refused (HTTP $code)"; exit 1; }
+    count=$((count + 1))
+  done < <(repositories)
+  echo "GitLab refuses to let this server change any of the $count repositories"
+}
+
+# ── Copy ─────────────────────────────────────────────────────────────────────
+
+# Fetch one repository and publish it.
+copy_one() {
+  local group="$1" project="$2" folder="$3"
+  local mirror="$WORK/$project.git" new="$WORK/new" commit
+  use_token "$group"
+  [[ -d "$mirror" ]] || git init --quiet --bare "$mirror" || return 1
+  git -C "$mirror" fetch --quiet --force --no-tags "$GITLAB/$project.git" refs/heads/main:refs/heads/main || return 1
+  commit="$(git -C "$mirror" rev-parse refs/heads/main)" || return 1
+
+  rm -rf "$new"
+  mkdir -p "$new" "$SCRIPTS/$folder" || return 1
+  git -C "$mirror" archive "$commit" | tar -x -C "$new" || return 1
+  find "$new" -type l -delete || return 1
+  # No time of copying here, so the file only changes when the scripts do.
+  rm -rf "$new/SOURCE.txt"
+  git -C "$mirror" log -1 --format="Repository: $GITLAB/$project%nCommit:     %H%nCommitted:  %cI" "$commit" > "$new/SOURCE.txt" || return 1
+  # Everyone may read, nobody may change or run anything here.
+  rsync -a --delete --delay-updates --checksum --chmod=D0755,F0644 "$new/" "$SCRIPTS/$folder/" || return 1
+}
+
+# Folders no longer in the list (a team or environment was removed).
+remove_unlisted() {
+  local folder listed
+  listed="$(repositories | cut -d ' ' -f 3)"
+  while IFS= read -r folder; do
+    grep -qxF "$folder" <<< "$listed" || rm -rf "${SCRIPTS:?}/$folder"
+  done < <(find "$SCRIPTS" -mindepth 2 -maxdepth 2 -printf '%P\n')
+  find "$SCRIPTS" -mindepth 1 -maxdepth 1 -type d -empty -delete
+}
+
+# Write the status file: result and message.
+status() {
+  python3 -c 'import json, sys; print(json.dumps(dict(zip(["result", "message", "finished"], sys.argv[1:]))))' \
+    "$1" "$2" "$(date --iso-8601=seconds)" > "$STATUS.tmp"
+  mv -f "$STATUS.tmp" "$STATUS"
+}
+
+copy_all() {
+  local group project folder copied=0 failed=()
+  # Until this run finishes, say so: a run that dies midway never looks good.
+  status running "did not finish: see journalctl -u testlab-script-sync"
+  # Without a list every folder would look unlisted, and be deleted.
+  if [[ -z "$(repositories)" ]]; then
+    status failed "$LIST is missing or empty: nothing was changed"
+    echo "FAILED: $LIST is missing or empty." >&2
+    exit 1
+  fi
+  while read -r group project folder; do
+    if copy_one "$group" "$project" "$folder"; then
+      copied=$((copied + 1))
+    else
+      failed+=("$project")
+    fi
+  done < <(repositories)
+  remove_unlisted
+  rm -rf "$WORK/new"
+  if [[ -n "${failed[*]}" ]]; then
+    status failed "could not copy ${failed[*]} (the last good copy stays): see journalctl -u testlab-script-sync"
+    echo "FAILED: ${failed[*]}" >&2
+    exit 1
+  fi
+  status ok "copied $copied team repositories"
+  echo "OK: $copied repositories."
+}
+
+case "${1:-copy}" in
+  copy) copy_all ;;
+  tokens-needed) tokens_needed ;;
+  write-refused) write_refused ;;
+  *) echo "Usage: $0 [tokens-needed|write-refused]" >&2; exit 2 ;;
+esac

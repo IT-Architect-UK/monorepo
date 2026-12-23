@@ -1,0 +1,13 @@
+# {{ item.group }}-{{ item.environment | lower }}
+
+{{ item.team }} scripts for **{{ item.environment }}** servers.
+
+- Everything on the `main` branch is copied to the binary repository within
+  about {{ lab_gitlab_sync_minutes }} minutes: `{{ lab_binary_repo_url }}{{ lab_binary_repo_scripts_path }}/{{ item.team }}/{{ item.environment }}/`.
+  `SOURCE.txt` there names the commit it came from.
+- {{ 'Changes to `main` go through a merge request.' if item.environment in lab_gitlab_merge_request_environments
+     else 'You can commit to `main` directly, here on the web page or with Git over HTTPS.' }}
+- To move a script to the next environment, copy it to that environment's
+  repository: {{ lab_gitlab_environments | map('lower') | map('regex_replace', '^', item.group ~ '-') | join(', then ') }}.
+- Never put a password in a script. Everyone who can download from the binary
+  repository can read these files.

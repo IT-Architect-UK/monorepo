@@ -1,0 +1,63 @@
+---
+# =============================================================================
+# roles/lab_gitlab — members.yml: AD group members get access to their groups
+# =============================================================================
+# Runs on GITLAB01. Installs testlab-gitlab-members (see the script for what it
+# does), runs it once and leaves its result in lab_gitlab_members_result.
+# =============================================================================
+
+- name: List the teams
+  ansible.builtin.include_tasks: projects.yml
+
+- name: Create the settings folder
+  ansible.builtin.file:
+    path: /etc/testlab
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write which AD group gets which access
+  ansible.builtin.copy:
+    dest: /etc/testlab/gitlab-members.json
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      {{ {'groups': lab_gitlab_member_groups} | to_nice_json }}
+  vars:
+    lab_gitlab_member_groups: >-
+      {%- set found = [{'ad_group': lab_gitlab_platform_ad_group, 'gitlab_group': lab_gitlab_platform_group,
+                        'access_level': lab_gitlab_access.reporter}] -%}
+      {%- for team in lab_gitlab_teams -%}
+      {%-   set _ = found.append({'ad_group': team.ad_group, 'gitlab_group': team.group,
+                                  'access_level': lab_gitlab_access.developer}) -%}
+      {%- endfor -%}
+      {{ found }}
+
+- name: Install the members script
+  ansible.builtin.copy:
+    src: testlab-gitlab-members.rb
+    dest: "{{ lab_gitlab_script_dir }}/testlab-gitlab-members.rb"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install its service and timer
+  ansible.builtin.template:
+    src: "testlab-gitlab-members.{{ item }}.j2"
+    dest: "/etc/systemd/system/testlab-gitlab-members.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+
+- name: Turn the timer on
+  ansible.builtin.systemd_service:
+    name: testlab-gitlab-members.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Update the members now
+  ansible.builtin.include_tasks: members_now.yml

@@ -1,0 +1,14 @@
+{# Short summary of a gitlab run: what lab.sh prints at the end. #}
+GitLab phase: GitLab, runner and team script sync   {{ now(fmt='%Y-%m-%d %H:%M') }}
+{% for server in lab_gitlab_results | map(attribute='server') | unique %}
+{{ '%-8s' | format(server) }} {{ hostvars[server].ansible_host | default('') }}
+{%   for result in lab_gitlab_results | selectattr('server', 'equalto', server) %}
+  {{ 'PASS' if result.ok | bool else 'FAIL' }}  {{ '%-20s' | format(result.check) }} {{ result.detail | trim }}
+{%   endfor %}
+{% endfor %}
+Saved scripts: {{ lab_gitlab_saved | default('not checked') }}
+Put back:      {{ (lab_gitlab_restored.stdout_lines | default([], true) | last | default('')) or 'not needed' }}
+GitLab: {{ lab_gitlab_url }} (sign in with a lab account from an SME group; {{ lab_gitlab_admin_username }} is the local administrator)
+Team scripts for builds: {{ lab_binary_repo_url }}{{ lab_binary_repo_scripts_path }}/
+{% set failed = lab_gitlab_results | map(attribute='ok') | map('bool') | reject | list | length %}
+Result: {{ 'all tests passed' if failed == 0 else failed ~ ' test(s) failed' }}

@@ -51,6 +51,16 @@ with a signing step on the CA server between them:
   over the served folder. A failed check keeps the last good copy. Runs once
   straight away; the result is in `lab_binary_repo_seed_result`
 
+**scripts_ready**, **scripts_install**, **scripts_start** (run by the gitlab phase)
+- `testlab-script-sync` (script, service, 15-minute timer): copy `main` of
+  every team repository in GitLab to `/srv/repo/scripts/<team>/<environment>`,
+  served as `/scripts`. The read-only tokens are made on the control node
+  between `scripts_install`, which says which teams need one
+  (`lab_binary_repo_script_tokens_needed`), and `scripts_start`
+- `scripts_now` runs one sync, `scripts_verify` checks that the seed sync and
+  the tokens leave the scripts and GitLab alone, `scripts_stop` turns the sync
+  off when GitLab is destroyed
+
 **seed_check** (on the control node, before anything is built)
 - signs in to the seed store with the same protocol, account and credential
   and lists the folder (HTTPS: fetches the manifest). Leaves `{ ok, detail }`
@@ -65,7 +75,7 @@ with a signing step on the CA server between them:
 
 Sign-in goes through the SFTPGo LDAP plugin over LDAPS to the DCs, binding as
 `lab_binary_repo_username` (svc-ansible). Users in neither group are refused.
-Content is read only for everyone; it changes only through the seed sync.
+Content is read only for everyone; it changes only through the two syncs.
 `lab_binary_repo_admin_username` is a local break-glass admin for the admin
 pages.
 
@@ -83,4 +93,6 @@ paths and ports.
 | SFTPGo | `systemctl status sftpgo`, `journalctl -u sftpgo` |
 | Last seed pull | `cat /srv/repo/seed-sync-status.json`, `journalctl -u testlab-seed-sync` |
 | Pull now | `sudo systemctl start testlab-seed-sync` |
+| Last script copy | `cat /srv/repo/script-sync-status.json`, `journalctl -u testlab-script-sync` |
+| Copy scripts now | `sudo systemctl start testlab-script-sync` |
 | SFTP host key changed (NAS replaced) | `sudo rm /etc/testlab/seed-known-hosts`, then run the phase again |

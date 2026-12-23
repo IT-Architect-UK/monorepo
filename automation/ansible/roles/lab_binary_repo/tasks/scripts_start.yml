@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — scripts_start.yml: the team script sync, part 2
+# =============================================================================
+# Stores the new tokens (lab_binary_repo_script_new_tokens: a list of
+# { group, username, secret }), turns the timer on and runs one sync.
+# =============================================================================
+
+- name: Create the tokens file (root only)
+  ansible.builtin.copy:
+    dest: "{{ lab_binary_repo_script_tokens }}"
+    content: ""
+    force: false
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Store the new tokens
+  ansible.builtin.lineinfile:
+    path: "{{ lab_binary_repo_script_tokens }}"
+    regexp: "^{{ item.group | regex_escape }} "
+    line: "{{ item.group }} {{ item.username }} {{ item.secret }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ lab_binary_repo_script_new_tokens }}"
+  no_log: true
+
+- name: Turn the timer on
+  ansible.builtin.systemd_service:
+    name: testlab-script-sync.timer
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Copy the scripts now
+  ansible.builtin.include_tasks: scripts_now.yml

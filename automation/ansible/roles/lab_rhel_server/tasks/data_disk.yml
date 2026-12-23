@@ -1,0 +1,83 @@
+---
+# =============================================================================
+# roles/lab_rhel_server — data_disk.yml: the second disk, mounted
+# =============================================================================
+# The kickstart leaves the data disk blank. It becomes one LVM volume, so it
+# can be grown later by enlarging the disk in vCenter and running pvresize and
+# lvextend. Uses lab_rhel_server_data_* (device, vg, lv, mount).
+# =============================================================================
+
+# Disk names (sda, sdb) follow the order the kernel finds the disks, which can
+# change from one boot to the next, so by default the data disk is found by
+# its SCSI address: it is disk 1 in vCenter, so SCSI target 1.
+- name: List the disks
+  ansible.builtin.command: lsblk --json --paths --output NAME,HCTL,TYPE,FSTYPE
+  changed_when: false
+  register: lab_rhel_server_lsblk
+
+- name: Pick the data disk
+  ansible.builtin.set_fact:
+    lab_rhel_server_disk: >-
+      {{ (lab_rhel_server_disks | selectattr('hctl', 'match', '^\d+:\d+:1:\d+$') | list | first | default(none))
+         if lab_rhel_server_data_device == 'auto'
+         else (lab_rhel_server_disks | selectattr('name', 'equalto', lab_rhel_server_data_device) | list | first | default(none)) }}
+  vars:
+    lab_rhel_server_disks: >-
+      {{ (lab_rhel_server_lsblk.stdout | from_json).blockdevices | selectattr('type', 'equalto', 'disk')
+         | rejectattr('hctl', 'none') | list }}
+
+- name: Stop if there is no data disk
+  ansible.builtin.assert:
+    that: lab_rhel_server_disk is not none
+    fail_msg: >-
+      No data disk found on {{ inventory_hostname }}
+      ({{ 'SCSI target 1' if lab_rhel_server_data_device == 'auto' else lab_rhel_server_data_device }}).
+      Give the server a data disk (data_disk_gb in resource-servers.csv).
+    quiet: true
+
+# Never touch a disk that holds anything but this role's own volume group.
+- name: Stop if the disk is not blank (and not already set up by this role)
+  ansible.builtin.assert:
+    that:
+      - lab_rhel_server_disk.fstype | default('', true) in ['', 'LVM2_member']
+      - >-
+        lab_rhel_server_disk.children | default([]) | length == 0
+        or (lab_rhel_server_disk.children | map(attribute='name') | list)
+           == ['/dev/mapper/' ~ lab_rhel_server_data_vg ~ '-' ~ lab_rhel_server_data_lv]
+    fail_msg: >-
+      {{ lab_rhel_server_disk.name }} on {{ inventory_hostname }} is not blank (it has partitions or
+      another file system), so it is left alone.
+    quiet: true
+
+- name: Create the volume group on the data disk
+  community.general.lvg:
+    vg: "{{ lab_rhel_server_data_vg }}"
+    pvs: ["{{ lab_rhel_server_disk.name }}"]
+
+- name: Create one volume filling it
+  community.general.lvol:
+    vg: "{{ lab_rhel_server_data_vg }}"
+    lv: "{{ lab_rhel_server_data_lv }}"
+    size: 100%FREE
+    shrink: false
+
+- name: Format it as XFS
+  community.general.filesystem:
+    dev: "/dev/{{ lab_rhel_server_data_vg }}/{{ lab_rhel_server_data_lv }}"
+    fstype: xfs
+
+- name: Mount it at {{ lab_rhel_server_data_mount }}
+  ansible.posix.mount:
+    path: "{{ lab_rhel_server_data_mount }}"
+    src: "/dev/{{ lab_rhel_server_data_vg }}/{{ lab_rhel_server_data_lv }}"
+    fstype: xfs
+    opts: defaults,nodev,nosuid
+    state: mounted
+
+# A new file system has no SELinux label yet. Only the folder itself: what
+# goes in it later is labelled by whatever makes it.
+- name: Give the mount point its SELinux label
+  ansible.builtin.command:
+    cmd: restorecon -v {{ lab_rhel_server_data_mount | quote }}
+  register: lab_rhel_server_label
+  changed_when: lab_rhel_server_label.stdout | length > 0

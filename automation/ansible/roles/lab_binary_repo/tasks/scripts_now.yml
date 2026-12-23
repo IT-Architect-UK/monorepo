@@ -1,0 +1,27 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — scripts_now.yml: run the script sync once
+# =============================================================================
+# Leaves its result in lab_binary_repo_script_result for the summary.
+# =============================================================================
+
+- name: Copy the team scripts from GitLab
+  ansible.builtin.systemd_service:
+    name: testlab-script-sync.service
+    state: started
+  # The result goes in the summary; a failed copy keeps the last good one.
+  failed_when: false
+  changed_when: false
+
+- name: Read the result
+  ansible.builtin.slurp:
+    src: "{{ lab_binary_repo_script_status }}"
+  register: lab_binary_repo_script_status_file
+  failed_when: false
+
+- name: Keep it for the summary
+  ansible.builtin.set_fact:
+    lab_binary_repo_script_result: >-
+      {{ (lab_binary_repo_script_status_file.content | b64decode | from_json)
+         if lab_binary_repo_script_status_file.content is defined
+         else {'result': 'failed', 'message': 'the sync did not run: journalctl -u testlab-script-sync'} }}

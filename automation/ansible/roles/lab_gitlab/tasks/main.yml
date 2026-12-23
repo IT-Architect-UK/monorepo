@@ -1,0 +1,27 @@
+---
+# =============================================================================
+# roles/lab_gitlab — GITLAB01, the lab's GitLab CE server
+# =============================================================================
+# Entry points, in the order the gitlab phase runs them. Those marked (server)
+# run on GITLAB01, the others on the control node:
+#
+#   install.yml       (server) settings, package, first start
+#   access.yml        (server) administrator account, token for this run
+#   save_scripts.yml  save the team repositories to the control node
+#   content.yml       groups, projects, saved scripts put back, branch rules,
+#                     and the job that copies the lab code from GitHub
+#   runner_token.yml  register RUNNER01, when it needs it
+#   script_tokens.yml read-only tokens for FILE01's script sync, when needed
+#   members.yml       (server) AD group members get access, every few minutes
+#   access_end.yml    revoke the token
+#
+# The test_*.yml files are the end of the phase. projects.yml, package.yml and
+# members_now.yml are parts the others share.
+#
+# Before install.yml, roles/lab_rhel_server prepares the server (data disk,
+# certificate request). There is nothing to run without tasks_from.
+# =============================================================================
+
+- name: Explain how to use this role
+  ansible.builtin.fail:
+    msg: Use include_role with tasks_from (see the list at the top of this file).

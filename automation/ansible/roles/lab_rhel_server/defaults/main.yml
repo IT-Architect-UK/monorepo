@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# roles/lab_rhel_server — defaults
+# =============================================================================
+# What each entry point needs is described at the top of its tasks file.
+
+# Packages this server needs, on top of the ones every lab server gets.
+lab_rhel_server_packages: []
+
+# Packages the general updates must leave alone, because another role decides
+# which version they are at (names or patterns).
+lab_rhel_server_hold: []
+
+# Time servers: the lab DCs, by full name.
+lab_rhel_server_ntp_servers: []
+
+# Data disk: auto = the second disk in vCenter, found by SCSI address (names
+# like /dev/sdb can change between boots); or a path.
+lab_rhel_server_data_device: auto
+
+# Volume group and logical volume made on the data disk.
+lab_rhel_server_data_vg: vg_data
+lab_rhel_server_data_lv: lv_data
+
+# Where the data disk is mounted.
+lab_rhel_server_data_mount: ""
+
+# HTTPS certificate: names in it (the first is the common name).
+lab_rhel_server_tls_names: []
+
+# Folder and file name (without .crt or .key) of the certificate.
+lab_rhel_server_tls_dir: ""
+lab_rhel_server_tls_file: "{{ lab_rhel_server_tls_names | first | default('') }}"
+
+# Days before expiry at which the certificate is renewed on the next run.
+lab_rhel_server_tls_renew_days: 30
+
+# Who may reach which port: a list of { port, sources }, sources in CIDR form.
+# Everything else is refused.
+lab_rhel_server_firewall: []

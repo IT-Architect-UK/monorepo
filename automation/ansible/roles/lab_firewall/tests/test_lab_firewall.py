@@ -21,7 +21,7 @@ SERVERS = [
     {"ip_address": "192.168.8.190", "os": "Windows Server 2025", "role": "domain_controller"},
     {"ip_address": "192.168.8.191", "os": "Windows Server 2025", "role": "domain_controller"},
     {"ip_address": "192.168.8.192", "os": "RHEL 9", "role": "aap"},
-    {"ip_address": "192.168.8.193", "os": "Ubuntu 24.04", "role": "gitlab"},
+    {"ip_address": "192.168.8.193", "os": "RHEL 9", "role": "gitlab"},
 ]
 
 SETTINGS = {

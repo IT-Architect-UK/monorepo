@@ -1,0 +1,30 @@
+---
+# =============================================================================
+# roles/lab_gitlab — script_tokens.yml: read-only tokens for the script sync
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set. Makes a group deploy
+# token (it can read that team's repositories and nothing else, and does not
+# expire) for each GitLab group in lab_gitlab_script_token_groups.
+# Sets lab_gitlab_script_new_tokens: [{ group, username, secret }].
+# =============================================================================
+
+- name: Make a read-only token for each team that needs one
+  lab_gitlab_credential:
+    url: "{{ lab_gitlab_url }}"
+    token: "{{ lab_gitlab_api_token }}"
+    kind: deploy_token
+    target: "{{ item }}"
+    name: "{{ lab_gitlab_script_token_name }}"
+  loop: "{{ lab_gitlab_script_token_groups }}"
+  register: lab_gitlab_script_tokens_made
+  no_log: true
+
+- name: Keep them for the binary repository server
+  ansible.builtin.set_fact:
+    lab_gitlab_script_new_tokens: >-
+      {%- set found = [] -%}
+      {%- for made in lab_gitlab_script_tokens_made.results -%}
+      {%-   set _ = found.append({'group': made.item, 'username': made.username, 'secret': made.secret}) -%}
+      {%- endfor -%}
+      {{ found }}
+  no_log: true

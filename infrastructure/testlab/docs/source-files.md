@@ -7,7 +7,7 @@ lives **outside** the lab, in one of two places:
 | Files | Master copy | Why there |
 |-------|-------------|-----------|
 | Installation ISOs | The **ISO library**: an ISO folder on a vCenter datastore | vSphere mounts ISOs straight from a datastore, so no copy is needed |
-| GPO backups, branding, installers, scripts | The **seed store**: a folder on a NAS, read over SFTP | Survives a destroy, and is easy to update from any machine |
+| GPO backups, branding, installers | The **seed store**: a folder on a NAS, read over SFTP | Survives a destroy, and is easy to update from any machine |
 
 ```
   ISO library                               seed store (NAS, outside the lab)
@@ -113,9 +113,11 @@ testlab-seed/
   branding/                          Wallpaper, lock screen image, logon banner text
   packages/
     <vendor>/<product>/<version>/    Installers for the package catalogue
-  scripts/                           Build scripts from the team script repositories
   checksums.sha256                   One line per file: "<sha256>  <relative/path>"
 ```
+
+Team scripts are not part of the seed store: they come from the lab's GitLab
+([gitlab.md](gitlab.md)). A `scripts` folder with files in it stops the sync.
 
 The folders are filled in when the steps that use them are built, and the
 README for each of those steps says exactly which files go where. CIS terms do
@@ -176,7 +178,8 @@ backing up.
 | What | Location | Variables | Filled by |
 |------|----------|-----------|-----------|
 | Answer-file ISOs | `[<lab datastore>] testlab/build-media/` | `lab_build_media_folder` | The template build step |
-| GPO backups, branding, packages, scripts | The binary repository, `https://file01.testlab.private` | `lab_binary_repo_url` and the `lab_binary_repo_*_path` folders | The binary repository step, from the seed store |
+| GPO backups, branding, packages | The binary repository, `https://file01.testlab.private` | `lab_binary_repo_url` and the `lab_binary_repo_*_path` folders | The binary repository step, from the seed store |
+| Team scripts | The binary repository, `/scripts` | `lab_binary_repo_scripts_path` | FILE01 itself, from GitLab ([gitlab.md](gitlab.md)) |
 | Build evidence | The binary repository, `/evidence` | `lab_binary_repo_evidence_path` | Build verification tests |
 
 The **binary repository** is FILE01, a small RHEL 9 server on the resource

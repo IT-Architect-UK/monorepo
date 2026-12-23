@@ -1,0 +1,17 @@
+---
+# =============================================================================
+# roles/lab_rhel_server — the parts every lab RHEL server shares
+# =============================================================================
+# Run the entry points a server needs, with include_role and tasks_from:
+#
+#   os.yml           subscription, updates, packages, time
+#   data_disk.yml    the second disk as one LVM volume, mounted
+#   tls_request.yml  a certificate request, when a new certificate is needed
+#   tls_install.yml  the signed certificate, put in place
+#   firewall.yml     who may reach which port; everything else refused
+#
+# Running the role without tasks_from does the operating system part only.
+# =============================================================================
+
+- name: Prepare the operating system
+  ansible.builtin.include_tasks: os.yml

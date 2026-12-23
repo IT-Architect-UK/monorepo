@@ -1,0 +1,12 @@
+# Managed by the {{ lab_name }} automation (roles/lab_gitlab).
+[Unit]
+Description=Keep GitLab group members in step with the lab's AD groups
+Wants=network-online.target
+After=network-online.target gitlab-runsvdir.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/gitlab/bin/gitlab-rails runner {{ lab_gitlab_script_dir }}/testlab-gitlab-members.rb
+# Loading GitLab takes a while and some CPU: let the web pages go first.
+Nice=10
+TimeoutStartSec=600

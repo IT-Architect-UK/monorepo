@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# roles/lab_gitlab_runner — install.yml: package and registration check
+# =============================================================================
+
+- name: Install Git for the copy job
+  ansible.builtin.dnf:
+    name: git-core
+    state: present
+
+- name: Install the runner
+  ansible.builtin.include_role:
+    name: lab_gitlab
+    tasks_from: package
+  vars:
+    lab_gitlab_package: gitlab-runner
+    lab_gitlab_package_repo: runner/gitlab-runner
+
+- name: Turn it on
+  ansible.builtin.systemd_service:
+    name: gitlab-runner
+    state: started
+    enabled: true
+
+# "verify" exits 0 with no runner at all, so its text decides.
+- name: Ask GitLab whether this runner is registered
+  ansible.builtin.command:
+    argv: [gitlab-runner, verify, --config, "{{ lab_gitlab_runner_config }}"]
+  register: lab_gitlab_runner_check
+  changed_when: false
+  failed_when: false
+
+- name: Note whether it needs a token
+  ansible.builtin.set_fact:
+    lab_gitlab_runner_needs_token: >-
+      {{ 'is valid' not in lab_gitlab_runner_check.stdout ~ lab_gitlab_runner_check.stderr }}

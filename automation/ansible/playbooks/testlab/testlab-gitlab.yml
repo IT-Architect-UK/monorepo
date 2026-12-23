@@ -1,0 +1,698 @@
+---
+# =============================================================================
+# testlab-gitlab.yml — GitLab, its runner and the team script sync
+# =============================================================================
+# Builds the servers listed in resource-servers.csv with roles gitlab
+# (GITLAB01) and gitlab_runner (RUNNER01), and connects FILE01 to them:
+#
+#   1. checks everything it depends on, before creating anything
+#   2. updates the directory (groups, accounts, DNS) on the first DC
+#   3. builds both VMs in parallel from the RHEL DVD
+#   4. GITLAB01: data disk, certificate from the lab CA, GitLab CE
+#   5. saves the team repositories to the control node, if there are any
+#   6. groups, repositories, branch rules and the copy job; saved scripts are
+#      put back into empty repositories
+#   7. AD group members get their access; RUNNER01 is registered
+#   8. FILE01 copies the team scripts and serves them to builds
+#   9. tests all of it end to end and writes a short summary
+#
+# Every stage is idempotent: after a failure, fix the cause and run it again.
+# Usually run through infrastructure/testlab/lab.sh gitlab, or:
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-gitlab.yml
+#
+# Needs the identity and repositories phases first, and the Bitwarden secrets
+# listed in infrastructure/testlab/docs/gitlab.md.
+# =============================================================================
+
+- name: Check what this phase depends on
+  hosts: localhost
+  gather_facts: false
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+          - lab_bws_binary_repo_password_id
+          - lab_bws_gitlab_admin_password_id
+          - lab_bws_gitlab_ldap_password_id
+
+  tasks:
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    # ── Who is who ────────────────────────────────────────────────────────────
+    - name: Read the shared server list
+      ansible.builtin.set_fact:
+        lab_gitlab_servers: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+
+    - name: Pick out the servers this phase needs
+      ansible.builtin.set_fact:
+        lab_gitlab_new: "{{ lab_gitlab_servers | selectattr('role', 'in', ['gitlab', 'gitlab_runner']) | list }}"
+        lab_gitlab_server: "{{ lab_gitlab_servers | selectattr('role', 'equalto', 'gitlab') | first | default({}) }}"
+        lab_gitlab_runner: "{{ lab_gitlab_servers | selectattr('role', 'equalto', 'gitlab_runner') | first | default({}) }}"
+        lab_gitlab_file: "{{ lab_gitlab_servers | selectattr('role', 'equalto', 'binary_repository') | first | default({}) }}"
+        lab_gitlab_ca: "{{ lab_gitlab_servers | selectattr('role', 'equalto', 'certificate_authority') | first | default({}) }}"
+        lab_gitlab_dcs: "{{ lab_gitlab_servers | selectattr('role', 'equalto', lab_ad_dc_role) | list }}"
+        lab_gitlab_control_node_ip: "{{ lab_gitlab_servers | selectattr('role', 'equalto', 'aap') | map(attribute='ip_address') | first }}"
+
+    - name: Check there is exactly one of each
+      ansible.builtin.assert:
+        that:
+          - lab_gitlab_new | length == 2
+          - lab_gitlab_server | length > 0
+          - lab_gitlab_server.hostname == lab_gitlab_hostname
+          - lab_gitlab_runner | length > 0
+          - lab_gitlab_file | length > 0
+          - lab_gitlab_ca | length > 0
+          - lab_gitlab_dcs | length > 0
+        fail_msg: >-
+          resource-servers.csv needs exactly one row each with role gitlab (named
+          {{ lab_gitlab_hostname }}), gitlab_runner, binary_repository and certificate_authority,
+          and at least one domain_controller. Nothing has been created.
+        quiet: true
+
+    # ── Pre-checks: nothing is created until all of these pass ────────────────
+    - name: Check the settings only you can give are set
+      ansible.builtin.assert:
+        that:
+          - lab_rhsm_org_id | length > 0
+          - lab_rhsm_activation_key | length > 0
+        fail_msg: >-
+          Set lab_rhsm_org_id and lab_rhsm_activation_key in local.yml.
+          Nothing has been created.
+        quiet: true
+
+    - name: Check the passwords can be read from Bitwarden
+      ansible.builtin.assert:
+        that:
+          - lab_template_admin_password | length > 0
+          - lab_binary_repo_password | length > 0
+          - lab_gitlab_ldap_password | length > 0
+          - lab_gitlab_admin_password | length >= 8
+        fail_msg: >-
+          The build Administrator, svc-ansible or svc-gitlab password is empty in
+          Bitwarden, or gitlab-admin's is shorter than the 8 characters GitLab
+          wants. Nothing has been created.
+        quiet: true
+      no_log: true
+
+    - name: Check every team in the list has its AD group
+      ansible.builtin.assert:
+        that: lab_gitlab_missing_groups | length == 0
+        fail_msg: >-
+          {{ lab_gitlab_teams_csv | basename }} names AD groups that are not in
+          {{ lab_ad_groups_csv | basename }}: {{ lab_gitlab_missing_groups | join(', ') }}.
+          Nothing has been created.
+        quiet: true
+      vars:
+        lab_gitlab_missing_groups: >-
+          {{ ([lab_gitlab_platform_ad_group]
+              + (lookup('ansible.builtin.file', lab_gitlab_teams_csv) | community.general.from_csv | map(attribute='ad_group') | list))
+             | difference(lookup('ansible.builtin.file', lab_ad_groups_csv) | community.general.from_csv | map(attribute='name') | list) }}
+
+    - name: Check the domain controllers and the CA server answer
+      ansible.builtin.wait_for:
+        host: "{{ item.ip_address }}"
+        port: "{{ lab_windows_winrm_port }}"
+        timeout: 10
+      loop: "{{ lab_gitlab_dcs + [lab_gitlab_ca] }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      register: lab_gitlab_windows_check
+      failed_when: false
+
+    - name: Stop if one of them is down
+      ansible.builtin.assert:
+        that: lab_gitlab_down | length == 0
+        fail_msg: >-
+          {{ lab_gitlab_down | join(', ') }} did not answer on WinRM. Run the identity
+          and repositories phases first, or start the server. Nothing has been created.
+        quiet: true
+      vars:
+        lab_gitlab_down: >-
+          {{ lab_gitlab_windows_check.results | rejectattr('state', 'defined') | map(attribute='item.hostname') | list }}
+
+    - name: Read the lab CA certificate this server trusts
+      ansible.builtin.slurp:
+        src: "{{ lab_pki_root_anchor }}"
+      register: lab_gitlab_root_ca
+      failed_when: false
+
+    - name: Stop if there is none
+      ansible.builtin.assert:
+        that: lab_gitlab_root_ca.content is defined
+        fail_msg: >-
+          There is no lab CA certificate at {{ lab_pki_root_anchor }}. Run the
+          repositories phase first. Nothing has been created.
+        quiet: true
+
+    - name: Check the RHEL ISO is in the ISO library
+      ansible.builtin.include_role:
+        name: lab_check_sources
+      vars:
+        lab_check_sources_isos: ["{{ lab_iso_rhel_9 }}"]
+
+    # ── This run's inventory ──────────────────────────────────────────────────
+    - name: Read the Administrator password once for the WinRM connections
+      ansible.builtin.set_fact:
+        lab_gitlab_windows_password: "{{ lab_template_admin_password }}"
+      no_log: true
+
+    - name: Add the first domain controller and the CA server
+      ansible.builtin.add_host:
+        name: "{{ item.0.hostname }}"
+        groups: "{{ item.1 }}"
+        ansible_host: "{{ item.0.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_gitlab_windows_password }}"
+        # Hosts added at run time have no inventory_dir, so pass the data folder on.
+        lab_data_dir: "{{ lab_data_dir }}"
+        # What the repositories phase learned when it made the CA.
+        lab_pki_root_pem: "{{ lab_gitlab_root_ca.content | b64decode }}"
+        lab_pki_ca_config: "{{ lab_gitlab_ca.hostname }}.{{ lab_domain }}\\{{ lab_pki_ca_common_name }}"
+      loop:
+        - ["{{ lab_gitlab_dcs[0] }}", [lab_dc_first]]
+        - ["{{ lab_gitlab_ca }}", [lab_certificate_authority]]
+      loop_control:
+        label: "{{ item.0.hostname }}"
+      no_log: true
+
+    - name: Add the Linux servers
+      ansible.builtin.add_host:
+        name: "{{ item.0.hostname }}"
+        groups: "{{ item.1 }}"
+        ansible_host: "{{ item.0.ip_address }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        # A freshly built server's host key is new; a changed one still fails.
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+        lab_gitlab_dc_names: "{{ lab_gitlab_dcs | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}"
+        # SSH, on every server: the control node and the admin networks.
+        lab_gitlab_admin_sources: "{{ [lab_gitlab_control_node_ip ~ '/32'] + lab_admin_cidrs }}"
+        # HTTPS on GitLab: those, and the two servers that copy from it.
+        lab_gitlab_https_sources: >-
+          {{ [lab_gitlab_control_node_ip ~ '/32', lab_gitlab_runner.ip_address ~ '/32', lab_gitlab_file.ip_address ~ '/32']
+             + lab_admin_cidrs }}
+      loop:
+        - ["{{ lab_gitlab_server }}", [lab_gitlab_host, lab_gitlab_new_servers]]
+        - ["{{ lab_gitlab_runner }}", [lab_gitlab_runner_host, lab_gitlab_new_servers]]
+        - ["{{ lab_gitlab_file }}", [lab_binary_repository]]
+      loop_control:
+        label: "{{ item.0.hostname }}"
+
+- name: Check the binary repository server is ready for team scripts
+  hosts: lab_binary_repository
+  gather_facts: false
+  tasks:
+    - name: The scripts folder is there
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: scripts_ready
+
+- name: Update the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Groups and accounts from the CSV files (enables svc-gitlab now its password exists)
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: objects
+
+    - name: DNS records for every shared server
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: site
+
+- name: Build the VMs
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  tasks:
+    - name: Look for each server's VM in the lab folder
+      community.vmware.vmware_guest_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_gitlab_vcenter_folder }}"
+        name: "{{ item.hostname }}"
+      loop: "{{ lab_gitlab_new }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      register: lab_gitlab_existing
+      failed_when: >-
+        lab_gitlab_existing.failed | default(false)
+        and 'non-existing VM' not in (lab_gitlab_existing.msg | default(''))
+
+    - name: Note which servers still need building
+      ansible.builtin.set_fact:
+        lab_gitlab_to_build: "{{ lab_gitlab_existing.results | rejectattr('instance', 'defined') | map(attribute='item') | list }}"
+
+    # A server not built yet must not have its address taken by something else.
+    - name: Check the new servers' addresses are free
+      ansible.builtin.command:
+        cmd: ping -c 2 -W 1 {{ item.ip_address }}
+      loop: "{{ lab_gitlab_to_build }}"
+      loop_control:
+        label: "{{ item.hostname }} {{ item.ip_address }}"
+      register: lab_gitlab_ping
+      changed_when: false
+      failed_when: lab_gitlab_ping.rc == 0
+
+    - name: Read the datastore's free space
+      community.vmware.vmware_datastore_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        name: "{{ lab_vcenter_datastore }}"
+      register: lab_gitlab_datastore
+      when: lab_gitlab_to_build | length > 0
+
+    - name: Check there is room for the new servers
+      ansible.builtin.assert:
+        that: lab_gitlab_free_gb | int >= lab_gitlab_min_free_gb | int
+        fail_msg: >-
+          {{ lab_vcenter_datastore }} has {{ lab_gitlab_free_gb }} GB free; this phase
+          wants {{ lab_gitlab_min_free_gb }} GB (lab_gitlab_min_free_gb). No VM has been created.
+        quiet: true
+      vars:
+        lab_gitlab_free_gb: "{{ ((lab_gitlab_datastore.datastores | first).freeSpace / 1024**3) | int }}"
+      when: lab_gitlab_to_build | length > 0
+
+    # A new GitLab holds nothing yet: what was saved before stays saved.
+    - name: Forget the note that the old GitLab held team repositories
+      ansible.builtin.file:
+        path: "{{ lab_gitlab_backup_dir }}/.live"
+        state: absent
+      when: lab_gitlab_server.hostname in lab_gitlab_to_build | map(attribute='hostname')
+
+    - name: Describe each server for the build
+      ansible.builtin.set_fact:
+        lab_gitlab_builds: >-
+          {{ lab_gitlab_builds | default([]) + [{
+               'hostname': item.hostname,
+               'ip_address': item.ip_address,
+               'prefix': lab_resource_prefix,
+               'gateway': lab_resource_gateway,
+               'dns_servers': lab_gitlab_dcs | map(attribute='ip_address') | list,
+               'vcenter_folder': lab_gitlab_vcenter_folder,
+               'portgroup': lab_resource_portgroup,
+               'description': item.description }
+             | combine({'cpu': item.cpu} if item.cpu | default('') | length > 0 else {})
+             | combine({'memory_mb': item.memory_mb} if item.memory_mb | default('') | length > 0 else {})
+             | combine({'data_disk_gb': item.data_disk_gb} if item.data_disk_gb | default('') | length > 0 else {})] }}
+      loop: "{{ lab_gitlab_new }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+    - name: Create the VMs and start the install
+      ansible.builtin.include_role:
+        name: lab_rhel_iso_install
+        tasks_from: create
+      vars:
+        lab_rhel_iso_install_server: "{{ lab_gitlab_build }}"
+      loop: "{{ lab_gitlab_builds }}"
+      loop_control:
+        loop_var: lab_gitlab_build
+        label: "{{ lab_gitlab_build.hostname }}"
+
+    - name: Wait for each install (about 10 to 20 minutes)
+      ansible.builtin.include_role:
+        name: lab_rhel_iso_install
+        tasks_from: finish
+      vars:
+        lab_rhel_iso_install_server: "{{ lab_gitlab_build }}"
+      loop: "{{ lab_gitlab_builds }}"
+      loop_control:
+        loop_var: lab_gitlab_build
+        label: "{{ lab_gitlab_build.hostname }}"
+
+- name: Prepare both servers
+  hosts: lab_gitlab_new_servers
+  gather_facts: false
+  # Neither server is any use without the other.
+  any_errors_fatal: true
+  tasks:
+    - name: Updates, packages and time
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+      vars:
+        lab_rhel_server_ntp_servers: "{{ lab_gitlab_dc_names }}"
+        # These two stay on the release in lab.yml.
+        lab_rhel_server_hold: ["gitlab-ce*", "gitlab-runner*"]
+
+    - name: Trust the lab CA
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: trust_linux
+
+    - name: Firewall
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: firewall
+      vars:
+        lab_rhel_server_firewall: >-
+          {{ [{'port': 22, 'sources': lab_gitlab_admin_sources}]
+             + ([{'port': 443, 'sources': lab_gitlab_https_sources}] if 'lab_gitlab_host' in group_names else []) }}
+
+- name: Prepare GitLab's data disk and certificate
+  hosts: lab_gitlab_host
+  gather_facts: false
+  vars: &gitlab_tls
+    lab_rhel_server_tls_names: ["{{ lab_gitlab_fqdn }}"]
+    lab_rhel_server_tls_dir: /etc/gitlab/ssl
+  tasks:
+    - name: Data disk
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: data_disk
+      vars:
+        lab_rhel_server_data_vg: vg_gitlab
+        lab_rhel_server_data_lv: lv_gitlab
+        lab_rhel_server_data_mount: /var/opt/gitlab
+
+    - name: Certificate request, if a new one is needed
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: tls_request
+
+- name: Sign GitLab's certificate
+  hosts: lab_certificate_authority
+  gather_facts: false
+  tasks:
+    - name: Sign the request
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: sign_csr
+      vars:
+        lab_pki_csr_pem: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_rhel_server_csr_pem }}"
+      when: lab_pki_csr_pem | length > 0
+
+- name: Install GitLab
+  hosts: lab_gitlab_host
+  gather_facts: false
+  vars: *gitlab_tls
+  tasks:
+    - name: Put the certificate in place
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: tls_install
+
+    - name: GitLab CE
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: install
+      vars:
+        lab_gitlab_ldap_servers: "{{ lab_gitlab_dc_names }}"
+
+    - name: Administrator account, and a token for this run
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: access
+
+- name: Save and set up the repositories
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+  tasks:
+    - name: Save the team repositories first
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: save_scripts
+
+    - name: Groups, repositories, branch rules and the copy job
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: content
+
+- name: Give AD group members their access
+  hosts: lab_gitlab_host
+  gather_facts: false
+  tasks:
+    - name: Members script and timer
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: members
+
+- name: Install the runner
+  hosts: lab_gitlab_runner_host
+  gather_facts: false
+  tasks:
+    - name: Package, and check its registration
+      ansible.builtin.include_role:
+        name: lab_gitlab_runner
+        tasks_from: install
+
+- name: Install the script sync
+  hosts: lab_binary_repository
+  gather_facts: false
+  tasks:
+    - name: Script, timer, and which tokens it needs
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: scripts_install
+
+- name: Make the credentials they need
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+  tasks:
+    - name: Runner
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: runner_token
+      vars:
+        lab_gitlab_runner_name: "{{ groups['lab_gitlab_runner_host'][0] }}"
+      when: hostvars[groups['lab_gitlab_runner_host'][0]].lab_gitlab_runner_needs_token | bool
+
+    - name: Script sync
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: script_tokens
+      vars:
+        lab_gitlab_script_token_groups: "{{ hostvars[groups['lab_binary_repository'][0]].lab_binary_repo_script_tokens_needed }}"
+
+- name: Connect the runner
+  hosts: lab_gitlab_runner_host
+  gather_facts: false
+  tasks:
+    - name: Register it
+      ansible.builtin.include_role:
+        name: lab_gitlab_runner
+        tasks_from: register
+      vars:
+        lab_gitlab_runner_token: "{{ hostvars['localhost'].lab_gitlab_runner_new_token | default('') }}"
+
+- name: Start the script sync
+  hosts: lab_binary_repository
+  gather_facts: false
+  tasks:
+    - name: Tokens, timer and first copy
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: scripts_start
+      vars:
+        lab_binary_repo_script_new_tokens: "{{ hostvars['localhost'].lab_gitlab_script_new_tokens }}"
+
+# ── Tests ─────────────────────────────────────────────────────────────────────
+# From here on a failed test is noted, not fatal, so that every test runs and
+# what the tests made is always removed again. The last play decides.
+
+- name: Test the copy from GitHub, and commit a test script
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+  tasks:
+    - name: Run the copy job and compare the commits
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_copy
+
+    - name: Commit a test script to a team repository
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_script
+      vars:
+        lab_gitlab_test_step: commit
+
+    - name: Make a password for the temporary test account
+      ansible.builtin.set_fact:
+        lab_gitlab_test_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=30, chars=['ascii_letters', 'digits']) }}Aa1"
+      no_log: true
+
+- name: Copy the test script, and make a temporary account
+  hosts: lab_binary_repository:lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Run the script sync
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: scripts_now
+      when: "'lab_binary_repository' in group_names"
+
+    - name: Create the temporary account in the first team's group
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_account
+      vars:
+        lab_gitlab_test_step: create
+      when: "'lab_dc_first' in group_names"
+
+- name: Give the temporary account its access
+  hosts: lab_gitlab_host
+  gather_facts: false
+  tasks:
+    - name: Update the members
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: members_now
+
+- name: Test sign-in and the served script
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+  tasks:
+    - name: Sign in as the temporary account
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_signin
+      vars:
+        lab_gitlab_test_step: member
+
+    - name: Download the test script, then delete it
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_script
+      vars:
+        lab_gitlab_test_step: download
+
+- name: Take the temporary account out of the group, and check the script sync
+  hosts: lab_binary_repository:lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Remove it from the first team's group
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_account
+      vars:
+        lab_gitlab_test_step: leave
+      when: "'lab_dc_first' in group_names"
+
+    - name: Run the script sync, which removes the test script
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: scripts_now
+      when: "'lab_binary_repository' in group_names"
+
+    - name: The seed store sync and the tokens
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: scripts_verify
+      when: "'lab_binary_repository' in group_names"
+
+- name: Take its access away
+  hosts: lab_gitlab_host
+  gather_facts: false
+  tasks:
+    - name: Update the members
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: members_now
+
+- name: Test that access is gone
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+  tasks:
+    - name: Sign in as the temporary account again
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_signin
+      vars:
+        lab_gitlab_test_step: removed
+
+    - name: Check the test script is no longer served
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_script
+      vars:
+        lab_gitlab_test_step: gone
+
+- name: Delete the temporary account
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Remove it from the directory
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_account
+      vars:
+        lab_gitlab_test_step: delete
+
+- name: Finish and write the summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+    lab_gitlab_summary_file: "{{ lab_log_dir }}/gitlab-summary.txt"
+    lab_gitlab_results: >-
+      {{ [lab_gitlab_checks.server, lab_gitlab_checks.admin, lab_gitlab_checks.settings, lab_gitlab_checks.members,
+          lab_gitlab_checks.signin, lab_gitlab_checks.removed, lab_gitlab_checks.rules]
+         | map('combine', {'server': groups['lab_gitlab_host'][0]}) | list
+         + [lab_gitlab_checks.github | combine({'server': groups['lab_gitlab_runner_host'][0]})]
+         + ([lab_gitlab_checks.sync, lab_gitlab_checks.download, lab_gitlab_checks.gone]
+            + hostvars[groups['lab_binary_repository'][0]].lab_binary_repo_script_checks
+              | default([{'check': 'script checks', 'ok': false, 'detail': 'did not run'}]))
+           | map('combine', {'server': groups['lab_binary_repository'][0]}) | list }}
+  tasks:
+    - name: Check the server itself
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_server
+      vars:
+        lab_gitlab_test_members: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_members_result | default({'error': 'did not run'}) }}"
+        lab_gitlab_test_sync: "{{ hostvars[groups['lab_binary_repository'][0]].lab_binary_repo_script_result | default({'message': 'did not run'}) }}"
+
+    - name: Revoke this run's token
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: access_end
+
+    - name: Write {{ lab_gitlab_summary_file }}
+      ansible.builtin.template:
+        src: gitlab-summary.txt.j2
+        dest: "{{ lab_gitlab_summary_file }}"
+        mode: "0600"
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_gitlab_summary_file).splitlines() }}"
+
+    - name: Fail the run if any test failed
+      ansible.builtin.assert:
+        that: lab_gitlab_failures | int == 0
+        fail_msg: "{{ lab_gitlab_failures }} test(s) failed. See the summary above."
+        success_msg: GitLab, the runner and the script sync all passed.
+      vars:
+        lab_gitlab_failures: "{{ lab_gitlab_results | map(attribute='ok') | map('bool') | reject | list | length }}"

@@ -1,0 +1,24 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — scripts_stop.yml: stop copying from GitLab
+# =============================================================================
+# For when GitLab is destroyed: turns the timer off and deletes the tokens.
+# The scripts already here stay, so builds keep working.
+# =============================================================================
+
+- name: Look for the timer
+  ansible.builtin.stat:
+    path: /etc/systemd/system/testlab-script-sync.timer
+  register: lab_binary_repo_script_timer
+
+- name: Turn it off
+  ansible.builtin.systemd_service:
+    name: testlab-script-sync.timer
+    state: stopped
+    enabled: false
+  when: lab_binary_repo_script_timer.stat.exists
+
+- name: Delete the tokens
+  ansible.builtin.file:
+    path: "{{ lab_binary_repo_script_tokens }}"
+    state: absent

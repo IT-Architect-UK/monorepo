@@ -1,0 +1,112 @@
+---
+# =============================================================================
+# roles/lab_gitlab — test_script.yml: follow one script from GitLab to a build
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set. The script sync on
+# FILE01 runs between the steps. lab_gitlab_test_step:
+#
+#   commit    add a test script to the first team's first repository
+#   download  fetch it from the binary repository as a build would, compare the
+#             SHA-256, then delete it from GitLab
+#   gone      check that the binary repository no longer has it
+#
+# Adds "download" and "gone" to lab_gitlab_checks.
+# =============================================================================
+
+- name: List the team repositories
+  ansible.builtin.include_tasks: projects.yml
+
+- name: Name the test script
+  ansible.builtin.set_fact:
+    lab_gitlab_test_project: "{{ lab_gitlab_team_projects[0] }}"
+    lab_gitlab_test_api: >-
+      {{ lab_gitlab_url }}/api/v4/projects/{{ lab_gitlab_team_projects[0].path | replace('/', '%2F') }}/repository/files/testlab-selftest.ps1
+    lab_gitlab_test_url: >-
+      {{ lab_binary_repo_url }}{{ lab_binary_repo_scripts_path }}/{{ lab_gitlab_team_projects[0].team }}/{{
+         lab_gitlab_team_projects[0].environment }}/testlab-selftest.ps1
+
+- name: Commit it
+  when: lab_gitlab_test_step == 'commit'
+  block:
+    - name: Write a script that is different every time
+      ansible.builtin.set_fact:
+        lab_gitlab_test_content: "# Test script made by the gitlab phase. Safe to delete.\nWrite-Output '{{ now(utc=true).isoformat() }}'\n"
+
+    # A run that stopped halfway may have left the last one behind.
+    - name: Delete an old one
+      ansible.builtin.uri: &delete
+        url: "{{ lab_gitlab_test_api }}"
+        method: DELETE
+        headers: { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+        body_format: json
+        body: { branch: main, commit_message: Remove the self-test script }
+        status_code: [204, 400, 404]
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Add the new one
+      ansible.builtin.uri:
+        url: "{{ lab_gitlab_test_api }}"
+        method: POST
+        headers: { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+        body_format: json
+        body: { branch: main, commit_message: Add a self-test script, content: "{{ lab_gitlab_test_content }}" }
+        status_code: 201
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+- name: Download it
+  when: lab_gitlab_test_step == 'download'
+  block:
+    - name: Fetch it as {{ lab_binary_repo_username }}
+      ansible.builtin.uri: &download
+        url: "{{ lab_gitlab_test_url }}"
+        url_username: "{{ lab_binary_repo_username }}"
+        url_password: "{{ lab_binary_repo_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: lab_gitlab_test_download
+      failed_when: false
+      no_log: true
+
+    - name: Delete it from GitLab
+      ansible.builtin.uri: *delete
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Keep the result for the summary
+      ansible.builtin.set_fact:
+        lab_gitlab_checks: "{{ lab_gitlab_checks | combine({'download': lab_gitlab_download_check}) }}"
+      vars:
+        lab_gitlab_download_same: "{{ lab_gitlab_test_download.content | default('') | hash('sha256') == lab_gitlab_test_content | hash('sha256') }}"
+        lab_gitlab_download_check:
+          check: script download
+          ok: "{{ lab_gitlab_test_download.status | default(0) == 200 and lab_gitlab_download_same }}"
+          detail: >-
+            {{ 'a script committed to ' ~ lab_gitlab_test_project.path ~ ' was served with the same SHA-256'
+                 if lab_gitlab_test_download.status | default(0) == 200 and lab_gitlab_download_same
+               else 'the served script is different from the committed one' if lab_gitlab_test_download.status | default(0) == 200
+               else 'HTTP ' ~ (lab_gitlab_test_download.status | default('no answer')) ~ ' for ' ~ lab_gitlab_test_url }}
+
+- name: Check it is gone
+  when: lab_gitlab_test_step == 'gone'
+  block:
+    - name: Try to fetch it again
+      ansible.builtin.uri: *download
+      register: lab_gitlab_test_download
+      failed_when: false
+      no_log: true
+
+    - name: Keep the result for the summary
+      ansible.builtin.set_fact:
+        lab_gitlab_checks: "{{ lab_gitlab_checks | combine({'gone': lab_gitlab_gone_check}) }}"
+      vars:
+        lab_gitlab_gone_check:
+          check: script removal
+          ok: "{{ lab_gitlab_test_download.status | default(0) == 404 }}"
+          detail: >-
+            {{ 'deleted in GitLab, and no longer served' if lab_gitlab_test_download.status | default(0) == 404
+               else 'the test script should be gone, but the server answered HTTP ' ~ (lab_gitlab_test_download.status | default('nothing')) }}

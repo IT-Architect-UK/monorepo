@@ -72,8 +72,8 @@
     opts: defaults,nodev,nosuid
     state: mounted
 
-# data and staging belong to root: only the seed sync writes them, and the
-# container reads data read-only. evidence and the SFTPGo database belong to
+# data, scripts and their working folders belong to root: only the two syncs
+# write them, and the container reads data and scripts read-only. evidence and the SFTPGo database belong to
 # the container's user.
 - name: Create the repository folders
   ansible.builtin.file:
@@ -85,6 +85,8 @@
   loop:
     - { path: "{{ lab_binary_repo_data_dir }}", owner: "0", mode: "0755" }
     - { path: "{{ lab_binary_repo_staging_dir }}", owner: "0", mode: "0700" }
+    - { path: "{{ lab_binary_repo_scripts_dir }}", owner: "0", mode: "0755" }
+    - { path: "{{ lab_binary_repo_script_work_dir }}", owner: "0", mode: "0700" }
     - { path: "{{ lab_binary_repo_evidence_dir }}", owner: "{{ lab_binary_repo_container_uid }}", mode: "0750" }
     - { path: "{{ lab_binary_repo_state_dir }}", owner: "{{ lab_binary_repo_container_uid }}", mode: "0700" }
   loop_control:

@@ -1,0 +1,54 @@
+# =============================================================================
+# gitlab.rb — GitLab CE on {{ inventory_hostname }}
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_gitlab). Readable by root
+# only: it holds the password of the account that looks people up in AD.
+# Every setting not listed here keeps the package's default.
+# =============================================================================
+
+external_url '{{ lab_gitlab_url }}'
+
+# ── HTTPS: a certificate from the lab CA, and nothing on port 80 ─────────────
+letsencrypt['enable'] = false
+nginx['redirect_http_to_https'] = false
+nginx['ssl_certificate'] = '{{ lab_gitlab_config_dir }}/ssl/{{ lab_gitlab_fqdn }}.crt'
+nginx['ssl_certificate_key'] = '{{ lab_gitlab_config_dir }}/ssl/{{ lab_gitlab_fqdn }}.key'
+nginx['ssl_protocols'] = 'TLSv1.2 TLSv1.3'
+
+# ── Sign-in with lab domain accounts, over LDAPS ─────────────────────────────
+# Only direct members of the listed AD groups may sign in. The certificate is
+# checked against the lab CA (see trusted-certs).
+gitlab_rails['ldap_enabled'] = true
+gitlab_rails['ldap_servers'] = {
+  'main' => {
+    'label' => '{{ lab_domain }}',
+    'hosts' => [{{ lab_gitlab_ldap_servers | map('regex_replace', '^(.*)$', "['\\1', 636]") | join(', ') }}],
+    'uid' => 'sAMAccountName',
+    'encryption' => 'simple_tls',
+    'verify_certificates' => true,
+    'active_directory' => true,
+    'bind_dn' => '{{ lab_gitlab_ldap_username }}@{{ lab_domain }}',
+    'password' => {{ lab_gitlab_ldap_password | to_json | replace('#', '\\#') }},
+    'base' => '{{ lab_domain | split('.') | map('regex_replace', '^', 'DC=') | join(',') }}',
+    'user_filter' => '(|{% for dn in lab_gitlab_ad_group_dns %}(memberOf={{ dn }}){% endfor %})',
+    'allow_username_or_email_login' => false,
+    'lowercase_usernames' => true,
+    'block_auto_created_users' => false
+  }
+}
+
+# ── What people may do ───────────────────────────────────────────────────────
+# Groups and projects come from the automation, not from the web pages.
+gitlab_rails['gitlab_default_can_create_group'] = false
+gitlab_rails['gitlab_default_projects_limit'] = 0
+gitlab_rails['gitlab_username_changing_enabled'] = false
+
+# ── Nothing leaves the server by itself ──────────────────────────────────────
+gitlab_rails['gitlab_email_enabled'] = false
+gitlab_rails['usage_ping_enabled'] = false
+
+# ── Only what the lab uses ───────────────────────────────────────────────────
+gitlab_rails['pipeline_schedule_worker_cron'] = '{{ lab_gitlab_schedule_poll }}'
+gitlab_kas['enable'] = false
+registry['enable'] = false
+prometheus_monitoring['enable'] = false

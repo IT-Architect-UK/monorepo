@@ -1,0 +1,68 @@
+---
+# =============================================================================
+# roles/lab_gitlab — test_signin.yml: does the temporary account get in?
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set. Reads the first
+# team's first repository with the temporary account's AD user name and
+# password, as Git does. lab_gitlab_test_step:
+#   member   it is in the team's AD group: it must get in
+#   removed  it no longer is: it must be refused; then its GitLab account goes
+# Adds "signin" or "removed" to lab_gitlab_checks.
+# =============================================================================
+
+- name: List the team repositories
+  ansible.builtin.include_tasks: projects.yml
+
+- name: Open the repository as the temporary account
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/{{ lab_gitlab_team_projects[0].path }}.git/info/refs?service=git-upload-pack"
+    url_username: "{{ lab_gitlab_test_username }}"
+    url_password: "{{ lab_gitlab_test_password }}"
+    force_basic_auth: true
+  register: lab_gitlab_test_open
+  failed_when: false
+  no_log: true
+
+- name: Keep the result for the summary
+  ansible.builtin.set_fact:
+    lab_gitlab_checks: >-
+      {{ lab_gitlab_checks | combine({'signin': lab_gitlab_signin_check} if lab_gitlab_test_step == 'member'
+                                     else {'removed': lab_gitlab_removed_check}) }}
+  vars:
+    lab_gitlab_test_code: "{{ lab_gitlab_test_open.status | default(0) | int }}"
+    lab_gitlab_signin_check:
+      check: AD sign-in
+      ok: "{{ lab_gitlab_test_code | int == 200 }}"
+      detail: >-
+        {{ 'a new member of ' ~ lab_gitlab_team_projects[0].team ~ "'s AD group could open " ~ lab_gitlab_team_projects[0].path
+           if lab_gitlab_test_code | int == 200 else 'refused: HTTP ' ~ lab_gitlab_test_code }}
+    # Only meaningful if the same account got in before.
+    lab_gitlab_removed_check:
+      check: access removal
+      ok: "{{ lab_gitlab_checks.signin.ok | bool and lab_gitlab_test_code | int in [401, 403, 404] }}"
+      detail: >-
+        {{ 'the sign-in test before this one failed' if not lab_gitlab_checks.signin.ok | bool
+           else 'refused once out of the AD group (HTTP ' ~ lab_gitlab_test_code ~ ')' if lab_gitlab_test_code | int in [401, 403, 404]
+           else 'still not refused after leaving the AD group: HTTP ' ~ lab_gitlab_test_code }}
+
+- name: Remove the temporary account from GitLab
+  when: lab_gitlab_test_step == 'removed'
+  block:
+    - name: Find it
+      ansible.builtin.uri:
+        url: "{{ lab_gitlab_url }}/api/v4/users?username={{ lab_gitlab_test_username }}"
+        headers: { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+      register: lab_gitlab_test_user
+      failed_when: false
+      no_log: true
+
+    - name: Delete it
+      ansible.builtin.uri:
+        url: "{{ lab_gitlab_url }}/api/v4/users/{{ item }}?hard_delete=true"
+        method: DELETE
+        headers: { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+        status_code: 204
+      loop: "{{ lab_gitlab_test_user.json | default([], true) | map(attribute='id') | list }}"
+      changed_when: false
+      failed_when: false
+      no_log: true

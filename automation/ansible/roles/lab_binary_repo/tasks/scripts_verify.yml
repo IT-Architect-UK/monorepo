@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — scripts_verify.yml: two promises about team scripts
+# =============================================================================
+# Sets lab_binary_repo_script_checks: a list of { check, ok, detail }.
+#   - a pull from the seed store leaves the team scripts alone
+#   - the tokens on this server cannot change anything in GitLab
+# =============================================================================
+
+- name: Fingerprint the served scripts
+  ansible.builtin.shell: &fingerprint
+    cmd: >-
+      set -o pipefail &&
+      find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum | cut -c 1-64
+    chdir: "{{ lab_binary_repo_scripts_dir }}"
+    executable: /bin/bash
+  register: lab_binary_repo_scripts_before
+  changed_when: false
+
+- name: Pull from the seed store
+  ansible.builtin.systemd_service:
+    name: testlab-seed-sync.service
+    state: started
+  register: lab_binary_repo_scripts_seed_run
+  changed_when: false
+  failed_when: false
+
+- name: Fingerprint them again
+  ansible.builtin.shell: *fingerprint
+  register: lab_binary_repo_scripts_after
+  changed_when: false
+
+- name: Try to write to every team repository with this server's tokens
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/testlab-script-sync write-refused
+  register: lab_binary_repo_scripts_write
+  changed_when: false
+  failed_when: false
+
+- name: Keep the results for the summary
+  ansible.builtin.set_fact:
+    lab_binary_repo_script_checks:
+      - check: seed sync apart
+        ok: "{{ lab_binary_repo_scripts_untouched and lab_binary_repo_scripts_pulled }}"
+        detail: >-
+          {{ 'the seed store sync left the team scripts as they were' if lab_binary_repo_scripts_untouched and lab_binary_repo_scripts_pulled
+             else 'the seed store sync failed: journalctl -u testlab-seed-sync' if lab_binary_repo_scripts_untouched
+             else 'the seed store sync changed the team scripts' }}
+      - check: read-only tokens
+        ok: "{{ lab_binary_repo_scripts_write.rc == 0 }}"
+        detail: "{{ (lab_binary_repo_scripts_write.stdout_lines | default([], true) | last | default('the check did not run')) | truncate(100) }}"
+  vars:
+    lab_binary_repo_scripts_untouched: "{{ lab_binary_repo_scripts_before.stdout == lab_binary_repo_scripts_after.stdout }}"
+    lab_binary_repo_scripts_pulled: "{{ 'failed' not in (lab_binary_repo_scripts_seed_run.msg | default('')) }}"

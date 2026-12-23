@@ -58,7 +58,7 @@ If a build stalls, the run saves a screenshot of the console to
 
 Three CSV files in `infrastructure/testlab/data/` describe the directory. To
 change it, edit the CSV and run the phase again. Rows are added or updated,
-never deleted.
+never deleted, except the accounts listed in `lab_ad_retired_accounts`.
 
 | File | One row per | Notes |
 |------|-------------|-------|
@@ -80,7 +80,7 @@ first run and keeps it in your `local.yml`, out of the repository.
 | `testlab-admin-password` | `lab_bws_template_admin_password_id` | Yes: the built-in Administrator, which becomes the domain Administrator |
 | `testlab-dsrm-password` | `lab_bws_dsrm_password_id` | Yes: Directory Services Restore Mode |
 | `svc-ansible` | `lab_bws_binary_repo_password_id` | No: `svc-ansible` stays disabled without it |
-| `testlab-scriptsync-password` | `lab_bws_scriptsync_password_id` | No: `svc-scriptsync` stays disabled without it |
+| `svc-gitlab` | `lab_bws_gitlab_ldap_password_id` | No: `svc-gitlab` stays disabled without it |
 | `testlab-named-admin-password` | `lab_bws_named_admin_password_id` | No: your admin account stays disabled without it |
 
 `lab.sh` asks for each required ID it cannot find and saves it in `local.yml`.

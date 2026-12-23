@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — scripts_ready.yml: can this server take team scripts?
+# =============================================================================
+# The repositories phase makes the scripts folder and serves it. A FILE01
+# built before that was added needs one more run of that phase.
+# =============================================================================
+
+- name: Look for the scripts folder in the SFTPGo settings
+  ansible.builtin.command:
+    cmd: grep -q /srv/sftpgo/scripts /etc/containers/systemd/sftpgo.container
+  register: lab_binary_repo_scripts_ready
+  changed_when: false
+  failed_when: false
+
+- name: Stop if it is not there
+  ansible.builtin.assert:
+    that: lab_binary_repo_scripts_ready.rc == 0
+    fail_msg: >-
+      {{ inventory_hostname }} does not serve a scripts folder yet. Run lab.sh repositories
+      once more, then this phase again. Nothing has been created.
+    quiet: true

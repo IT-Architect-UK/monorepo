@@ -1,0 +1,11 @@
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo).
+[Unit]
+Description=Copy the team scripts from GitLab every {{ lab_binary_repo_script_sync_minutes }} minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec={{ lab_binary_repo_script_sync_minutes }}min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

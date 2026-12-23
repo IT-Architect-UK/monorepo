@@ -1,0 +1,68 @@
+---
+# =============================================================================
+# roles/lab_gitlab — save_scripts.yml: save the team repositories
+# =============================================================================
+# The team repositories exist only in this GitLab. This copies every one,
+# with its full history, to lab_gitlab_backup_dir on the control node, so that
+# the next GitLab can start from them (restore in content.yml). Issues and
+# merge request discussions are not saved.
+#
+# Saves every project except the lab code's own, so one whose team was removed
+# from gitlab-teams.csv is still kept. Does nothing until content.yml has set
+# up the repositories once (it leaves a note, .live, in the same folder).
+#
+# Runs on the control node, with lab_gitlab_api_token set.
+# =============================================================================
+
+- name: Look for the note that this GitLab holds team repositories
+  ansible.builtin.stat:
+    path: "{{ lab_gitlab_backup_dir }}/.live"
+  register: lab_gitlab_live
+
+- name: Save the team repositories
+  when: lab_gitlab_live.stat.exists
+  block:
+    - name: List every project
+      ansible.builtin.uri:
+        url: "{{ lab_gitlab_url }}/api/v4/projects?simple=true&per_page=100"
+        headers: { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+      register: lab_gitlab_all_projects
+      no_log: true
+
+    - name: Keep the ones that belong to teams
+      ansible.builtin.set_fact:
+        lab_gitlab_to_save: >-
+          {{ lab_gitlab_all_projects.json | map(attribute='path_with_namespace')
+             | reject('match', lab_gitlab_platform_group ~ '/') | sort }}
+
+    # The list is one page: say so rather than leave a repository out.
+    - name: Check that the list is complete
+      ansible.builtin.assert:
+        that:
+          - lab_gitlab_all_projects.x_total | int == lab_gitlab_all_projects.json | length
+          - lab_gitlab_to_save | length > 0
+        fail_msg: >-
+          GitLab has {{ lab_gitlab_all_projects.x_total }} projects, but only
+          {{ lab_gitlab_all_projects.json | length }} could be listed. Nothing was saved.
+        quiet: true
+
+    - name: Copy them to the control node
+      ansible.builtin.command:
+        argv:
+          - bash
+          - "{{ role_path }}/files/team-scripts.sh"
+          - save
+          - "{{ lab_gitlab_backup_dir }}"
+      environment:
+        GITLAB_URL: "{{ lab_gitlab_url }}"
+        GITLAB_TOKEN: "{{ lab_gitlab_api_token }}"
+        PROJECTS: "{{ lab_gitlab_to_save | join(' ') }}"
+        KEEP: "{{ lab_gitlab_backup_keep | string }}"
+      register: lab_gitlab_save_run
+      changed_when: "'Saved' in lab_gitlab_save_run.stdout"
+
+- name: Keep the result for the summary
+  ansible.builtin.set_fact:
+    lab_gitlab_saved: >-
+      {{ lab_gitlab_save_run.stdout_lines | last if lab_gitlab_live.stat.exists
+         else 'Nothing to save: this GitLab holds no team repositories yet.' }}

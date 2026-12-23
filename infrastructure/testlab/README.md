@@ -69,7 +69,8 @@ command again.
 | Network | `network` | `LAB_` rule groups on the OPNsense firewall: [docs/network.md](docs/network.md) | Built |
 | Identity | `identity` | testlab.private forest: DC01 and DC02, DNS, OUs, groups, service accounts: [docs/identity.md](docs/identity.md) | Built |
 | Repositories | `repositories` | CA01 (lab certificate authority, LDAPS), WSUS01 and FILE01 (binary repository): [docs/repositories.md](docs/repositories.md) | Built |
-| Services | `services` | GitLab and its runner, AAP | Planned |
+| GitLab | `gitlab` | GITLAB01 and RUNNER01: a copy of this repository, the team script repositories, and their sync to FILE01: [docs/gitlab.md](docs/gitlab.md) | Built |
+| Automation platform | `aap` | Ansible Automation Platform on AAP01 | Planned |
 | Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Planned |
 | Server builds | `servers` | CSV deployment with build layers 4 to 10 | Planned |
 
@@ -86,7 +87,11 @@ ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
 ```
 
 To undo one phase and keep the rest, for example to rebuild step 4 without
-touching the DCs: `lab.sh destroy repositories`.
+touching the DCs: `lab.sh destroy repositories` or `lab.sh destroy gitlab`.
+
+The team script repositories exist only in the lab's GitLab, so a destroy first
+saves them to `~/testlab-backups/gitlab` on the control node, and stops if it
+cannot. The next GitLab starts from that copy.
 
 Destroy deletes only VMs and templates that are both inside the `TestLab`
 VM folder **and** tagged `testlab`, then the empty folders and the tag.

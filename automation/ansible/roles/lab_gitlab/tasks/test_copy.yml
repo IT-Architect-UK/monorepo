@@ -1,0 +1,93 @@
+---
+# =============================================================================
+# roles/lab_gitlab — test_copy.yml: run the copy job and compare the commits
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set. Starts the schedule
+# now instead of waiting for it, then compares main here with main on GitHub.
+# Adds "github" to lab_gitlab_checks: { check, ok, detail }.
+# =============================================================================
+
+- name: Find the schedule
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_job_api }}/pipeline_schedules"
+    headers: &token { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+  vars: &job_api
+    lab_gitlab_job_api: "{{ lab_gitlab_url }}/api/v4/projects/{{ lab_gitlab_job_project | replace('/', '%2F') }}"
+  register: lab_gitlab_schedules
+  failed_when: false
+  no_log: true
+
+- name: Look up the last copy so far
+  ansible.builtin.uri: &last_copy
+    url: "{{ lab_gitlab_job_api }}/pipelines?per_page=1"
+    headers: *token
+  vars: *job_api
+  register: lab_gitlab_last_copy
+  failed_when: false
+  no_log: true
+
+- name: Start one now
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_job_api }}/pipeline_schedules/{{ lab_gitlab_schedules.json[0].id }}/play"
+    method: POST
+    headers: *token
+    status_code: 201
+  vars: *job_api
+  when: lab_gitlab_schedules.json | default([], true) | length > 0
+  register: lab_gitlab_started
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Wait for it to finish (up to 10 minutes)
+  ansible.builtin.uri: *last_copy
+  vars:
+    <<: *job_api
+    lab_gitlab_copy_now: "{{ lab_gitlab_new_copy.json | default([], true) | first | default({}) }}"
+    lab_gitlab_copy_before: "{{ (lab_gitlab_last_copy.json | default([], true) | first | default({})).id | default(0) }}"
+  register: lab_gitlab_new_copy
+  until: >-
+    lab_gitlab_copy_now.status | default('') in ['success', 'failed', 'canceled', 'skipped']
+    and (lab_gitlab_copy_now.id | int > lab_gitlab_copy_before | int or lab_gitlab_started.status | default(0) != 201)
+  retries: 60
+  delay: 10
+  failed_when: false
+  no_log: true
+
+# Twice, a little apart, in case GitHub's main moved during the copy.
+- name: Compare the commits at the end of both main branches
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      source=$(git ls-remote {{ lab_gitlab_source_url | quote }} refs/heads/{{ lab_gitlab_source_branch | quote }} | cut -f 1);
+      copy=$(git ls-remote {{ (lab_gitlab_url ~ '/' ~ lab_gitlab_sync_project ~ '.git') | quote }} refs/heads/main | cut -f 1);
+      echo "${source:-none} ${copy:-none}";
+      test -n "$source" && test "$source" = "$copy"
+    executable: /bin/bash
+  environment:
+    GIT_TERMINAL_PROMPT: "0"
+    # For GitLab only: GitHub never sees this header.
+    GIT_CONFIG_COUNT: "1"
+    GIT_CONFIG_KEY_0: "http.{{ lab_gitlab_url }}/.extraHeader"
+    GIT_CONFIG_VALUE_0: "Authorization: Basic {{ ('token:' ~ lab_gitlab_api_token) | b64encode }}"
+  register: lab_gitlab_commits
+  until: lab_gitlab_commits.rc == 0
+  retries: 2
+  delay: 10
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Keep the result for the summary
+  ansible.builtin.set_fact:
+    lab_gitlab_checks: "{{ lab_gitlab_checks | default({}) | combine({'github': lab_gitlab_copy_check}) }}"
+  vars:
+    lab_gitlab_copy_ids: "{{ (lab_gitlab_commits.stdout | default('none none', true)).split() }}"
+    lab_gitlab_copy_state: "{{ (lab_gitlab_new_copy.json | default([], true) | first | default({})).status | default('no job ran') }}"
+    lab_gitlab_copy_check:
+      check: copy from GitHub
+      ok: "{{ lab_gitlab_commits.rc == 0 and lab_gitlab_copy_state == 'success' }}"
+      detail: >-
+        {{ (('main is at ' ~ lab_gitlab_copy_ids[0][:7] ~ ' on both') if lab_gitlab_commits.rc == 0
+            else ('GitHub is at ' ~ lab_gitlab_copy_ids[0][:7] ~ ', GitLab at ' ~ lab_gitlab_copy_ids[1][:7]))
+           ~ ', last job: ' ~ lab_gitlab_copy_state }}

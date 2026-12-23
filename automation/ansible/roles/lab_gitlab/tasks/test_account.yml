@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# roles/lab_gitlab — test_account.yml: a temporary AD account for the tests
+# =============================================================================
+# Runs on the first domain controller. lab_gitlab_test_step:
+#   create  the account, as a member of the first team's AD group
+#   leave   take it out of that group
+#   delete  remove it from the directory
+# A failure is not fatal: the sign-in tests report it.
+# =============================================================================
+
+- name: Read the team list
+  ansible.builtin.include_tasks: projects.yml
+
+- name: Create the account
+  microsoft.ad.user:
+    name: "{{ lab_gitlab_test_username }}"
+    sam_account_name: "{{ lab_gitlab_test_username }}"
+    upn: "{{ lab_gitlab_test_username }}@{{ lab_domain }}"
+    path: "OU=Service Accounts,OU=Domain Users,DC={{ lab_domain | replace('.', ',DC=') }}"
+    description: Temporary account of the gitlab phase's sign-in test
+    password: "{{ hostvars['localhost'].lab_gitlab_test_password }}"
+    update_password: always
+    enabled: true
+    groups:
+      add: ["{{ lab_gitlab_teams[0].ad_group }}"]
+    state: present
+  when: lab_gitlab_test_step == 'create'
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Take it out of the group
+  microsoft.ad.user:
+    identity: "{{ lab_gitlab_test_username }}"
+    groups:
+      remove: ["{{ lab_gitlab_teams[0].ad_group }}"]
+    state: present
+  when: lab_gitlab_test_step == 'leave'
+  changed_when: false
+  failed_when: false
+
+- name: Delete the account
+  microsoft.ad.user:
+    identity: "{{ lab_gitlab_test_username }}"
+    state: absent
+  when: lab_gitlab_test_step == 'delete'
+  changed_when: false

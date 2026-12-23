@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# roles/lab_gitlab — package.yml: a package from packages.gitlab.com
+# =============================================================================
+# Used for GitLab itself and, on RUNNER01, for the runner. Installs the newest
+# patch of the release in lab_gitlab_version and never moves past it.
+#   lab_gitlab_package       package name
+#   lab_gitlab_package_repo  its repository on packages.gitlab.com
+# =============================================================================
+
+- name: Look for the {{ lab_gitlab_package }} repository
+  ansible.builtin.command:
+    cmd: grep -rlF "packages.gitlab.com/{{ lab_gitlab_package_repo }}/" /etc/yum.repos.d
+  register: lab_gitlab_repo_file
+  changed_when: false
+  failed_when: lab_gitlab_repo_file.rc not in [0, 1]
+
+# GitLab's documented way to add its repository, signing keys included.
+- name: Add the repository
+  when: lab_gitlab_repo_file.rc == 1
+  block:
+    - name: Download GitLab's repository set-up script
+      ansible.builtin.get_url:
+        url: "https://packages.gitlab.com/install/repositories/{{ lab_gitlab_package_repo }}/script.rpm.sh"
+        dest: "/root/{{ lab_gitlab_package }}-repository.sh"
+        mode: "0700"
+        force: true
+
+    - name: Run it
+      ansible.builtin.command:
+        cmd: "bash /root/{{ lab_gitlab_package }}-repository.sh"
+      changed_when: true
+
+# "present" would keep an older patch; the version is held to one release.
+- name: Install the newest {{ lab_gitlab_version }} patch of {{ lab_gitlab_package }}
+  ansible.builtin.dnf:  # noqa: package-latest
+    name: "{{ lab_gitlab_package }}-{{ lab_gitlab_version }}.*"
+    state: latest

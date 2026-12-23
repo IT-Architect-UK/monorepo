@@ -1,0 +1,12 @@
+---
+# =============================================================================
+# roles/lab_gitlab_runner — defaults
+# =============================================================================
+# The release is lab_gitlab_version in lab.yml, the same as GitLab's.
+
+# The runner's settings, including its token (root only).
+lab_gitlab_runner_config: /etc/gitlab-runner/config.toml
+
+# Token for a new registration, from roles/lab_gitlab (runner_token.yml).
+# Empty: keep the current registration.
+lab_gitlab_runner_token: ""

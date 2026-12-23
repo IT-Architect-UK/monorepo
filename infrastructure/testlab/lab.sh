@@ -36,8 +36,8 @@ TOKEN_FILE="$HOME/.config/testlab/bws-token"
 LOG_DIR="$HOME/testlab-logs"
 STATE_DIR="$HOME/.cache/testlab"
 UNSET_ID="00000000-0000-0000-0000-000000000000"
-PHASES="foundation sources network identity repositories"
-DESTROYABLE="repositories"
+PHASES="foundation sources network identity repositories gitlab"
+DESTROYABLE="repositories gitlab"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 die()  { printf '\n\033[1;31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -146,6 +146,12 @@ phase_settings() {
         "password of svc-ansible, which downloads from the binary repository"
       need_secret_id lab_bws_binary_repo_admin_password_id repo-admin \
         "password of repo-admin, the binary repository's local administrator"
+      ;;
+    gitlab)
+      need_secret_id lab_bws_gitlab_admin_password_id gitlab-admin \
+        "password of gitlab-admin, GitLab's local administrator"
+      need_secret_id lab_bws_gitlab_ldap_password_id svc-gitlab \
+        "password of svc-gitlab, which GitLab looks people up in the lab domain with"
       ;;
   esac
 }

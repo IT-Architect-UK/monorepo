@@ -1,0 +1,49 @@
+# =============================================================================
+# Copy the lab code from GitHub into this GitLab
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_gitlab): change it there.
+#
+# GitHub is the master copy. The schedule "{{ lab_gitlab_sync_schedule }}" runs
+# this every {{ lab_gitlab_sync_minutes }} minutes and makes the main branch of {{ lab_gitlab_sync_project }}
+# exactly the same as GitHub's, with the same commit IDs.
+#
+# SYNC_TOKEN (Settings > CI/CD > Variables) may push to that one project.
+# =============================================================================
+
+variables:
+  SOURCE: {{ lab_gitlab_source_url }}
+  BRANCH: {{ lab_gitlab_source_branch }}
+  TARGET: {{ lab_gitlab_url }}/{{ lab_gitlab_sync_project }}.git
+  # This job needs none of this project's own files.
+  GIT_STRATEGY: none
+
+copy-from-github:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+  interruptible: false
+  resource_group: copy-from-github
+  timeout: 10 minutes
+  retry: 1
+  script:
+    - |
+      set -euo pipefail
+      # The token reaches git through a helper, so it is never on a command line.
+      gitlab() {
+        git -c credential.helper= \
+            -c credential.helper='!f() { echo username=sync; echo "password=$SYNC_TOKEN"; }; f' "$@"
+      }
+      head_of() { cut -f 1; }
+
+      source_commit="$(git ls-remote "$SOURCE" "refs/heads/$BRANCH" | head_of)"
+      target_commit="$(gitlab ls-remote "$TARGET" "refs/heads/main" | head_of)"
+      [ -n "$source_commit" ] || { echo "No branch $BRANCH at $SOURCE"; exit 1; }
+      if [ "$source_commit" = "$target_commit" ]; then
+        echo "Already up to date at $source_commit"
+        exit 0
+      fi
+
+      work="$(mktemp -d)"
+      trap 'rm -rf "$work"' EXIT
+      git clone --quiet --bare --single-branch --no-tags --branch "$BRANCH" "$SOURCE" "$work"
+      gitlab -C "$work" push --force "$TARGET" "refs/heads/$BRANCH:refs/heads/main"
+      echo "Copied $(git -C "$work" log -1 --format='%h %s' "$BRANCH")"

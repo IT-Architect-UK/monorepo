@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# roles/lab_gitlab — projects.yml: the list of groups and team repositories
+# =============================================================================
+# Turns gitlab-teams.csv and lab_gitlab_environments into:
+#   lab_gitlab_teams          the CSV rows
+#   lab_gitlab_team_projects  one { team, environment, group, path } for each
+#                             team and environment
+# Runs on whichever host needs the list.
+# =============================================================================
+
+- name: Read the team list
+  ansible.builtin.set_fact:
+    lab_gitlab_teams: "{{ lookup('ansible.builtin.file', lab_gitlab_teams_csv) | community.general.from_csv }}"
+
+- name: Work out each team's repositories
+  ansible.builtin.set_fact:
+    lab_gitlab_team_projects: >-
+      {%- set found = [] -%}
+      {%- for team in lab_gitlab_teams -%}
+      {%-   for environment in lab_gitlab_environments -%}
+      {%-     set _ = found.append({'team': team.team, 'group': team.group, 'environment': environment,
+                                    'path': team.group ~ '/' ~ team.group ~ '-' ~ environment | lower}) -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ found }}

@@ -1,0 +1,16 @@
+---
+# =============================================================================
+# roles/lab_gitlab_runner — RUNNER01, which copies the lab code from GitHub
+# =============================================================================
+# Two entry points, because the token is made on the control node in between:
+#
+#   install.yml   package, and check whether GitLab still knows this runner
+#                 (lab_gitlab_runner_needs_token)
+#   register.yml  register with lab_gitlab_runner_token
+#
+# There is nothing to run without tasks_from.
+# =============================================================================
+
+- name: Explain how to use this role
+  ansible.builtin.fail:
+    msg: Use include_role with tasks_from (install or register).

@@ -1,0 +1,95 @@
+---
+# =============================================================================
+# roles/lab_gitlab — install.yml: settings, package, first start
+# =============================================================================
+# The settings go in before the package, so GitLab never starts with defaults.
+# "gitlab-ctl reconfigure" applies them. It runs whenever the settings, the
+# certificates or the version differ from the last time it succeeded, so a run
+# that stops halfway is picked up by the next one.
+# =============================================================================
+
+# The modes are the package's own choice.
+- name: Create GitLab's settings folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ lab_gitlab_config_dir }}", mode: "0775" }
+    - { path: "{{ lab_gitlab_config_dir }}/trusted-certs", mode: "0755" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Trust the lab CA (for LDAPS to the domain controllers)
+  ansible.builtin.copy:
+    src: "{{ lab_pki_root_anchor }}"
+    dest: "{{ lab_gitlab_config_dir }}/trusted-certs/{{ lab_name }}-root-ca.crt"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write the settings (holds the look-up account's password)
+  ansible.builtin.template:
+    src: gitlab.rb.j2
+    dest: "{{ lab_gitlab_config_dir }}/gitlab.rb"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the package
+  ansible.builtin.include_tasks: package.yml
+  vars:
+    lab_gitlab_package: gitlab-ce
+    lab_gitlab_package_repo: gitlab/gitlab-ce
+
+- name: Work out what the settings and version should be
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail &&
+      cat gitlab.rb ssl/{{ lab_gitlab_fqdn | quote }}.crt trusted-certs/{{ lab_name | quote }}-root-ca.crt
+      /opt/gitlab/version-manifest.txt | sha256sum | cut -d ' ' -f 1
+    chdir: "{{ lab_gitlab_config_dir }}"
+    executable: /bin/bash
+  register: lab_gitlab_wanted
+  changed_when: false
+
+- name: Read what was last applied
+  ansible.builtin.slurp:
+    src: "{{ lab_gitlab_config_dir }}/.{{ lab_name }}-applied"
+  register: lab_gitlab_applied
+  failed_when: false
+
+- name: Apply the settings (5 to 10 minutes the first time)
+  when: (lab_gitlab_applied.content | default('') | b64decode | trim) != lab_gitlab_wanted.stdout
+  block:
+    - name: Reconfigure GitLab
+      ansible.builtin.command:
+        cmd: gitlab-ctl reconfigure
+      changed_when: true
+
+    # A renewed certificate has the same file name, so nginx must be told.
+    - name: Load the current certificate
+      ansible.builtin.command:
+        cmd: gitlab-ctl hup nginx
+      changed_when: true
+
+    - name: Remember what was applied
+      ansible.builtin.copy:
+        content: "{{ lab_gitlab_wanted.stdout }}\n"
+        dest: "{{ lab_gitlab_config_dir }}/.{{ lab_name }}-applied"
+        owner: root
+        group: root
+        mode: "0600"
+
+- name: Wait for the web pages
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/users/sign_in"
+    validate_certs: true
+  register: lab_gitlab_answer
+  until: lab_gitlab_answer.status == 200
+  retries: "{{ lab_gitlab_start_retries }}"
+  delay: 10

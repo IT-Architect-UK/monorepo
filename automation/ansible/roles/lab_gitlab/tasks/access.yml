@@ -1,0 +1,42 @@
+---
+# =============================================================================
+# roles/lab_gitlab — access.yml: administrator account and a token for this run
+# =============================================================================
+# Runs on GITLAB01. Sets lab_gitlab_token on this host. The token expires
+# tomorrow; access_end.yml revokes it at the end of the run. No long-lived
+# administrator token is ever stored.
+#
+# The administrator's name and password are only set when
+# lab_gitlab_admin_password is not empty (a destroy does not need it).
+# =============================================================================
+
+- name: Create the folder for our scripts
+  ansible.builtin.file:
+    path: "{{ lab_gitlab_script_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the access script
+  ansible.builtin.copy:
+    src: testlab-gitlab-access.rb
+    dest: "{{ lab_gitlab_script_dir }}/testlab-gitlab-access.rb"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Set the administrator account and make a token
+  ansible.builtin.command:
+    cmd: "gitlab-rails runner {{ lab_gitlab_script_dir }}/testlab-gitlab-access.rb"
+  environment:
+    LAB_ADMIN_USERNAME: "{{ lab_gitlab_admin_username if lab_gitlab_set_admin | default(true) else '' }}"
+    LAB_ADMIN_PASSWORD: "{{ lab_gitlab_admin_password if lab_gitlab_set_admin | default(true) else '' }}"
+  register: lab_gitlab_access_run
+  changed_when: (lab_gitlab_access_run.stdout_lines | last | from_json).changed | length > 0
+  no_log: true
+
+- name: Keep the token for this run
+  ansible.builtin.set_fact:
+    lab_gitlab_token: "{{ (lab_gitlab_access_run.stdout_lines | last | from_json).token }}"
+  no_log: true

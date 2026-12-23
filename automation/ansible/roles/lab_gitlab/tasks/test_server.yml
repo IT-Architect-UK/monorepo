@@ -1,0 +1,105 @@
+---
+# =============================================================================
+# roles/lab_gitlab — test_server.yml: the server, its settings and its rules
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set, plus the last
+# results of the members script (lab_gitlab_test_members) and the script sync
+# (lab_gitlab_test_sync). Adds the rest of lab_gitlab_checks.
+# =============================================================================
+
+- name: List the team repositories
+  ansible.builtin.include_tasks: projects.yml
+
+- name: Read the version (certificate checked)
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/api/v4/version"
+    headers: &token { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+    validate_certs: true
+  register: lab_gitlab_test_version
+  failed_when: false
+  no_log: true
+
+- name: Read the settings
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/api/v4/application/settings"
+    headers: *token
+  register: lab_gitlab_test_settings
+  failed_when: false
+  no_log: true
+
+- name: Read the branch rules of the merge-request-only repositories
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/api/v4/projects/{{ item.path | replace('/', '%2F') }}/protected_branches/main"
+    headers: *token
+  loop: "{{ lab_gitlab_team_projects | selectattr('environment', 'in', lab_gitlab_merge_request_environments) | list }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: lab_gitlab_test_rules
+  failed_when: false
+  no_log: true
+
+# Git over HTTPS with the password, as the sign-in page would check it.
+- name: Sign in as {{ lab_gitlab_admin_username }}
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/{{ lab_gitlab_job_project }}.git/info/refs?service=git-upload-pack"
+    url_username: "{{ lab_gitlab_admin_username }}"
+    url_password: "{{ lab_gitlab_admin_password }}"
+    force_basic_auth: true
+  register: lab_gitlab_test_admin
+  failed_when: false
+  no_log: true
+
+- name: Keep the results for the summary
+  ansible.builtin.set_fact:
+    lab_gitlab_checks: "{{ lab_gitlab_checks | combine(lab_gitlab_server_checks) }}"
+  vars:
+    lab_gitlab_running: "{{ (lab_gitlab_test_version.json | default({}, true)).version | default('') }}"
+    lab_gitlab_wrong_settings: >-
+      {%- set wrong = [] -%}
+      {%- for name, value in lab_gitlab_settings.items() if (lab_gitlab_test_settings.json | default({}, true))[name] | default('missing') != value -%}
+      {%-   set _ = wrong.append(name) -%}
+      {%- endfor -%}
+      {{ wrong }}
+    lab_gitlab_loose_rules: >-
+      {%- set loose = [] -%}
+      {%- for rule in lab_gitlab_test_rules.results
+            if (rule.json | default({}, true)).push_access_levels | default([{}]) | map(attribute='access_level', default=-1) | list != [0] -%}
+      {%-   set _ = loose.append(rule.item.path) -%}
+      {%- endfor -%}
+      {{ loose }}
+    lab_gitlab_server_checks:
+      server:
+        check: HTTPS and version
+        ok: "{{ lab_gitlab_running.startswith(lab_gitlab_version ~ '.') }}"
+        detail: >-
+          {{ 'certificate trusted, GitLab ' ~ lab_gitlab_running if lab_gitlab_running
+             else 'no answer: ' ~ (lab_gitlab_test_version.msg | default('') | truncate(80)) }}
+      admin:
+        check: local administrator
+        ok: "{{ lab_gitlab_test_admin.status | default(0) == 200 }}"
+        detail: >-
+          {{ lab_gitlab_admin_username ~ (' can sign in' if lab_gitlab_test_admin.status | default(0) == 200
+             else ' was refused: HTTP ' ~ (lab_gitlab_test_admin.status | default('no answer'))) }}
+      settings:
+        check: settings
+        ok: "{{ lab_gitlab_wrong_settings | length == 0 }}"
+        detail: >-
+          {{ 'registration, usage reports and update checks are off' if lab_gitlab_wrong_settings | length == 0
+             else 'not as in lab.yml: ' ~ lab_gitlab_wrong_settings | join(', ') }}
+      members:
+        check: AD group members
+        ok: "{{ lab_gitlab_test_members.error is not defined }}"
+        detail: >-
+          {{ (lab_gitlab_test_members.members | string) ~ ' person(s) with access, checked every ' ~ lab_gitlab_sync_minutes ~ ' minutes'
+             if lab_gitlab_test_members.error is not defined
+             else lab_gitlab_test_members.error | truncate(120) }}
+      rules:
+        check: production rules
+        ok: "{{ lab_gitlab_loose_rules | length == 0 }}"
+        detail: >-
+          {{ 'main changes only through a merge request' if lab_gitlab_loose_rules | length == 0
+             else 'main can still be changed directly in ' ~ lab_gitlab_loose_rules | join(', ') }}
+      sync:
+        check: team scripts
+        ok: "{{ lab_gitlab_test_sync.result | default('') == 'ok' }}"
+        detail: "{{ lab_gitlab_test_sync.message | default('did not run') }}"

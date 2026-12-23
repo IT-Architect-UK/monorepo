@@ -1,0 +1,66 @@
+---
+# =============================================================================
+# testlab-save-scripts.yml — save the team scripts before GitLab is destroyed
+# =============================================================================
+# Run by testlab-destroy.yml and testlab-destroy-gitlab.yml before they delete
+# anything. The team repositories exist only in the lab's GitLab, so they are
+# copied to the control node (lab_gitlab_backup_dir) and the destroy stops if
+# that fails. Does nothing when no GitLab holds any (no .live note there).
+#
+# To destroy a GitLab that no longer works, and lose what changed in it since
+# the last saved copy, add:  -e lab_gitlab_skip_save=true
+# =============================================================================
+
+- name: Is there a GitLab with team scripts to save?
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Look for the note the gitlab phase leaves
+      ansible.builtin.stat:
+        path: "{{ lab_gitlab_backup_dir }}/.live"
+      register: lab_save_live
+
+    - name: Add the GitLab server
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: [lab_save_gitlab]
+        ansible_host: "{{ item.ip_address }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: >-
+        {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+           | selectattr('role', 'equalto', 'gitlab') | list }}
+      loop_control:
+        label: "{{ item.hostname }}"
+      when:
+        - lab_save_live.stat.exists
+        - not lab_gitlab_skip_save | default(false) | bool
+        # A preview changes nothing, so it makes no token either.
+        - not ansible_check_mode
+
+- name: Get a token to read them with
+  hosts: lab_save_gitlab
+  gather_facts: false
+  tasks:
+    - name: Make a token for this run
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: access
+      vars:
+        lab_gitlab_set_admin: false
+
+- name: Save the team scripts
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Copy them to {{ lab_gitlab_backup_dir }}
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: save_scripts
+      vars:
+        lab_gitlab_api_token: "{{ hostvars[groups['lab_save_gitlab'][0]].lab_gitlab_token }}"
+      when: groups['lab_save_gitlab'] | default([]) | length > 0

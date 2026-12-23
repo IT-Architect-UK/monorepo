@@ -1,0 +1,152 @@
+---
+# =============================================================================
+# roles/lab_gitlab — content.yml: groups, projects and the copy from GitHub
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set. Everything is made
+# to match gitlab-teams.csv and the lab_gitlab_* settings; nothing is deleted.
+#
+# Order matters: saved scripts go back into empty repositories before the
+# branch rules, because nobody may push to a -prod branch once they are on.
+# =============================================================================
+
+- name: List the team repositories
+  ansible.builtin.include_tasks: projects.yml
+
+- name: Settings, groups and projects
+  lab_gitlab_content:
+    url: "{{ lab_gitlab_url }}"
+    token: "{{ lab_gitlab_api_token }}"
+    settings: "{{ lab_gitlab_settings }}"
+    groups: >-
+      {{ [{'path': lab_gitlab_platform_group, 'name': lab_gitlab_platform_group,
+           'description': 'Lab code, copied from GitHub'}]
+         + lab_gitlab_team_groups }}
+    projects: "{{ lab_gitlab_platform_projects + lab_gitlab_script_projects }}"
+  vars:
+    lab_gitlab_team_groups: >-
+      {%- set found = [] -%}
+      {%- for team in lab_gitlab_teams -%}
+      {%-   set _ = found.append({'path': team.group, 'name': team.group, 'description': team.description}) -%}
+      {%- endfor -%}
+      {{ found }}
+    # Pipelines are off everywhere except in the copy job's own project, so a
+    # script repository cannot run code on the runner.
+    lab_gitlab_platform_projects:
+      - path: "{{ lab_gitlab_sync_project }}"
+        description: "Copy of {{ lab_gitlab_source_url }}. Make changes there."
+        settings: { builds_access_level: disabled, issues_access_level: disabled, merge_requests_access_level: disabled }
+      - path: "{{ lab_gitlab_job_project }}"
+        description: "Copies the lab code from GitHub every {{ lab_gitlab_sync_minutes }} minutes"
+        settings:
+          builds_access_level: enabled
+          issues_access_level: disabled
+          # Old pipelines are deleted after a week.
+          ci_delete_pipelines_in_seconds: 604800
+    lab_gitlab_script_projects: >-
+      {%- set found = [] -%}
+      {%- for project in lab_gitlab_team_projects -%}
+      {%-   set _ = found.append({'path': project.path,
+                                  'description': project.team ~ ' scripts for ' ~ project.environment ~ ' servers',
+                                  'settings': {'builds_access_level': 'disabled'}}) -%}
+      {%- endfor -%}
+      {{ found }}
+  register: lab_gitlab_projects_made
+
+- name: Put saved scripts back into empty repositories
+  ansible.builtin.command:
+    argv:
+      - bash
+      - "{{ role_path }}/files/team-scripts.sh"
+      - restore
+      - "{{ lab_gitlab_backup_dir }}"
+  environment:
+    GITLAB_URL: "{{ lab_gitlab_url }}"
+    GITLAB_TOKEN: "{{ lab_gitlab_api_token }}"
+    PROJECTS: "{{ lab_gitlab_empty | join(' ') }}"
+  vars:
+    lab_gitlab_empty: >-
+      {{ lab_gitlab_projects_made.empty_projects
+         | intersect(lab_gitlab_team_projects | map(attribute='path') | list) }}
+  when: lab_gitlab_empty | length > 0
+  register: lab_gitlab_restored
+  changed_when: "'Restored 0 ' not in lab_gitlab_restored.stdout"
+
+- name: First files, the copy job and the branch rules
+  lab_gitlab_content:
+    url: "{{ lab_gitlab_url }}"
+    token: "{{ lab_gitlab_api_token }}"
+    files: "{{ lab_gitlab_job_files + lab_gitlab_starter_files }}"
+    branch_rules: "{{ lab_gitlab_platform_rules + lab_gitlab_team_rules }}"
+    schedules:
+      - project: "{{ lab_gitlab_job_project }}"
+        description: "{{ lab_gitlab_sync_schedule }}"
+        cron: "*/{{ lab_gitlab_sync_minutes }} * * * *"
+  vars:
+    lab_gitlab_job_files:
+      - project: "{{ lab_gitlab_job_project }}"
+        path: README.md
+        message: Explain what this project does
+        content: "{{ lookup('ansible.builtin.template', 'repo-sync-readme.md.j2') }}"
+      - project: "{{ lab_gitlab_job_project }}"
+        path: .gitlab-ci.yml
+        message: Update the copy job
+        content: "{{ lookup('ansible.builtin.template', 'repo-sync-ci.yml.j2') }}"
+    lab_gitlab_starter_files: >-
+      {%- set found = [] -%}
+      {%- for item in lab_gitlab_team_projects -%}
+      {%-   set _ = found.append({'project': item.path, 'path': 'README.md', 'starter': true,
+                                  'message': 'Explain how this repository works',
+                                  'content': lookup('ansible.builtin.template', 'team-readme.md.j2', template_vars={'item': item})}) -%}
+      {%- endfor -%}
+      {{ found }}
+    lab_gitlab_platform_rules:
+      - project: "{{ lab_gitlab_sync_project }}"
+        push: "{{ lab_gitlab_access.maintainer }}"
+        merge: "{{ lab_gitlab_access.none }}"
+        # GitHub's history is always right, even if it was rewritten.
+        allow_force_push: true
+      - project: "{{ lab_gitlab_job_project }}"
+        push: "{{ lab_gitlab_access.maintainer }}"
+        merge: "{{ lab_gitlab_access.maintainer }}"
+    lab_gitlab_team_rules: >-
+      {%- set found = [] -%}
+      {%- for project in lab_gitlab_team_projects -%}
+      {%-   set _ = found.append({'project': project.path, 'merge': lab_gitlab_access.developer,
+                                  'push': lab_gitlab_access.none if project.environment in lab_gitlab_merge_request_environments
+                                          else lab_gitlab_access.developer}) -%}
+      {%- endfor -%}
+      {{ found }}
+  register: lab_gitlab_rules_made
+
+# From here on this GitLab holds scripts that exist nowhere else: a destroy
+# must save them first (see save_scripts.yml).
+- name: Note that this GitLab must be saved before it is destroyed
+  ansible.builtin.copy:
+    dest: "{{ lab_gitlab_backup_dir }}/.live"
+    content: "The team repositories on {{ lab_gitlab_fqdn }} are in use.\n"
+    mode: "0600"
+
+# ── The copy job's own token ────────────────────────────────────────────────
+# GitLab makes such a token expire within a year, so every run renews it.
+- name: Renew the token that pushes to {{ lab_gitlab_sync_project }}
+  lab_gitlab_credential:
+    url: "{{ lab_gitlab_url }}"
+    token: "{{ lab_gitlab_api_token }}"
+    kind: project_token
+    target: "{{ lab_gitlab_sync_project }}"
+    name: repo-sync
+  register: lab_gitlab_push_token
+  # Routine: not worth reporting as a change on every run.
+  changed_when: false
+  no_log: true
+
+- name: Give it to the copy job
+  lab_gitlab_content:
+    url: "{{ lab_gitlab_url }}"
+    token: "{{ lab_gitlab_api_token }}"
+    variables:
+      - project: "{{ lab_gitlab_job_project }}"
+        key: SYNC_TOKEN
+        value: "{{ lab_gitlab_push_token.secret }}"
+  changed_when: false
+  no_log: true

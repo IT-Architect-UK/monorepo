@@ -1,0 +1,4 @@
+team,group,ad_group,description
+Wintel,wintel,GG-SME-Wintel,Windows build scripts
+Linux,linux,GG-SME-Linux,Linux build scripts
+Apps,apps,GG-SME-Apps,Application packages and scripts

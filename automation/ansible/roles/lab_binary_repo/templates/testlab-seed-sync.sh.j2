@@ -27,7 +27,10 @@ DATA={{ lab_binary_repo_data_dir }}
 STATUS={{ lab_binary_repo_seed_status }}
 KNOWN_HOSTS={{ lab_binary_repo_seed_known_hosts }}
 # Folders builds expect, even when the seed store has nothing in them yet.
-FOLDERS=({{ [lab_binary_repo_packages_path, lab_binary_repo_cis_gpo_path, lab_binary_repo_deviations_gpo_path, lab_binary_repo_branding_path, lab_binary_repo_scripts_path] | map('regex_replace', '^/', '') | join(' ') }})
+FOLDERS=({{ [lab_binary_repo_packages_path, lab_binary_repo_cis_gpo_path, lab_binary_repo_deviations_gpo_path, lab_binary_repo_branding_path] | map('regex_replace', '^/', '') | join(' ') }})
+
+# Served from GitLab instead (testlab-script-sync): never part of the seed.
+SCRIPTS={{ lab_binary_repo_scripts_path | regex_replace('^/', '') }}
 
 started="$(date --iso-8601=seconds)"
 
@@ -128,6 +131,14 @@ esac
 # .DS_Store) is never part of the seed, as the manifest scripts skip it too.
 find "$STAGING" -mindepth 1 -type d \( -name '@*' -o -name '#recycle' \) -prune -exec rm -rf {} +
 find "$STAGING" -type f \( -name Thumbs.db -o -name .DS_Store -o -name "$SEED_MANIFEST.tmp" \) -delete
+
+# Team scripts come from GitLab. An empty folder left from before is ignored,
+# but files in it would never be served, so say so.
+if [[ -e "$STAGING/$SCRIPTS" ]]; then
+  [[ -z "$(find "$STAGING/$SCRIPTS" -type f -print -quit)" ]] ||
+    fail "the seed store has files in $SCRIPTS: scripts belong in the GitLab team repositories, so remove that folder"
+  rm -rf "${STAGING:?}/$SCRIPTS"
+fi
 
 # ── 2. Check ─────────────────────────────────────────────────────────────────
 cd "$STAGING"

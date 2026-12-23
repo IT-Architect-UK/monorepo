@@ -132,8 +132,9 @@ lab_admin_cidrs: [198.51.100.0/24]
 # ── Red Hat subscription ──────────────────────────────────────────────────────
 
 # Organisation ID and activation key that register every RHEL VM in the lab
-# (AAP01, FILE01). Both are on console.redhat.com > Inventory > Activation
-# keys. Set them in local.yml; empty here means "not configured".
+# (AAP01, FILE01, GITLAB01, RUNNER01). Both are on console.redhat.com >
+# Inventory > Activation keys. Set them in local.yml; empty here means "not
+# configured".
 lab_rhsm_org_id: ""
 
 # Name of the activation key (not a password, but keep it out of git).
@@ -205,8 +206,8 @@ lab_iso_rhel_9: rhel-9.9-x86_64-dvd.iso
 
 # ── Seed store: master copies outside the lab ─────────────────────────────────
 # A file service outside the lab (a NAS by default) holds the master copy of
-# GPO backups, branding, installers and scripts. The binary repository pulls
-# from it with a read-only account and checks every file against the manifest.
+# GPO backups, branding and installers. The binary repository pulls from it with
+# a read-only account and checks every file against the manifest.
 # Any of SFTP, SMB or HTTPS works. Placeholders: set your own in local.yml.
 
 # Host name or IP of the file service.
@@ -294,6 +295,9 @@ lab_binary_repo_data_device: auto
 # Minutes between pulls from the seed store.
 lab_binary_repo_sync_minutes: 60
 
+# Minutes between pulls of the team scripts from GitLab.
+lab_binary_repo_script_sync_minutes: 15
+
 # Installers for the package catalogue.
 lab_binary_repo_packages_path: /packages
 
@@ -306,7 +310,8 @@ lab_binary_repo_deviations_gpo_path: /gpo/deviations
 # Branding images and logon banner text.
 lab_binary_repo_branding_path: /branding
 
-# Build scripts replicated from the team script repositories.
+# Team scripts, copied from GitLab (see lab_binary_repo_script_sync_minutes).
+# Not part of the seed store, which must not hold a folder of this name.
 lab_binary_repo_scripts_path: /scripts
 
 # Build evidence written by the verification tests (admins only; filled from
@@ -434,6 +439,10 @@ lab_ad_groups_csv: "{{ lab_data_dir }}/ad-groups.csv"
 # Service accounts.
 lab_ad_users_csv: "{{ lab_data_dir }}/ad-users.csv"
 
+# Service accounts an earlier version of the lab made and no longer uses.
+# They are deleted if they are still there.
+lab_ad_retired_accounts: [svc-scriptsync]
+
 # OU where new computer accounts land (redircmp), relative to the domain.
 lab_ad_computers_ou: OU=Staging,OU=Domain Servers
 
@@ -485,8 +494,8 @@ lab_template_build_boot_wait_seconds: 3600
 lab_template_admin_password: "{{ vault_lab_template_admin_password }}"
 
 # ── RHEL servers installed straight from the ISO ──────────────────────────────
-# FILE01 is installed from the RHEL DVD with a generated kickstart disc (role
-# lab_rhel_iso_install). Sign-in is by SSH key only.
+# FILE01, GITLAB01 and RUNNER01 are installed from the RHEL DVD with a
+# generated kickstart disc (role lab_rhel_iso_install). Sign-in is by SSH key only.
 
 # vCPUs, unless the CSV row says otherwise.
 lab_rhel_cpu: 2
@@ -691,3 +700,97 @@ lab_repositories_windows_image_name: "{{ lab_ad_dc_image_name }}"
 
 # OU for their computer accounts, relative to the domain.
 lab_repositories_windows_ou: OU=Resource,OU=Domain Servers
+
+# ── GitLab (gitlab phase) ─────────────────────────────────────────────────────
+# GITLAB01 (role gitlab) holds a copy of the lab code from GitHub and the
+# teams' script repositories. RUNNER01 (role gitlab_runner) runs one job: the
+# copy from GitHub. FILE01 pulls the team scripts and serves them to builds.
+# See infrastructure/testlab/docs/gitlab.md.
+
+# Host name of the GitLab server.
+lab_gitlab_hostname: GITLAB01
+
+# Its DNS name inside the lab.
+lab_gitlab_fqdn: "{{ lab_gitlab_hostname | lower }}.{{ lab_domain }}"
+
+# Its web address, also used by Git (HTTPS only).
+lab_gitlab_url: "https://{{ lab_gitlab_fqdn }}"
+
+# GitLab and runner release, as major.minor. Every run installs the newest
+# patch of it; nothing else ever moves it. To upgrade, change it one step at a
+# time along GitLab's upgrade path and re-run the phase:
+#   https://docs.gitlab.com/update/upgrade_paths/
+lab_gitlab_version: "19.7"
+
+# Teams that own scripts: group, AD group that may edit, description. Add a
+# row and re-run the phase to add a team.
+lab_gitlab_teams_csv: "{{ lab_data_dir }}/gitlab-teams.csv"
+
+# Each team gets one repository per environment: <group>-<environment>.
+lab_gitlab_environments: [Test, Nonprod, Prod]
+
+# Environments whose main branch only changes through a merge request.
+lab_gitlab_merge_request_environments: [Prod]
+
+# GitLab group for the lab code, and the AD group that may read it.
+lab_gitlab_platform_group: platform
+lab_gitlab_platform_ad_group: GG-AAP-Developers
+
+# Copy of the lab code, and the project whose scheduled job makes it.
+lab_gitlab_sync_project: "{{ lab_gitlab_platform_group }}/monorepo"
+lab_gitlab_job_project: "{{ lab_gitlab_platform_group }}/repo-sync"
+
+# Where the lab code comes from (public, so no sign-in) and which branch.
+lab_gitlab_source_url: https://github.com/IT-Architect-UK/monorepo.git
+lab_gitlab_source_branch: main
+
+# Name of the schedule that runs the copy job.
+lab_gitlab_sync_schedule: Copy from GitHub
+
+# Minutes between copies from GitHub, and between membership updates from AD
+# (5 to 30, dividing the hour evenly).
+lab_gitlab_sync_minutes: 15
+
+# Local GitLab administrator: the break-glass account.
+lab_gitlab_admin_username: gitlab-admin
+
+# Its password, from the secret store (GitLab wants 8 characters or more and
+# refuses common words).
+lab_gitlab_admin_password: "{{ vault_lab_gitlab_admin_password }}"
+
+# Lab account GitLab looks people up in the directory with (read only).
+lab_gitlab_ldap_username: svc-gitlab
+
+# Its password, from the secret store.
+lab_gitlab_ldap_password: "{{ vault_lab_gitlab_ldap_password }}"
+
+# Instance settings, by their names in GitLab's settings API.
+lab_gitlab_settings:
+  # Nobody can register: people sign in with their lab domain account.
+  signup_enabled: false
+  # Nothing is sent to GitLab the company.
+  usage_ping_enabled: false
+  version_check_enabled: false
+  whats_new_variant: disabled
+  gravatar_enabled: false
+  # Imports and webhooks could reach out of the lab.
+  import_sources: []
+  allow_local_requests_from_web_hooks_and_services: false
+  # New projects start without pipelines on shared runners.
+  auto_devops_enabled: false
+  shared_runners_enabled: false
+  # Never public, even to people who are not signed in.
+  restricted_visibility_levels: [public]
+
+# Where the control node keeps the saved team repositories. A new GitLab is
+# filled from the newest copy. Outside the repository.
+lab_gitlab_backup_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/testlab-backups/gitlab"
+
+# How many saved copies to keep (one is made whenever something has changed).
+lab_gitlab_backup_keep: 20
+
+# Free space the datastore must have before the phase builds anything, in GB.
+lab_gitlab_min_free_gb: 200
+
+# vCenter folder for these servers (the same as the DCs).
+lab_gitlab_vcenter_folder: "{{ lab_vcenter_folder }}/Resources"

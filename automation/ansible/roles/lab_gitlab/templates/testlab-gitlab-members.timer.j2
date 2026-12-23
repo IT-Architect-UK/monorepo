@@ -1,0 +1,11 @@
+# Managed by the {{ lab_name }} automation (roles/lab_gitlab).
+[Unit]
+Description=Keep GitLab group members in step with AD every {{ lab_gitlab_sync_minutes }} minutes
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec={{ lab_gitlab_sync_minutes }}min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

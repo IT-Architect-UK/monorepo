@@ -15,6 +15,22 @@ lab_binary_repo_data_dir: "{{ lab_binary_repo_root }}/data"
 # Where each pull from the seed store lands before it is checked.
 lab_binary_repo_staging_dir: "{{ lab_binary_repo_root }}/staging"
 
+# Team scripts, copied from GitLab. Outside the data folder on purpose: the
+# seed sync replaces everything in there.
+lab_binary_repo_scripts_dir: "{{ lab_binary_repo_root }}/scripts"
+
+# Working copies of the team script repositories.
+lab_binary_repo_script_work_dir: "{{ lab_binary_repo_root }}/script-work"
+
+# The script sync's read-only GitLab tokens, one per team (root only).
+lab_binary_repo_script_tokens: /etc/testlab/script-sync.tokens
+
+# Which repository goes in which folder.
+lab_binary_repo_script_list: /etc/testlab/script-sync.list
+
+# Result of the last script sync, as JSON, for the run summary.
+lab_binary_repo_script_status: "{{ lab_binary_repo_root }}/script-sync-status.json"
+
 # Build evidence (written by later steps; admins can read it).
 lab_binary_repo_evidence_dir: "{{ lab_binary_repo_root }}/evidence"
 

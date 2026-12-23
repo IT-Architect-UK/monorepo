@@ -18,6 +18,7 @@
 #   network      LAB_ rule groups on the OPNsense firewall         (available)
 #   identity     testlab.private forest: DCs, OUs, groups, accounts (available)
 #   repositories CA01, WSUS01 and FILE01 (the binary repository)   (available)
+#   gitlab       GITLAB01, RUNNER01 and the team script sync       (available)
 #   templates    Windows Server 2025 golden templates              (planned)
 #   ...
 # =============================================================================
@@ -41,3 +42,7 @@
 - name: Repositories
   ansible.builtin.import_playbook: testlab-repositories.yml
   tags: [repositories]
+
+- name: GitLab
+  ansible.builtin.import_playbook: testlab-gitlab.yml
+  tags: [gitlab]

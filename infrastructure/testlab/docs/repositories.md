@@ -100,7 +100,9 @@ The AD group decides what a user gets:
 | Neither | Refused |
 
 The content is **read only for everyone**. It is a copy of the seed store,
-so to change a file, change it on the NAS and update the manifest.
+so to change a file, change it on the NAS and update the manifest. The one
+exception is `/scripts`, which is copied from the team repositories in GitLab
+([gitlab.md](gitlab.md)) and stays empty until the gitlab phase has run.
 `repo-admin` is a local break-glass account for the admin pages only.
 
 **Seed sync.** `testlab-seed-sync.timer` pulls the seed store every 60 minutes

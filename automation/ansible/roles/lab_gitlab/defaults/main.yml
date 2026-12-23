@@ -1,0 +1,44 @@
+---
+# =============================================================================
+# roles/lab_gitlab — defaults
+# =============================================================================
+# The GitLab version, addresses, teams and accounts are the lab_gitlab_*
+# variables in lab.yml. These are the server's own details, which nothing else
+# in the lab needs to know.
+
+# Where the package keeps its settings.
+lab_gitlab_config_dir: /etc/gitlab
+
+# Our own scripts on the server. The git user must be able to read them.
+lab_gitlab_script_dir: /usr/local/share/testlab
+
+# How often GitLab looks for pipeline schedules that are due (cron). GitLab's
+# own default is every 10 minutes, too slow for a 15 minute schedule.
+lab_gitlab_schedule_poll: "*/5 * * * *"
+
+# Access levels, by the numbers GitLab uses.
+lab_gitlab_access: { none: 0, reporter: 20, developer: 30, maintainer: 40 }
+
+# Domain controllers to sign people in against (FQDNs).
+lab_gitlab_ldap_servers: []
+
+# Name of the read-only tokens FILE01 copies the team scripts with.
+lab_gitlab_script_token_name: script-sync
+
+# Full AD names of the groups that may sign in: the teams' and the lab code
+# readers'. Where each group lives comes from ad-groups.csv.
+lab_gitlab_ad_group_dns: >-
+  {%- set wanted = [lab_gitlab_platform_ad_group]
+        + (lookup('ansible.builtin.file', lab_gitlab_teams_csv) | community.general.from_csv | map(attribute='ad_group') | list) -%}
+  {%- set found = [] -%}
+  {%- for group in lookup('ansible.builtin.file', lab_ad_groups_csv) | community.general.from_csv if group.name in wanted -%}
+  {%-   set _ = found.append('CN=' ~ group.name ~ ',' ~ group.path ~ ',DC=' ~ lab_domain | replace('.', ',DC=')) -%}
+  {%- endfor -%}
+  {{ found }}
+
+# How long to wait for the web pages after a change, in tries
+# of 10 seconds.
+lab_gitlab_start_retries: 60
+
+# Temporary AD account of the sign-in tests, made and deleted by every run.
+lab_gitlab_test_username: svc-gitlab-test

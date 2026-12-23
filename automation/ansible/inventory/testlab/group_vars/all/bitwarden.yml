@@ -35,6 +35,9 @@ vault_lab_seed_credential: "{{ lookup('bitwarden.secrets.lookup', lab_bws_seed_p
 # Local administrator of the binary repository (SFTPGo) on FILE01.
 vault_lab_binary_repo_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_binary_repo_admin_password_id, base_url=lab_bws_base_url) }}"
 
+# Local administrator of GitLab (gitlab-admin).
+vault_lab_gitlab_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_gitlab_admin_password_id, base_url=lab_bws_base_url) }}"
+
 # Directory Services Restore Mode password of the lab domain controllers.
 vault_lab_dsrm_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_dsrm_password_id, base_url=lab_bws_base_url) }}"
 
@@ -46,8 +49,8 @@ vault_lab_dsrm_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_dsrm_pas
 # Read-only account that downloads from the binary repository (svc-ansible).
 vault_lab_binary_repo_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_binary_repo_password_id, base_url=lab_bws_base_url) if lab_bws_binary_repo_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
 
-# Account that copies the script repositories to the binary repository (svc-scriptsync).
-vault_lab_scriptsync_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_scriptsync_password_id, base_url=lab_bws_base_url) if lab_bws_scriptsync_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
+# Account GitLab looks people up in the lab directory with (svc-gitlab).
+vault_lab_gitlab_ldap_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_gitlab_ldap_password_id, base_url=lab_bws_base_url) if lab_bws_gitlab_ldap_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
 
 # Your personal admin account in the lab domain.
 vault_lab_named_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_named_admin_password_id, base_url=lab_bws_base_url) if lab_bws_named_admin_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"

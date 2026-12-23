@@ -5,7 +5,8 @@
 # Reads infrastructure/testlab/data/ad-ous.csv, ad-groups.csv and ad-users.csv
 # and makes Active Directory match them. Adding a row and re-running is all a
 # change needs. Rows are only ever added or updated here, never deleted, so a
-# row removed from a CSV leaves its object in place.
+# row removed from a CSV leaves its object in place. The one exception is an
+# account named in lab_ad_retired_accounts, which is deleted.
 #
 # Accounts get their password from the secret store. One whose secret is not
 # set yet is created disabled with a long random password, and enabled with
@@ -94,6 +95,13 @@
   loop: "{{ lab_ad_users }}"
   loop_control:
     label: "{{ item.sam_account_name }}"
+
+- name: Delete service accounts the lab no longer uses
+  microsoft.ad.user:
+    name: "{{ item }}"
+    identity: "{{ item }}"
+    state: absent
+  loop: "{{ lab_ad_retired_accounts }}"
 
 - name: Create your personal admin account
   microsoft.ad.user:

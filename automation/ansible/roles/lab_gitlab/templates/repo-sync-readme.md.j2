@@ -1,0 +1,6 @@
+# repo-sync
+
+Copies the lab code from GitHub to [{{ lab_gitlab_sync_project }}]({{ lab_gitlab_url }}/{{ lab_gitlab_sync_project }})
+every {{ lab_gitlab_sync_minutes }} minutes. GitHub is the master copy: make changes there.
+
+To copy now: **Build > Pipeline schedules**, then the play button.

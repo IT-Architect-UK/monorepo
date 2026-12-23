@@ -1,0 +1,23 @@
+---
+# =============================================================================
+# roles/lab_gitlab — members_now.yml: run the members script once
+# =============================================================================
+# Runs on GITLAB01. Sets lab_gitlab_members_result: { members, changes }, or
+# { error } when it failed.
+# =============================================================================
+
+- name: Bring the members in step with AD
+  ansible.builtin.command:
+    cmd: "gitlab-rails runner {{ lab_gitlab_script_dir }}/testlab-gitlab-members.rb"
+  register: lab_gitlab_members_run
+  changed_when: >-
+    lab_gitlab_members_run.rc == 0
+    and (lab_gitlab_members_run.stdout_lines | last | from_json).changes | length > 0
+  failed_when: false
+
+- name: Keep the result for the summary
+  ansible.builtin.set_fact:
+    lab_gitlab_members_result: >-
+      {{ (lab_gitlab_members_run.stdout_lines | last | from_json) if lab_gitlab_members_run.rc == 0
+         else {'error': (lab_gitlab_members_run.stderr_lines | default(['did not run'])
+                         | reject('search', '[Ww]arning') | list | last | default('failed'))} }}

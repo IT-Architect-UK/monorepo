@@ -1,0 +1,16 @@
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo).
+[Unit]
+Description=Copy the team scripts from GitLab into the binary repository
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/testlab-script-sync
+TimeoutStartSec=600
+# Reads GitLab, writes only the repository folders.
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths={{ lab_binary_repo_root }}
+PrivateTmp=true
+NoNewPrivileges=true

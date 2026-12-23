@@ -39,8 +39,11 @@ vault_lab_opnsense_api_secret: "change-me"
 # Directory Services Restore Mode password of the lab domain controllers.
 vault_lab_dsrm_password: "change-me"
 
-# Optional: script sync account (svc-scriptsync). Empty creates it disabled.
-vault_lab_scriptsync_password: ""
+# Local administrator of GitLab (gitlab-admin).
+vault_lab_gitlab_admin_password: "change-me"
+
+# GitLab's directory look-up account (svc-gitlab). Empty creates it disabled.
+vault_lab_gitlab_ldap_password: ""
 
 # Optional: your personal admin account. Empty creates it disabled.
 vault_lab_named_admin_password: ""

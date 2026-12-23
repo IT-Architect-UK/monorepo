@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# roles/lab_gitlab_runner — register.yml: register with a new token
+# =============================================================================
+# Jobs run as the gitlab-runner user, straight on this server (the shell
+# executor). That is safe here because the runner is locked to one project,
+# which only administrators can change.
+# =============================================================================
+
+- name: Register this runner
+  when: lab_gitlab_runner_token | length > 0
+  block:
+    - name: Forget the old registration
+      ansible.builtin.file:
+        path: "{{ lab_gitlab_runner_config }}"
+        state: absent
+
+    - name: Register
+      ansible.builtin.command:
+        argv: [gitlab-runner, register, --non-interactive, --config, "{{ lab_gitlab_runner_config }}"]
+      environment:
+        CI_SERVER_URL: "{{ lab_gitlab_url }}"
+        CI_SERVER_TOKEN: "{{ lab_gitlab_runner_token }}"
+        RUNNER_NAME: "{{ inventory_hostname }}"
+        RUNNER_EXECUTOR: shell
+      changed_when: true
+      no_log: true
+
+    - name: Start using it
+      ansible.builtin.systemd_service:
+        name: gitlab-runner
+        state: restarted

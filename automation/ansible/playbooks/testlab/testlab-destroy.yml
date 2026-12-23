@@ -2,7 +2,9 @@
 # =============================================================================
 # testlab-destroy.yml — remove the test lab, and nothing else
 # =============================================================================
-# Deletes only what the lab automation created:
+# First saves the team script repositories from GitLab to the control node
+# (testlab-save-scripts.yml), and stops if that fails. Then deletes only what
+# the lab automation created:
 #
 #   - VMs and templates that are inside the TestLab VM folder AND carry the
 #     testlab tag. Anything in the folder without the tag is reported and left
@@ -18,7 +20,8 @@
 #     (after saving its config.xml). Nothing else on the firewall is touched.
 #
 # It never touches the ISO library, the seed store, the binary repository's
-# source files, git, or anything outside the TestLab folder.
+# source files, git, the saved team scripts, or anything outside the TestLab
+# folder.
 #
 # Preview first (nothing is changed in check mode):
 #   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
@@ -32,6 +35,22 @@
 # testlab-destroy-<phase>.yml through: lab.sh destroy <phase>.
 # Later steps add their own clean-up here as those steps are built.
 # =============================================================================
+
+- name: Check before anything is touched
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require the lab domain as confirmation
+      ansible.builtin.assert:
+        that: (confirm_destroy | default('')) == lab_domain
+        fail_msg: >-
+          This deletes the whole {{ lab_domain }} lab. Re-run with
+          -e confirm_destroy={{ lab_domain }} (add --check to preview first).
+        quiet: true
+
+# The team repositories exist only in the lab's GitLab: no copy, no destroy.
+- name: Save the team scripts
+  ansible.builtin.import_playbook: testlab-save-scripts.yml
 
 - name: Destroy the test lab
   hosts: localhost
@@ -59,14 +78,6 @@
       changed_when: true
 
   tasks:
-    - name: Require the lab domain as confirmation
-      ansible.builtin.assert:
-        that: (confirm_destroy | default('')) == lab_domain
-        fail_msg: >-
-          This deletes the whole {{ lab_domain }} lab. Re-run with
-          -e confirm_destroy={{ lab_domain }} (add --check to preview first).
-        quiet: true
-
     # ── Find what the lab owns ──────────────────────────────────────────────
     - name: List VMs and templates in the lab folder
       community.vmware.vmware_vm_info:
@@ -168,6 +179,11 @@
     - name: Rebuild the trust store now if the anchor was removed
       ansible.builtin.meta: flush_handlers
 
+    - name: Note that there is no GitLab to save any more
+      ansible.builtin.file:
+        path: "{{ lab_gitlab_backup_dir }}/.live"
+        state: absent
+
     # Rebuilt Linux servers get new SSH host keys, which ssh would refuse.
     - name: Look for the control node's known_hosts file
       ansible.builtin.stat:
@@ -181,7 +197,8 @@
       when: lab_destroy_known_hosts.stat.exists
       loop: >-
         {{ lab_destroy_rhel | map(attribute='ip_address') | list
-           + lab_destroy_rhel | map(attribute='hostname') | map('lower') | list }}
+           + lab_destroy_rhel | map(attribute='hostname') | map('lower') | list
+           + lab_destroy_rhel | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}
       vars:
         lab_destroy_rhel: >-
           {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv

@@ -1,0 +1,6 @@
+---
+- name: Restart time sync
+  ansible.builtin.systemd_service:
+    name: chronyd
+    state: restarted
+    enabled: true
