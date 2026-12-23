@@ -106,7 +106,7 @@
           $Ansible.Changed = $true
       }
 
-- name: Set the upstream server, languages and client-side targeting
+- name: Set the upstream server, languages and client-side targeting, and mark setup done
   ansible.windows.win_powershell:
     parameters:
       WsusName: "{{ lab_wsus_server_name }}"
@@ -120,7 +120,7 @@
       $before = @($config.SyncFromMicrosoftUpdate, $config.AllUpdateLanguagesEnabled,
           (@($config.GetEnabledUpdateLanguages()) | Sort-Object) -join ',',
           $config.DownloadExpressPackages, $config.DownloadUpdateBinariesAsNeeded,
-          $config.TargetingMode) -join '|'
+          $config.TargetingMode, $config.OobeInitialized) -join '|'
 
       $config.SyncFromMicrosoftUpdate = $true
       $config.AllUpdateLanguagesEnabled = $false
@@ -131,11 +131,14 @@
       $config.DownloadUpdateBinariesAsNeeded = $true
       # Servers choose their computer group through group policy.
       $config.TargetingMode = [Microsoft.UpdateServices.Administration.TargetingMode]::Client
+      # Tells the console setup is done, so its configuration wizard does not
+      # open (and cannot overwrite these settings) on first use.
+      $config.OobeInitialized = $true
 
       $after = @($config.SyncFromMicrosoftUpdate, $config.AllUpdateLanguagesEnabled,
           (@($Languages) | Sort-Object) -join ',',
           $config.DownloadExpressPackages, $config.DownloadUpdateBinariesAsNeeded,
-          $config.TargetingMode) -join '|'
+          $config.TargetingMode, $config.OobeInitialized) -join '|'
       $Ansible.Changed = $before -ne $after
       if ($Ansible.Changed) { $config.Save() }
 
