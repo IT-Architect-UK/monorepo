@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# roles/lab_preflight — built_names.yml: does vCenter hold this lab, by name?
+# =============================================================================
+# Names apply when a server is built. If the naming settings change on a lab
+# that exists, a build would make a second set of servers on the same
+# addresses, and a phase's destroy would not find the first. So both stop here
+# when the lab's resources folder holds a lab server that the server list does
+# not name. "lab.sh destroy all" does not use this: it finds servers by folder
+# and tag, whatever they are called.
+#
+# Runs on the control node, in a play that has the vCenter module defaults.
+# =============================================================================
+
+- name: List the servers in the lab's resources folder
+  community.vmware.vmware_vm_info:
+    folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_vcenter_folder }}/Resources"
+    vm_type: vm
+    show_tag: true
+  register: lab_preflight_built
+  # No folder yet means no servers yet.
+  failed_when: >-
+    lab_preflight_built.virtual_machines is not defined
+    and 'Failed to find folder' not in (lab_preflight_built.msg | default(''))
+
+- name: Stop if the lab was built with other names
+  ansible.builtin.assert:
+    that: lab_preflight_unknown | length == 0
+    fail_msg: >-
+      vCenter has lab servers that the naming standard no longer gives:
+      {{ lab_preflight_unknown | join(', ') }}. The names are now
+      {{ lab_resource_servers | map(attribute='hostname') | join(', ') }}.
+      Put the lab_naming_* settings in local.yml back as they were, or remove
+      the lab with "lab.sh destroy all" and build it with the new names.
+      Nothing was changed.
+    quiet: true
+  vars:
+    lab_preflight_unknown: >-
+      {%- set known = lab_resource_servers | map(attribute='hostname') | map('lower') | list -%}
+      {%- set found = [] -%}
+      {%- for vm in lab_preflight_built.virtual_machines | default([]) -%}
+      {%-   if vm.guest_name | lower not in known
+               and vm.tags | default([]) | selectattr('category_name', 'equalto', lab_vcenter_tag_category)
+                   | selectattr('name', 'equalto', lab_vcenter_tag) | list | length > 0 -%}
+      {%-     set _ = found.append(vm.guest_name) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ found | sort }}

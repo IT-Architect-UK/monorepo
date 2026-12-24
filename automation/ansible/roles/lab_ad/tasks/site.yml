@@ -8,7 +8,7 @@
 
 - name: Read the shared server list
   ansible.builtin.set_fact:
-    lab_ad_resource_servers: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+    lab_ad_resource_servers: "{{ lab_resource_servers }}"
 
 # ── Site and subnets ────────────────────────────────────────────────────────
 - name: Rename Default-First-Site-Name to {{ lab_ad_site_name }}
@@ -78,6 +78,21 @@
   loop: "{{ lab_ad_resource_servers | rejectattr('os', 'search', 'Windows') | list }}"
   loop_control:
     label: "{{ item.hostname }}"
+
+# Friendly names for the sites people open: these stay the same whatever the
+# servers are called.
+- name: Add the aliases for GitLab and the binary repository
+  ansible.windows.win_dns_record:
+    zone: "{{ lab_domain }}"
+    name: "{{ item.alias }}"
+    type: CNAME
+    value: "{{ item.server | lower }}.{{ lab_domain }}"
+    state: present
+  loop:
+    - { alias: "{{ lab_gitlab_alias }}", server: "{{ lab_gitlab_hostname }}" }
+    - { alias: "{{ lab_binary_repo_alias }}", server: "{{ lab_binary_repo_hostname }}" }
+  loop_control:
+    label: "{{ item.alias }}"
 
 - name: Add PTR records for every shared server
   ansible.windows.win_dns_record:

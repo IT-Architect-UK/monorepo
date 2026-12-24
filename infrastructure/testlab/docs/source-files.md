@@ -180,7 +180,7 @@ backing up.
 | What | Location | Variables | Filled by |
 |------|----------|-----------|-----------|
 | Answer-file ISOs | `[<lab datastore>] testlab/build-media/` | `lab_build_media_folder` | The template build step |
-| GPO backups, branding, packages | The binary repository, `https://file01.testlab.private` | `lab_binary_repo_url` and the `lab_binary_repo_*_path` folders | The binary repository step, from the seed store |
+| GPO backups, branding, packages | The binary repository, `https://repo.testlab.private` | `lab_binary_repo_url` and the `lab_binary_repo_*_path` folders | The binary repository step, from the seed store |
 | Team scripts | The binary repository, `/scripts` | `lab_binary_repo_scripts_path` | FILE01 itself, from GitLab ([gitlab.md](gitlab.md)) |
 | Build evidence | The binary repository, `/evidence` | `lab_binary_repo_evidence_path` | Build verification tests |
 

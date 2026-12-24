@@ -172,7 +172,7 @@ bytes="$(du -sb --exclude=repository.txt "$DATA" | cut -f1)"
 # this very file is added. So its SHA-256 holds while the timer keeps syncing.
 test_file="$(mktemp "$DATA/.repository.txt.XXXXXX")"
 cat > "$test_file" <<TXT
-Binary repository {{ lab_binary_repo_fqdn }}
+Binary repository {{ lab_binary_repo_address }}
 Content from: $SEED_PROTOCOL://$SEED_HOST:$SEED_PORT$SEED_ROOT
 Files: $files
 TXT

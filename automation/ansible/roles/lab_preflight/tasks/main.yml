@@ -21,6 +21,13 @@
           infrastructure/testlab/docs/phase-0-prerequisites.md.
         quiet: true
 
+    - name: Check the server names
+      ansible.builtin.assert:
+        # Working them out checks them, and fails with everything that is wrong.
+        that: lab_resource_servers | length > 0
+        fail_msg: "{{ lab_resource_servers_csv }} lists no servers."
+        quiet: true
+
     - name: Look for a vault.yml (the alternative to Bitwarden)
       ansible.builtin.stat:
         path: "{{ inventory_dir }}/group_vars/all/vault.yml"

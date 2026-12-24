@@ -3,6 +3,7 @@
 import codecs
 import hashlib
 import logging
+import re
 import shlex
 import socket
 import sys
@@ -59,13 +60,21 @@ def own_key(home: Path) -> tuple[Path, str]:
 
 class Node:
     def __init__(self, settings: Settings, home: Path):
+        self.settings = settings
         self.address = settings.node()["ip_address"]
-        self.name = settings.node()["hostname"]
+        # What the VM is called, once it is found. One built before the naming
+        # settings changed keeps its old name.
+        self.vm_name = ""
         self.user = str(settings.get("lab_rhel_admin_user"))
         self.home = home
         self.key_file, self.public_key = own_key(home)
         self.known_hosts = home / "known_hosts"
         self.client: paramiko.SSHClient | None = None
+
+    @property
+    def name(self) -> str:
+        # Looked up each time: the answer to the prefix question changes it.
+        return self.vm_name or self.settings.node()["hostname"]
 
     # ── Connecting ──────────────────────────────────────────────────────────
 
@@ -218,6 +227,15 @@ class Node:
     def restore(self, archive: bytes) -> None:
         """Put saved files back, leaving anything AAP01 already has as it is."""
         self.need("tar -xzf - --skip-old-files", "restore the saved files", archive)
+
+
+def saved_date(archive: str) -> str:
+    """The date and time in a saved archive's name, or "" if it is something else.
+
+    The part before it is the name AAP01 had, which may since have changed.
+    """
+    found = re.fullmatch(r".+-(\d{8}-\d{6})\.tar\.gz", archive)
+    return found.group(1) if found else ""
 
 
 def repositories_in(names: list[str]) -> int:

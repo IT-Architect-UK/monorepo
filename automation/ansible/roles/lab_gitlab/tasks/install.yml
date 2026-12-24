@@ -50,7 +50,7 @@
   ansible.builtin.shell:
     cmd: >-
       set -o pipefail &&
-      cat gitlab.rb ssl/{{ lab_gitlab_fqdn | quote }}.crt trusted-certs/{{ lab_name | quote }}-root-ca.crt
+      cat gitlab.rb ssl/{{ lab_gitlab_address | quote }}.crt trusted-certs/{{ lab_name | quote }}-root-ca.crt
       /opt/gitlab/version-manifest.txt | sha256sum | cut -d ' ' -f 1
     chdir: "{{ lab_gitlab_config_dir }}"
     executable: /bin/bash

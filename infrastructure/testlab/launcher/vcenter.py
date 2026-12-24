@@ -126,12 +126,28 @@ class VCenter:
         return {item.path: item.fileSize or 0 for item in result.file}
 
     def control_node(self) -> object | None:
-        """The VM named like AAP01, wherever it is in the datacenter."""
-        name = self.settings.node()["hostname"]
-        found = [vm for vm in self._all(vim.VirtualMachine, self.datacenter) if vm.name.lower() == name.lower()]
+        """The VM that is AAP01, wherever it is in the datacenter and whatever it is called.
+
+        It is known by this launcher's mark, its name or its address. The mark
+        and the address still find it after the naming settings have changed.
+        The caller proves that it is the right machine before it relies on it.
+        """
+        node = self.settings.node()
+        found = [vm for vm in self._all(vim.VirtualMachine, self.datacenter)
+                 if vm.config and (self.mark(vm) or vm.name.lower() == node["hostname"].lower()
+                                   or node["ip_address"] in self.addresses(vm))]
         if len(found) > 1:
-            raise console.Stop(f"vCenter has {len(found)} VMs called {name}. Rename the ones that are not the lab's.")
+            raise console.Stop(
+                f"More than one VM in vCenter could be the control node: {', '.join(sorted(vm.name for vm in found))}. "
+                f"Only one may have the name {node['hostname']}, the address {node['ip_address']} or the "
+                f"setting {MARK}. Nothing was changed.")
         return found[0] if found else None
+
+    @staticmethod
+    def addresses(vm: object) -> set[str]:
+        """Every IP address VMware Tools reports from inside a running VM."""
+        guest = vm.guest
+        return {address for card in guest.net or [] for address in card.ipAddress or []} | {guest.ipAddress}
 
     @staticmethod
     def mark(vm: object) -> str:

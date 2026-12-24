@@ -48,9 +48,14 @@
         state: directory
         mode: "0700"
 
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
     - name: Read the shared server list
       ansible.builtin.set_fact:
-        lab_identity_servers: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+        lab_identity_servers: "{{ lab_resource_servers }}"
 
     - name: Pick out the domain controllers and the control node
       ansible.builtin.set_fact:

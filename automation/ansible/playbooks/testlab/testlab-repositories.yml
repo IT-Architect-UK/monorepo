@@ -52,10 +52,15 @@
         state: directory
         mode: "0700"
 
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
     # ── Who is who ────────────────────────────────────────────────────────────
     - name: Read the shared server list
       ansible.builtin.set_fact:
-        lab_repositories_servers: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+        lab_repositories_servers: "{{ lab_resource_servers }}"
 
     - name: Pick out the servers this phase needs
       ansible.builtin.set_fact:
@@ -337,7 +342,7 @@
         name: lab_ad
         tasks_from: site
 
-- name: Join CA01 and WSUS01 to the domain
+- name: Join the certificate authority and WSUS servers to the domain
   hosts: lab_windows_members
   gather_facts: false
   roles:
@@ -558,7 +563,7 @@
     # A plain TCP connect: exit code 0 means the port answered, which it must not.
     - name: Check no other port of SFTPGo is reachable (SFTP 2022, WebDAV directly)
       ansible.builtin.command:
-        argv: [timeout, "5", bash, -c, "exec 3<>/dev/tcp/{{ lab_binary_repo_fqdn }}/{{ item }}"]
+        argv: [timeout, "5", bash, -c, "exec 3<>/dev/tcp/{{ lab_binary_repo_address }}/{{ item }}"]
       loop: [2022, 10443]
       register: lab_repositories_closed
       changed_when: false
@@ -630,7 +635,7 @@
             ok: "{{ lab_repositories_seed.result | default('') == 'ok' }}"
             detail: "{{ lab_repositories_seed.message | default('did not run') }}"
           - server: "{{ lab_repositories_file_host }}"
-            check: download from AAP01
+            check: download from the control node
             ok: "{{ lab_repositories_aap_ok }}"
             detail: >-
               {{ 'HTTPS, certificate trusted, SHA-256 matches' if lab_repositories_aap_ok | bool
@@ -656,7 +661,7 @@
                  else lab_repositories_sample.path ~ ', SHA-256 matches the manifest ('
                       ~ (lab_repositories_sample.message | default('')) ~ ')' }}
           - server: "{{ lab_repositories_file_host }}"
-            check: download from WSUS01
+            check: download from the WSUS server
             ok: "{{ lab_repositories_win_ok }}"
             # The error text never holds the password (it is a script parameter).
             detail: >-

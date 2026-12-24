@@ -4,6 +4,7 @@ They run without Ansible and without a GitLab server: a small stand-in keeps
 groups, projects and tokens in memory and answers like GitLab's REST API.
 """
 
+import base64
 import os
 import re
 import subprocess
@@ -147,6 +148,23 @@ def test_a_starter_file_only_goes_in_an_empty_project(empty, written):
     content.Content(api, "main", False).file(
         {"project": "wintel/wintel-test", "path": "README.md", "content": "hi", "message": "m", "starter": True})
     assert len(api.writes) == written
+
+
+@pytest.mark.parametrize("found, written", [
+    ("See `https://file01.lab.test/scripts/wintel/`.\n", ["See `https://repo.lab.test/scripts/wintel/`.\n"]),
+    ("See `https://repo.lab.test/scripts/wintel/`.\n", []),
+    (None, []),
+])
+def test_a_restored_file_only_has_its_link_corrected(found, written):
+    objects = {"/projects/wintel/wintel-test": {"empty_repo": False}}
+    if found:
+        objects["/projects/wintel/wintel-test/repository/files/README.md"] = {
+            "content": base64.b64encode(found.encode()).decode()}
+    api = FakeGitLab(objects)
+    content.Content(api, "main", False).file(
+        {"project": "wintel/wintel-test", "path": "README.md", "content": "new", "message": "m", "starter": True,
+         "correct": {"pattern": r"https://[^/\s`]+/scripts/", "text": "https://repo.lab.test/scripts/"}})
+    assert [write[2]["actions"][0]["content"] for write in api.writes] == written
 
 
 # ── Credentials ──────────────────────────────────────────────────────────────

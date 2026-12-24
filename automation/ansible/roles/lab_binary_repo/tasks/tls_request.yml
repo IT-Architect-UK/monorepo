@@ -23,7 +23,7 @@
       set -o pipefail &&
       openssl verify -CAfile {{ lab_pki_root_anchor | quote }} tls.crt
       && openssl x509 -in tls.crt -noout -checkend {{ (lab_binary_repo_renew_days | int) * 86400 }}
-      && openssl x509 -in tls.crt -noout -checkhost {{ lab_binary_repo_fqdn | quote }} | grep -q 'does match'
+      && openssl x509 -in tls.crt -noout -checkhost {{ lab_binary_repo_address | quote }} | grep -q 'does match'
       && test "$(openssl x509 -in tls.crt -noout -pubkey | sha256sum)" = "$(openssl pkey -in tls.key -pubout | sha256sum)"
     chdir: "{{ lab_binary_repo_config_dir }}"
     executable: /bin/bash
@@ -39,8 +39,8 @@
         cmd: >-
           openssl req -new -newkey rsa:3072 -nodes
           -keyout tls.key.new -out tls.csr
-          -subj "/CN={{ lab_binary_repo_fqdn }}"
-          -addext "subjectAltName=DNS:{{ lab_binary_repo_fqdn }},DNS:{{ lab_binary_repo_hostname | lower }}"
+          -subj "/CN={{ lab_binary_repo_address }}"
+          -addext "subjectAltName=DNS:{{ lab_binary_repo_address }},DNS:{{ lab_binary_repo_fqdn }},DNS:{{ lab_binary_repo_hostname | lower }}"
         chdir: "{{ lab_binary_repo_config_dir }}"
       changed_when: true
 

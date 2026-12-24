@@ -27,6 +27,7 @@ options:
     description:
       - Files to commit, each with project, path, content and message.
       - With starter true the file is only written to a project that has no commits yet.
+      - With correct (pattern and text) as well, a file that is already there has every match replaced.
     type: list
     elements: dict
     default: []
@@ -54,6 +55,7 @@ empty_projects: {description: Listed projects that have no commits yet., type: l
 """
 
 import base64
+import re
 
 from ansible.module_utils.basic import AnsibleModule
 
@@ -113,18 +115,24 @@ class Content:
 
     def file(self, item):
         project, path = f"/projects/{ref(item['project'])}", item["path"]
+        content, correct = item["content"], item.get("correct")
         empty = self.is_empty(item["project"])
-        if item.get("starter") and not empty:
+        if item.get("starter") and not empty and not correct:
             return
         current = None if empty else self.api.find(f"{project}/repository/files/{ref(path)}?ref={self.branch}")
+        if item.get("starter") and not empty:
+            if current is None:  # its team deleted it
+                return
+            text = base64.b64decode(current["content"]).decode("utf-8", "replace")
+            content = re.sub(correct["pattern"], lambda _: correct["text"], text)
         if current is not None:
-            if base64.b64decode(current["content"]).decode("utf-8", "replace") == item["content"]:
+            if base64.b64decode(current["content"]).decode("utf-8", "replace") == content:
                 return
         action = "create" if current is None else "update"
         self.write(
             f"file {item['project']}/{path}", "POST", f"{project}/repository/commits",
             {"branch": self.branch, "commit_message": item["message"],
-             "actions": [{"action": action, "file_path": path, "content": item["content"]}]})
+             "actions": [{"action": action, "file_path": path, "content": content}]})
 
     def branch_rule(self, item):
         rules = f"/projects/{ref(item['project'])}/protected_branches"

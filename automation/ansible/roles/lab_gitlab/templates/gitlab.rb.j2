@@ -11,8 +11,8 @@ external_url '{{ lab_gitlab_url }}'
 # ── HTTPS: a certificate from the lab CA, and nothing on port 80 ─────────────
 letsencrypt['enable'] = false
 nginx['redirect_http_to_https'] = false
-nginx['ssl_certificate'] = '{{ lab_gitlab_config_dir }}/ssl/{{ lab_gitlab_fqdn }}.crt'
-nginx['ssl_certificate_key'] = '{{ lab_gitlab_config_dir }}/ssl/{{ lab_gitlab_fqdn }}.key'
+nginx['ssl_certificate'] = '{{ lab_gitlab_config_dir }}/ssl/{{ lab_gitlab_address }}.crt'
+nginx['ssl_certificate_key'] = '{{ lab_gitlab_config_dir }}/ssl/{{ lab_gitlab_address }}.key'
 nginx['ssl_protocols'] = 'TLSv1.2 TLSv1.3'
 
 # ── Sign-in with lab domain accounts, over LDAPS ─────────────────────────────

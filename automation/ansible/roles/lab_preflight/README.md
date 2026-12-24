@@ -13,6 +13,12 @@ fix, before anything touches vCenter.
      `inventory/testlab/group_vars/all/vault.yml` exists.
 3. The vCenter password actually resolves (with `no_log`, so it is never
    printed).
+4. Every server name the naming standard gives can be used.
+
+`built_names` is a second entry point (`tasks_from`), run by every playbook that
+builds servers or removes one phase. It stops when vCenter has lab servers under
+names the standard no longer gives, so that a changed setting never builds a second
+lab beside the first. It needs the vCenter `module_defaults` of the play.
 
 See `infrastructure/testlab/docs/secrets.md` for the secrets setup.
 

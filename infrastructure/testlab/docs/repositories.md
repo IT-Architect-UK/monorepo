@@ -31,7 +31,7 @@ removes them.
 
 - Enterprise root CA, stored in Active Directory, so every domain member
   trusts it automatically. RSA 4096, SHA-256, valid 10 years.
-- Certificates it issues point to `http://ca01.testlab.private/CertEnroll/`
+- Certificates it issues point to `http://<CA01's full name>/CertEnroll/`
   for the CA certificate and revocation list, so Linux servers can check
   revocation too. A weekly revocation list, no delta lists.
 - The domain controllers enrol automatically, which turns on **LDAPS** (636).
@@ -83,11 +83,12 @@ by systemd, with its content on its own disk at `/srv/repo`.
 
 | Address | What | Who |
 |---------|------|-----|
-| `https://file01.testlab.private/` | Downloads (WebDAV over HTTPS) | Lab VLANs, admin networks |
-| `https://file01.testlab.private:8443/` | Web pages: browse (`/web/client`) and admin (`/web/admin`) | Admin networks, control node |
+| `https://repo.testlab.private/` | Downloads (WebDAV over HTTPS) | Lab VLANs, admin networks |
+| `https://repo.testlab.private:8443/` | Web pages: browse (`/web/client`) and admin (`/web/admin`) | Admin networks, control node |
 | SSH 22 | Administration | Admin networks, control node |
 
-Everything else is closed by firewalld. TLS 1.2 or 1.3 only, with a
+`repo` is a DNS alias (`lab_binary_repo_alias`), so links and settings stay the same
+whatever the server is called. Everything else is closed by firewalld. TLS 1.2 or 1.3 only, with a
 certificate from the lab CA.
 
 **Sign-in** is with lab domain accounts, checked over LDAPS against the DCs.

@@ -14,6 +14,11 @@
 # describes your own network.
 # =============================================================================
 
+# ── Server names ──────────────────────────────────────────────────────────────
+
+# Company prefix at the start of every server name: up to 4 letters or digits.
+lab_naming_prefix: ITA
+
 # ── vCenter ───────────────────────────────────────────────────────────────────
 
 # vCenter FQDN or IP.

@@ -10,6 +10,7 @@ import csv
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,11 @@ REPO_DIR = TESTLAB_DIR.parent.parent
 GROUP_VARS = REPO_DIR / "automation/ansible/inventory/testlab/group_vars/all"
 SERVERS_CSV = TESTLAB_DIR / "data/resource-servers.csv"
 
+# The playbooks' own naming rules, so both always give a server the same name.
+sys.path.insert(0, str(REPO_DIR / "automation/ansible/playbooks/testlab/filter_plugins"))
+import lab_naming  # noqa: E402
+
+COMPANY_PREFIX = "lab_naming_prefix"
 UNSET_ID = "00000000-0000-0000-0000-000000000000"
 SECRET_ID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 # Values in the committed files that stand for "yours goes here".
@@ -142,16 +148,21 @@ class Settings:
             return True
         return value not in ("", None, [], UNSET_ID) and not PLACEHOLDER.search(str(value))
 
-    def ask_missing(self) -> None:
-        """Ask for everything missing except secret IDs, which Bitwarden answers."""
+    def ask_missing(self, building: bool = True) -> None:
+        """Ask for everything missing except secret IDs, which Bitwarden answers.
+
+        The company prefix is only asked for when there is something to name.
+        """
         first_time = not self.saved
-        questions = [q for q in self.missing() if not q.is_secret_id]
+        questions = [q for q in self.missing() if not q.is_secret_id and (building or q.name != COMPANY_PREFIX)]
         if first_time:
             console.note(f"Your answers are saved in {self.path}. None of them is a password.")
         for question in questions:
             default = self.get(question.name)
             has_default = self.usable(question, default)
-            if first_time or not has_default or question.name in self.local:
+            # The prefix has a default, but it names every server, so a file from
+            # an earlier lab without one is worth a question.
+            if first_time or not has_default or question.name in self.local or question.name == COMPANY_PREFIX:
                 default = self.ask_one(question, default if has_default else None)
             # Later questions may use this answer as their default.
             self.local[question.name] = default
@@ -170,19 +181,40 @@ class Settings:
         hint = f"for example {to_yaml(question.example)}" if default is None else f"Enter for {to_yaml(default)}"
         while True:
             answer = console.ask(f"{question.name} ({hint})")
-            if not answer and default is not None:
-                return default
-            value: object = answer
-            if isinstance(question.example, list):
+            value: object = answer or default
+            if answer and isinstance(question.example, list):
                 value = [item.strip() for item in answer.strip("[]").split(",") if item.strip()]
-            if answer and self.usable(question, value):
+            if value is None or (answer and not self.usable(question, value)):
+                console.note("That one needs a value of your own.")
+            elif question.name == COMPANY_PREFIX and (fault := self.prefix_fault(str(value))):
+                console.note(fault)
+            else:
                 return value
-            console.note("That one needs a value of your own.")
+
+    def prefix_fault(self, prefix: str) -> str:
+        """What is wrong with a company prefix, or "". Shows the names it gives if nothing is."""
+        if not re.fullmatch(r"[A-Za-z0-9]+", prefix):
+            return "Use only letters and digits."
+        try:
+            servers = self.servers(**{COMPANY_PREFIX: prefix})
+        except console.Stop as stop:
+            return str(stop)
+        console.note("The servers will be called " + ", ".join(server["hostname"] for server in servers) + ".")
+        return ""
 
     # ── The control node ────────────────────────────────────────────────────
 
-    def node(self) -> dict:
-        """AAP01's row in resource-servers.csv, plus its full name."""
+    def servers(self, **changes: object) -> list[dict]:
+        """The rows of resource-servers.csv, each with its hostname. changes tries out other settings."""
+        naming = {name: self.get(name) for name in {**self.defaults, **self.local}
+                  if name.startswith(lab_naming.PREFIX) and name != "lab_naming_keys"}
         with SERVERS_CSV.open(encoding="utf-8", newline="") as rows:
-            row = next(r for r in csv.DictReader(rows) if r["role"] == "aap")
+            try:
+                return lab_naming.server_names(list(csv.DictReader(rows)), naming | changes)
+            except lab_naming.NamingError as error:
+                raise console.Stop(str(error)) from None
+
+    def node(self) -> dict:
+        """The control node's row in resource-servers.csv, plus its full name."""
+        row = next(server for server in self.servers() if server["role"] == "aap")
         return row | {"fqdn": f"{row['hostname'].lower()}.{self.get('lab_domain')}"}

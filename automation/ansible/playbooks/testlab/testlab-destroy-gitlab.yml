@@ -28,6 +28,14 @@
   hosts: localhost
   gather_facts: false
 
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
   roles:
     - role: lab_preflight
       vars:
@@ -39,7 +47,7 @@
       ansible.builtin.assert:
         that: (confirm_destroy | default('')) == lab_domain
         fail_msg: >-
-          This removes GITLAB01, RUNNER01 and their records in {{ lab_domain }}.
+          This removes the GitLab and runner servers and their records in {{ lab_domain }}.
           Re-run with -e confirm_destroy={{ lab_domain }}.
         quiet: true
 
@@ -48,6 +56,11 @@
         path: "{{ lab_log_dir }}"
         state: directory
         mode: "0700"
+
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
 
 - name: Save the team scripts
   ansible.builtin.import_playbook: testlab-save-scripts.yml
@@ -62,7 +75,7 @@
         lab_teardown_file: "{{ lab_teardown_all | selectattr('role', 'equalto', 'binary_repository') | list }}"
         lab_teardown_dc: "{{ lab_teardown_all | selectattr('role', 'equalto', lab_ad_dc_role) | first }}"
       vars:
-        lab_teardown_all: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+        lab_teardown_all: "{{ lab_resource_servers }}"
 
     - name: Add the Linux servers
       ansible.builtin.add_host:
@@ -125,11 +138,7 @@
   gather_facts: false
 
   module_defaults:
-    group/vmware.vmware.vmware: &vcenter
-      hostname: "{{ lab_vcenter_server }}"
-      username: "{{ lab_vcenter_username }}"
-      password: "{{ lab_vcenter_password }}"
-      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/vmware.vmware.vmware: *vcenter
     group/community.vmware.vmware: *vcenter
 
   tasks:
@@ -217,10 +226,11 @@
       ansible.windows.win_powershell:
         parameters:
           Names: "{{ lab_teardown_servers | map(attribute='hostname') | map('lower') | list }}"
+          Alias: "{{ lab_gitlab_alias }}"
           Addresses: "{{ lab_teardown_servers | map(attribute='ip_address') | list }}"
           Zone: "{{ lab_domain }}"
         script: |
-          param([string[]] $Names, [string[]] $Addresses, [string] $Zone)
+          param([string[]] $Names, [string] $Alias, [string[]] $Addresses, [string] $Zone)
           $ErrorActionPreference = 'Stop'
           Import-Module DnsServer
           $removed = [System.Collections.Generic.List[string]]::new()
@@ -228,6 +238,8 @@
               $records = Get-DnsServerResourceRecord -ZoneName $Zone -Name $name -RRType A -ErrorAction SilentlyContinue
               if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $Zone -Force; $removed.Add("DNS A $name") }
           }
+          $records = Get-DnsServerResourceRecord -ZoneName $Zone -Name $Alias -RRType CName -ErrorAction SilentlyContinue
+          if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $Zone -Force; $removed.Add("DNS alias $Alias") }
           foreach ($address in $Addresses) {
               $octets = $address.Split('.')
               $reverse = "$($octets[2]).$($octets[1]).$($octets[0]).in-addr.arpa"
@@ -252,7 +264,7 @@
                            if not lab_gitlab_skip_save | default(false) | bool else 'NOT saved (lab_gitlab_skip_save)') }}
           VMs deleted:  {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}
           Directory:    {{ (hostvars[groups['lab_dc_first'][0]].lab_teardown_directory.output | default([])) | join(', ') or 'nothing left to remove' }}
-          FILE01 keeps the scripts it already copied. The rest of the lab is untouched.
+          The binary repository keeps the scripts it already copied. The rest of the lab is untouched.
           Rebuild with: lab.sh gitlab (it puts the saved scripts back)
 
     - name: Show the summary

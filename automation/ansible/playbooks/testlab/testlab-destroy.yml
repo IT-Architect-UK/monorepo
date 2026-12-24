@@ -73,7 +73,7 @@
         ansible_python_interpreter: /usr/bin/python3
       # Never the control node: it stays, and stays registered.
       loop: >-
-        {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+        {{ lab_resource_servers
            | selectattr('os', 'search', 'RHEL') | rejectattr('role', 'equalto', 'aap') | list }}
       loop_control:
         label: "{{ item.hostname }}"
@@ -109,10 +109,16 @@
     lab_folder_path: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_vcenter_folder }}"
     # Everything in the shared server list except the control node, which runs this.
     lab_destroy_servers: >-
-      {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+      {{ lab_resource_servers
          | rejectattr('role', 'equalto', 'aap') | list }}
+    # Their names, and those of the VMs found: a lab built before the naming
+    # settings changed has other names than the list gives now.
+    lab_destroy_names: >-
+      {{ (lab_destroy_servers | map(attribute='hostname') | list
+          + lab_destroy_owned | default([]) | map(attribute='guest_name') | list)
+         | map('lower') | unique | list }}
     lab_destroy_control_node: >-
-      {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+      {{ lab_resource_servers
          | selectattr('role', 'equalto', 'aap') | map(attribute='hostname') | list }}
 
   handlers:
@@ -190,29 +196,18 @@
       # One answer-file ISO per template edition.
       loop: [core, desktop]
 
-    - name: Delete answer-file ISOs left by servers installed from the ISO
+    - name: Delete install discs left by servers built from an ISO
       community.vmware.vsphere_file:
         datacenter: "{{ lab_vcenter_datacenter }}"
         datastore: "{{ lab_vcenter_datastore }}"
         # Normally deleted at the end of each build; this catches interrupted ones.
-        path: "{{ lab_build_media_folder }}/{{ item.hostname | lower }}-answer.iso"
+        path: "{{ lab_build_media_folder }}/{{ item.0 }}-{{ item.1 }}.iso"
         state: absent
         timeout: 60
-      loop: "{{ lab_destroy_servers | selectattr('os', 'search', 'Windows') | list }}"
+      # Windows servers have an answer-file disc, Linux servers a kickstart disc.
+      loop: "{{ lab_destroy_names | product(['answer', 'ks']) | list }}"
       loop_control:
-        label: "{{ item.hostname }}"
-
-    - name: Delete kickstart discs left by RHEL servers installed from the DVD
-      community.vmware.vsphere_file:
-        datacenter: "{{ lab_vcenter_datacenter }}"
-        datastore: "{{ lab_vcenter_datastore }}"
-        # Normally deleted at the end of each build; this catches interrupted ones.
-        path: "{{ lab_build_media_folder }}/{{ item.hostname | lower }}-ks.iso"
-        state: absent
-        timeout: 60
-      loop: "{{ lab_destroy_servers | selectattr('os', 'search', 'RHEL') | list }}"
-      loop_control:
-        label: "{{ item.hostname }}"
+        label: "{{ item.0 }}-{{ item.1 }}.iso"
 
     # The next lab gets a new CA, so the old one must stop being trusted here.
     - name: Stop trusting the lab CA on the control node
@@ -242,11 +237,8 @@
         state: absent
       when: lab_destroy_known_hosts.stat.exists
       loop: >-
-        {{ lab_destroy_rhel | map(attribute='ip_address') | list
-           + lab_destroy_rhel | map(attribute='hostname') | map('lower') | list
-           + lab_destroy_rhel | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}
-      vars:
-        lab_destroy_rhel: "{{ lab_destroy_servers | selectattr('os', 'search', 'RHEL') | list }}"
+        {{ lab_destroy_servers | map(attribute='ip_address') | list + lab_destroy_names
+           + lab_destroy_names | map('regex_replace', '$', '.' ~ lab_domain) | list }}
 
     # ── Remove the fence, only if nothing else is inside it ─────────────────
     - name: Remove the lab folders and tag

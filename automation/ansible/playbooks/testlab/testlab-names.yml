@@ -1,0 +1,41 @@
+---
+# =============================================================================
+# testlab-names.yml — show the server names the lab's naming standard gives
+# =============================================================================
+# Reads settings only: it needs no vCenter, no passwords and no lab. Writes the
+# names, or everything that is wrong with them, to the file lab_names_file.
+# Run by infrastructure/testlab/lab.sh, for "lab.sh names" and when it asks for
+# the company prefix. To try something out by hand:
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-names.yml \
+#     -e lab_names_file=/dev/stdout -e lab_naming_prefix=ACME
+# =============================================================================
+
+- name: Show the server names
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Work out the names
+      block:
+        - name: Read the server list
+          ansible.builtin.set_fact:
+            lab_names_text: |-
+              {% for server in lab_resource_servers %}
+              {{ '  %-15s  %-15s  %s' | format(server.hostname, server.ip_address, server.description) }}
+              {% endfor %}
+      rescue:
+        - name: Keep only what is wrong with them
+          ansible.builtin.set_fact:
+            lab_names_fault: "{{ ansible_failed_result.msg | regex_replace('(?s)^.*?(?=The server names cannot be used)', '') }}"
+
+    - name: Write them down
+      ansible.builtin.shell:
+        cmd: cat > {{ lab_names_file | quote }}
+        stdin: "{{ lab_names_fault | default(lab_names_text) }}"
+      changed_when: false
+
+    - name: Fail if they cannot be used
+      ansible.builtin.assert:
+        that: lab_names_fault is not defined
+        fail_msg: "{{ lab_names_fault | default('') }}"
+        quiet: true

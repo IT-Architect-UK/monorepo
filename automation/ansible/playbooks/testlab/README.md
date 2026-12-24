@@ -17,12 +17,17 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `testlab-destroy-repositories.yml` | Undoes only the repositories phase (CA01, WSUS01, FILE01 and their objects in AD and on the DCs), keeping the DCs. Needs `-e confirm_destroy=testlab.private`; `lab.sh destroy repositories` asks for it |
 | `testlab-destroy-gitlab.yml` | Undoes only the gitlab phase (GITLAB01, RUNNER01 and their records), after saving the team repositories. `lab.sh destroy gitlab` asks for the confirmation it needs |
 | `testlab-save-scripts.yml` | Saves the team repositories to the control node; both destroys that touch GitLab run it first |
+| `testlab-names.yml` | Works out every server name and says what is wrong if one cannot be used. Changes nothing; `lab.sh names` shows the result |
 | `testlab-foundation.yml` | vCenter folders, the `testlab` tag, the build media folder |
 | `check-sources.yml` | Checks every ISO the lab needs is in the ISO library on the datastore |
 | `testlab-network.yml` | `LAB_` rule groups on the OPNsense firewall (`--check` to preview) |
 | `testlab-identity.yml` | The testlab.private forest: builds DC01 and DC02 from the ISO, then DNS, site, OUs, groups and service accounts, and health checks with a short summary |
 | `testlab-repositories.yml` | CA01 (enterprise root CA, LDAPS on the DCs), WSUS01 (WSUS over HTTPS and its client GPO) and FILE01 (RHEL 9 binary repository with the seed sync), then end-to-end tests and a short summary |
 | `testlab-gitlab.yml` | GITLAB01 (GitLab CE with AD sign-in, team repositories), RUNNER01 (copies this repository from GitHub) and FILE01's team script sync, then end-to-end tests and a short summary |
+
+Server names come from the naming standard ([server-names.md](../../../../infrastructure/testlab/docs/server-names.md));
+this page uses their short names. `filter_plugins/lab_naming.py` works them out, and
+`pytest automation/ansible/playbooks/testlab` tests it.
 
 All settings come from `inventory/testlab/group_vars/all/lab.yml`, overridden
 by your git-ignored `local.yml`. Passwords come from Bitwarden Secrets Manager

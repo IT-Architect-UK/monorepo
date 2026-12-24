@@ -41,7 +41,7 @@ lab_netbios: TESTLAB
 
 # ── Resource VLAN: shared services ────────────────────────────────────────────
 # Domain controllers, AAP, GitLab, the runner, WSUS and the binary repository.
-# Their names and addresses are in infrastructure/testlab/data/resource-servers.csv.
+# Their roles and addresses are in infrastructure/testlab/data/resource-servers.csv.
 
 # VLAN ID.
 lab_resource_vlan_id: 8
@@ -94,8 +94,81 @@ lab_servers_range_end: 192.168.9.199
 # Folder that holds the lab's CSV files (infrastructure/testlab/data).
 lab_data_dir: "{{ (inventory_dir ~ '/../../../../infrastructure/testlab/data') | realpath }}"
 
-# CSV listing the shared resource servers: name, address, OS and role.
+# CSV listing the shared resource servers: role, number, address and OS.
 lab_resource_servers_csv: "{{ lab_data_dir }}/resource-servers.csv"
+
+# ── Server names ──────────────────────────────────────────────────────────────
+# Names are worked out from this standard, never typed: ITAMWNDC01 is prefix
+# ITA, type MW, environment N, role DC and number 01. Set your own parts in
+# local.yml, and see the result with: lab.sh names
+#
+# Names apply when a server is built. To rename a lab that exists, destroy it
+# and build it again. See infrastructure/testlab/docs/server-names.md.
+
+# Company prefix at the start of every server name.
+lab_naming_prefix: ITA
+
+# Order of the parts. Separators are allowed, e.g. "{prefix}-{role}{number}".
+lab_naming_pattern: "{prefix}{type}{environment}{role}{number}"
+
+# Environment of every server whose row in the CSV does not name its own.
+lab_naming_environment: non_production
+
+# Digits in the number: 2 gives 01.
+lab_naming_number_digits: 2
+
+# Type codes. The type comes from the CSV's os column. Windows:
+lab_naming_type_windows: MW
+
+# Linux.
+lab_naming_type_linux: LX
+
+# Virtual appliances.
+lab_naming_type_appliance: VA
+
+# Environment codes. Another environment needs only a line of its own, such as
+# lab_naming_environment_test. Production:
+lab_naming_environment_production: P
+
+# Non-production.
+lab_naming_environment_non_production: N
+
+# Role codes, one for each value of the CSV's role column. Another role needs
+# only a line of its own. Domain controllers:
+lab_naming_role_domain_controller: DC
+
+# Ansible Automation Platform, on the control node.
+lab_naming_role_aap: AAP
+
+# GitLab.
+lab_naming_role_gitlab: GITLAB
+
+# GitLab runner.
+lab_naming_role_gitlab_runner: RUNNER
+
+# Windows Server Update Services.
+lab_naming_role_wsus: WSUS
+
+# Binary repository.
+lab_naming_role_binary_repository: FILE
+
+# Certificate authority.
+lab_naming_role_certificate_authority: CA
+
+# vCenter (the lab does not build one yet).
+lab_naming_role_vcenter: VC
+
+# Every setting above in one dictionary, for the lab_server_names filter.
+lab_naming: "{{ dict(lab_naming_keys | zip(query('ansible.builtin.vars', *lab_naming_keys))) }}"
+
+# Their names.
+lab_naming_keys: "{{ query('ansible.builtin.varnames', '^lab_naming_(?!keys$)') }}"
+
+# The shared servers: every row of the CSV, with its hostname worked out.
+# Playbooks and roles read this, never the CSV.
+lab_resource_servers: >-
+  {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+     | lab_server_names(lab_naming) }}
 
 # ── DNS outside the lab ───────────────────────────────────────────────────────
 
@@ -272,13 +345,21 @@ lab_seed_manifest: checksums.sha256
 # never on FILE01. See infrastructure/testlab/docs/repositories.md.
 
 # Host name of the binary repository server.
-lab_binary_repo_hostname: FILE01
+lab_binary_repo_hostname: >-
+  {{ lab_resource_servers | selectattr('role', 'equalto', 'binary_repository') | map(attribute='hostname') | first }}
 
 # Its DNS name inside the lab.
 lab_binary_repo_fqdn: "{{ lab_binary_repo_hostname | lower }}.{{ lab_domain }}"
 
+# Its friendly name in the lab's DNS. Links use this one, so they stay the same
+# when the server names change.
+lab_binary_repo_alias: repo
+
+# The address people and builds use.
+lab_binary_repo_address: "{{ lab_binary_repo_alias }}.{{ lab_domain }}"
+
 # Base URL that builds download from (WebDAV over HTTPS, port 443).
-lab_binary_repo_url: "https://{{ lab_binary_repo_fqdn }}"
+lab_binary_repo_url: "https://{{ lab_binary_repo_address }}"
 
 # Port of the web pages (file browser and admin), for admin networks only.
 lab_binary_repo_web_port: 8443
@@ -743,13 +824,20 @@ lab_repositories_windows_ou: OU=Resource,OU=Domain Servers
 # See infrastructure/testlab/docs/gitlab.md.
 
 # Host name of the GitLab server.
-lab_gitlab_hostname: GITLAB01
+lab_gitlab_hostname: >-
+  {{ lab_resource_servers | selectattr('role', 'equalto', 'gitlab') | map(attribute='hostname') | first }}
 
 # Its DNS name inside the lab.
 lab_gitlab_fqdn: "{{ lab_gitlab_hostname | lower }}.{{ lab_domain }}"
 
+# Its friendly name in the lab's DNS, for the same reason as the repository's.
+lab_gitlab_alias: gitlab
+
+# The address people and Git use.
+lab_gitlab_address: "{{ lab_gitlab_alias }}.{{ lab_domain }}"
+
 # Its web address, also used by Git (HTTPS only).
-lab_gitlab_url: "https://{{ lab_gitlab_fqdn }}"
+lab_gitlab_url: "https://{{ lab_gitlab_address }}"
 
 # GitLab and runner release, as major.minor. Every run installs the newest
 # patch of it; nothing else ever moves it. To upgrade, change it one step at a

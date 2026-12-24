@@ -23,12 +23,29 @@ is ever stored in this repository.
 | Passwords | Bitwarden Secrets Manager, read at run time: [docs/secrets.md](docs/secrets.md) |
 | Playbooks | `automation/ansible/playbooks/testlab/` |
 | Roles | `automation/ansible/roles/lab_*` |
-| Shared server names and addresses | `infrastructure/testlab/data/resource-servers.csv` |
+| Shared servers: role, number, address, size | `infrastructure/testlab/data/resource-servers.csv` |
+| Server names, from a standard you can change | `lab_naming_*` in `lab.yml`: [docs/server-names.md](docs/server-names.md) |
 | Firewall policy (service, server and rule groups) | `infrastructure/testlab/data/firewall-policy.yml`: [docs/network.md](docs/network.md) |
 | Source files (ISOs, GPOs, installers) | The ISO library and the seed store, outside the lab: [docs/source-files.md](docs/source-files.md) |
 | One-time setup | [docs/phase-0-prerequisites.md](docs/phase-0-prerequisites.md) |
 | Launcher (builds or removes everything from your own computer) | [launcher/README.md](launcher/README.md) |
 | Control node (AAP01, built first) | [aap01/README.md](aap01/README.md) |
+
+## Server names
+
+Every name is worked out from a standard: company prefix, server type,
+environment, role and number. The first run asks for your prefix:
+
+| Short name in these pages | Real name with the default prefix |
+|---------------------------|-----------------------------------|
+| DC01, DC02 | ITAMWNDC01, ITAMWNDC02 |
+| AAP01 | ITALXNAAP01 |
+| GITLAB01, RUNNER01 | ITALXNGITLAB01, ITALXNRUNNER01 |
+| WSUS01, FILE01, CA01 | ITAMWNWSUS01, ITALXNFILE01, ITAMWNCA01 |
+
+The documentation and the comments in the code use the short names, because the
+real ones are yours to choose. `lab.sh names` shows them. How to change any part:
+[docs/server-names.md](docs/server-names.md).
 
 ## Network
 
@@ -63,8 +80,9 @@ One phase at a time, with one command on the control node:
 ```
 
 [`lab.sh`](lab.sh) pulls the latest code, updates the control node's Python
-packages and Ansible collections when their lists change, asks for any
-Bitwarden secret ID the phase needs that `local.yml` lacks (and saves it),
+packages and Ansible collections when their lists change, asks for your
+company prefix and any Bitwarden secret ID the phase needs that `local.yml` lacks
+(and saves them),
 runs the phase with a full log in `~/testlab-logs/`, and ends with a short
 summary to read or share. Extra options go to `ansible-playbook`, e.g.
 `lab.sh network --check`.

@@ -36,8 +36,9 @@ command again. VMs that already exist are never rebuilt.
 Both come from `infrastructure/testlab/data/resource-servers.csv`, sit in the
 `TestLab/Resources` VM folder and carry the lab tag.
 
-GitLab is at `https://gitlab01.testlab.private`, with a certificate from the
-lab CA. Git uses the same address (HTTPS only); SSH is for administration.
+GitLab is at `https://gitlab.testlab.private`, with a certificate from the lab CA.
+`gitlab` is a DNS alias (`lab_gitlab_alias`), so links and clones keep working when
+a rebuilt server has another name. Git uses the same address (HTTPS only); SSH is for administration.
 The server's firewall accepts HTTPS from the admin networks, the control node,
 RUNNER01 and FILE01, and SSH from the admin networks and the control node.
 Registration, usage reports, update checks and e-mail are off.
@@ -86,7 +87,7 @@ next copy overwrites it. To copy now, open `platform/repo-sync` and use
 `testlab-script-sync.timer` on FILE01 copies `main` of every team repository
 every 15 minutes:
 
-`https://file01.testlab.private/scripts/<team>/<environment>/`, for example
+`https://repo.testlab.private/scripts/<team>/<environment>/`, for example
 `/scripts/Wintel/Test/`.
 
 - A repository is fetched completely before anything is replaced. If that

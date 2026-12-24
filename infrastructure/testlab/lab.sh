@@ -18,6 +18,7 @@
 #
 #   ~/monorepo/infrastructure/testlab/lab.sh watch    # show the current run, or
 #                                                     # the last one's summary
+#   ~/monorepo/infrastructure/testlab/lab.sh names    # show the server names
 #   ~/monorepo/infrastructure/testlab/lab.sh stop     # end the current run
 #
 # What it does, in order:
@@ -25,7 +26,8 @@
 #   2. updates Python packages and Ansible collections if their lists changed
 #   3. asks for any Bitwarden secret ID the phase needs that local.yml lacks,
 #      and saves your answer there (IDs are not secrets; the passwords stay
-#      in Bitwarden)
+#      in Bitwarden). The first run also asks for your company prefix, which
+#      starts every server name
 #   4. runs the phase, showing everything and saving a full log in
 #      ~/testlab-logs/<phase>-<date>-<time>.log
 #   5. prints a short summary: the phase's own results, the play recap and,
@@ -62,7 +64,7 @@ usage() {
   echo "Usage: $(basename "$0") <phase> [ansible-playbook options]"
   echo "       $(basename "$0") destroy <phase>"
   echo "       $(basename "$0") all | destroy all"
-  echo "       $(basename "$0") watch | stop"
+  echo "       $(basename "$0") watch | stop | names"
   echo "Phases: $PHASES"
   echo "Can be destroyed on their own: $DESTROYABLE"
   exit 2
@@ -120,6 +122,46 @@ need_setting() {
   while [[ -z "${answer:-}" ]]; do read -r -p "$question: " answer; done
   set_local_value "$name" "\"$answer\"" "$question"
   echo "Saved $name in local.yml."
+}
+
+# Work out the server names into file $1, or everything wrong with them. Any
+# more arguments go to ansible-playbook.
+work_out_names() {
+  local file="$1" output
+  shift
+  : > "$file"
+  output="$(cd "$ANSIBLE_DIR" && ansible-playbook -i inventory/testlab playbooks/testlab/testlab-names.yml \
+    -e "lab_names_file=$file" "$@" 2>&1)" && return
+  # Not even the reason was written: something else is wrong.
+  [[ -s "$file" ]] || die "Could not work out the server names: $output"
+  return 1
+}
+
+# Ask once for the company prefix at the start of every server name.
+need_naming_prefix() {
+  local names answer default
+  [[ -n "$(local_value lab_naming_prefix)" ]] && return
+  default="$(sed -n -E 's/^lab_naming_prefix:[[:space:]]*"?([^"#]*)"?.*$/\1/p' "$LAB_YML" | xargs)"
+  # Nobody to ask: the default stands, and the question waits for next time.
+  [[ -t 0 ]] || { echo "Server names start with $default (lab_naming_prefix)."; return; }
+  names="$(mktemp)"
+  echo
+  while true; do
+    read -r -p "Company prefix at the start of every server name, or Enter for $default: " answer
+    answer="${answer:-$default}"
+    # Checked here because it goes into local.yml; the length depends on the whole name.
+    if [[ ! "$answer" =~ ^[A-Za-z0-9]+$ ]]; then
+      echo "Use only letters and digits."
+    elif work_out_names "$names" -e "lab_naming_prefix='$answer'"; then
+      break
+    else
+      cat "$names"; echo
+    fi
+  done
+  set_local_value lab_naming_prefix "\"$answer\"" "Company prefix at the start of every server name."
+  echo "Saved lab_naming_prefix in local.yml. The servers will be called:"
+  cat "$names"; echo
+  rm -f "$names"
 }
 
 # Settings each phase needs before it can run.
@@ -289,6 +331,17 @@ elif [[ "$1" == stop ]]; then
   exit 0
 fi
 
+if [[ "$1" == names ]]; then
+  [[ -f "$LOCAL_YML" ]] || die "No local.yml at $LOCAL_YML."
+  # shellcheck disable=SC1091  # created by bootstrap-aap01.sh
+  source "$VENV_DIR/bin/activate"
+  names="$(mktemp)"
+  trap 'rm -f "$names"' EXIT
+  work_out_names "$names" || die "$(cat "$names")"
+  cat "$names"; echo
+  exit 0
+fi
+
 # Two runs at once would change the same servers, and the code under each other.
 if load_run && run_active; then
   die "$run_name is already running, started $run_started. To see it: lab.sh watch"
@@ -341,6 +394,7 @@ export REQUESTS_CA_BUNDLE="${REQUESTS_CA_BUNDLE:-/etc/pki/tls/certs/ca-bundle.cr
 
 if [[ "$ACTION" == create ]]; then
   say "3/5  Settings for: $PHASE"
+  need_naming_prefix
   phase_settings "$PHASE"
   echo "local.yml has everything this needs."
   playbook=(playbooks/testlab/testlab-create.yml --tags "$PHASE")

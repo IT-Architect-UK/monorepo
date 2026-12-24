@@ -53,10 +53,15 @@
         state: directory
         mode: "0700"
 
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
     # ── Who is who ────────────────────────────────────────────────────────────
     - name: Read the shared server list
       ansible.builtin.set_fact:
-        lab_gitlab_servers: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+        lab_gitlab_servers: "{{ lab_resource_servers }}"
 
     - name: Pick out the servers this phase needs
       ansible.builtin.set_fact:
@@ -73,15 +78,13 @@
         that:
           - lab_gitlab_new | length == 2
           - lab_gitlab_server | length > 0
-          - lab_gitlab_server.hostname == lab_gitlab_hostname
           - lab_gitlab_runner | length > 0
           - lab_gitlab_file | length > 0
           - lab_gitlab_ca | length > 0
           - lab_gitlab_dcs | length > 0
         fail_msg: >-
-          resource-servers.csv needs exactly one row each with role gitlab (named
-          {{ lab_gitlab_hostname }}), gitlab_runner, binary_repository and certificate_authority,
-          and at least one domain_controller. Nothing has been created.
+          resource-servers.csv needs exactly one row each with role gitlab,
+          gitlab_runner, binary_repository and certificate_authority, and at least one domain_controller. Nothing has been created.
         quiet: true
 
     # ── Pre-checks: nothing is created until all of these pass ────────────────
@@ -379,7 +382,7 @@
   hosts: lab_gitlab_host
   gather_facts: false
   vars: &gitlab_tls
-    lab_rhel_server_tls_names: ["{{ lab_gitlab_fqdn }}"]
+    lab_rhel_server_tls_names: ["{{ lab_gitlab_address }}", "{{ lab_gitlab_fqdn }}"]
     lab_rhel_server_tls_dir: /etc/gitlab/ssl
   tasks:
     - name: Data disk

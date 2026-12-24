@@ -56,7 +56,7 @@
       ansible.builtin.assert:
         that: (confirm_destroy | default('')) == lab_domain
         fail_msg: >-
-          This removes CA01, WSUS01 and FILE01 and their objects in {{ lab_domain }}.
+          This removes the certificate authority, WSUS and binary repository servers and their objects in {{ lab_domain }}.
           Re-run with -e confirm_destroy={{ lab_domain }}.
         quiet: true
 
@@ -66,13 +66,18 @@
         state: directory
         mode: "0700"
 
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
     - name: Pick out the servers from the shared server list
       ansible.builtin.set_fact:
         lab_teardown_servers: >-
           {{ lab_teardown_all | selectattr('role', 'in', ['certificate_authority', 'wsus', 'binary_repository']) | list }}
         lab_teardown_dcs: "{{ lab_teardown_all | selectattr('role', 'equalto', lab_ad_dc_role) | list }}"
       vars:
-        lab_teardown_all: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv }}"
+        lab_teardown_all: "{{ lab_resource_servers }}"
 
     # ── vCenter ─────────────────────────────────────────────────────────────
     - name: List the VMs in the lab's resources folder
@@ -203,13 +208,14 @@
         parameters:
           Computers: "{{ lab_teardown_servers | rejectattr('os', 'search', 'RHEL') | map(attribute='hostname') | list }}"
           Names: "{{ lab_teardown_servers | map(attribute='hostname') | map('lower') | list }}"
+          Alias: "{{ lab_binary_repo_alias }}"
           Addresses: "{{ lab_teardown_servers | map(attribute='ip_address') | list }}"
           Zone: "{{ lab_domain }}"
           GpoName: "{{ lab_wsus_gpo_name }}"
           CaName: "{{ lab_pki_ca_common_name }}"
           CaHost: "{{ lab_teardown_servers | selectattr('role', 'equalto', 'certificate_authority') | map(attribute='hostname') | first }}"
         script: |
-          param([string[]] $Computers, [string[]] $Names, [string[]] $Addresses, [string] $Zone,
+          param([string[]] $Computers, [string[]] $Names, [string] $Alias, [string[]] $Addresses, [string] $Zone,
                 [string] $GpoName, [string] $CaName, [string] $CaHost)
           $ErrorActionPreference = 'Stop'
           Import-Module ActiveDirectory, DnsServer, GroupPolicy
@@ -224,6 +230,8 @@
               $records = Get-DnsServerResourceRecord -ZoneName $Zone -Name $name -RRType A -ErrorAction SilentlyContinue
               if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $Zone -Force; $removed.Add("DNS A $name") }
           }
+          $records = Get-DnsServerResourceRecord -ZoneName $Zone -Name $Alias -RRType CName -ErrorAction SilentlyContinue
+          if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $Zone -Force; $removed.Add("DNS alias $Alias") }
           foreach ($address in $Addresses) {
               $octets = $address.Split('.')
               $reverse = "$($octets[2]).$($octets[1]).$($octets[0]).in-addr.arpa"
@@ -315,7 +323,7 @@
           {% for dc in groups['lab_domain_controllers'] %}
           {{ dc }}:       {{ (hostvars[dc].lab_teardown_dc_certs.output | default(['not reached']))[0] }}
           {% endfor %}
-          DC01, DC02 and the rest of the lab are untouched. Rebuild with: lab.sh repositories
+          The domain controllers and the rest of the lab are untouched. Rebuild with: lab.sh repositories
 
     - name: Show the summary
       ansible.builtin.debug:

@@ -36,8 +36,8 @@ from pyVmomi import vmodl
 import console
 import disc
 from bitwarden import Bitwarden, fill_secret_ids, sign_in
-from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node
-from settings import GROUP_VARS, Settings, read_questions
+from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node, saved_date
+from settings import COMPANY_PREFIX, GROUP_VARS, Settings, read_questions, to_yaml
 from vcenter import INSTALLING, READY, VCenter
 
 SMALLEST_ISO = 1024 ** 3  # a smaller "DVD" is an upload that has not finished
@@ -65,14 +65,14 @@ class Launcher:
 
     # ── Settings and sign-in ────────────────────────────────────────────────
 
-    def gather(self) -> None:
+    def gather(self, building: bool = True) -> None:
         """Settings, the Bitwarden token and vCenter: what every command but watch starts with."""
         console.step("Settings")
         if not self.settings.saved and self.node.answers():
             console.note(f"There are no settings on this computer yet, but {self.node.name} is running: using its own.")
             self.node.connect_or_explain()
             self.fetch_settings()
-        self.settings.ask_missing()
+        self.settings.ask_missing(building)
         self.bitwarden = sign_in(self.settings)
         fill_secret_ids(self.settings, self.bitwarden)
         console.ok(f"settings are complete ({self.settings.path})")
@@ -88,6 +88,12 @@ class Launcher:
         others = [k.strip() for k in keys if k.startswith(("ssh-", "ecdsa-", "sk-")) and own not in k]
         self.settings.set("lab_control_node_ssh_public_keys", others,
                           "Your own SSH public keys, allowed to sign in to AAP01.")
+
+    def find_node(self) -> object | None:
+        """AAP01's VM, if there is one. From then on every message calls it what vCenter does."""
+        vm = self.vcenter.control_node()
+        self.node.vm_name = vm.name if vm else ""
+        return vm
 
     # ── What has to exist first ─────────────────────────────────────────────
 
@@ -128,7 +134,7 @@ class Launcher:
         expect(not unreadable, f"{len(secrets)} Bitwarden secrets",
                f"could not be read, or are empty: {', '.join(unreadable)}")
 
-        vm = self.vcenter.control_node()
+        vm = self.find_node()
         if not vm:
             expect(not self.node.answers(), f"address {self.node.address} for {self.node.name}",
                    f"another machine already uses it, and vCenter has no {self.node.name}")
@@ -162,9 +168,12 @@ class Launcher:
         self.check()
 
         console.step(f"{self.node.name}, the control node")
-        vm = self.vcenter.control_node()
+        vm = self.find_node()
         if vm:
             console.ok(f"{self.node.name} already exists, so it is not built again")
+            wanted = self.settings.node()["hostname"]
+            if vm.name.lower() != wanted.lower():
+                console.note(f"It keeps that name. To have it called {wanted}, run destroy first and then build.")
             self.vcenter.power_on(vm)
         else:
             vm = self.create()
@@ -184,10 +193,19 @@ class Launcher:
             raise console.Stop(f"Setting up {self.node.name} did not finish. "
                                "Put right what it says above, then run the same command to carry on.")
         self.vcenter.set_mark(vm, READY)
+        self.pass_on_prefix()
 
         self.follow("all")
         console.step("The whole lab is built")
         console.note(f"Sign in to {self.node.name}: ssh -i \"{self.node.key_file}\" {self.node.user}@{self.node.address}")
+
+    def pass_on_prefix(self) -> None:
+        """Give an AAP01 set up before the company prefix was a question the answer given here."""
+        line = f"{COMPANY_PREFIX}: {to_yaml(self.settings.get(COMPANY_PREFIX))}\n"
+        code, _ = self.node.run(f"grep -q '^{COMPANY_PREFIX}:' {LOCAL_YML}")
+        if code != 0:
+            self.node.need(f"cat >> {LOCAL_YML}", "save the company prefix",
+                           f"\n# Company prefix at the start of every server name.\n{line}".encode())
 
     def create(self) -> object:
         keys = [self.node.public_key, *(self.settings.get("lab_control_node_ssh_public_keys") or [])]
@@ -214,19 +232,17 @@ class Launcher:
 
     def restore_saved(self) -> None:
         """Give a new AAP01 what the last one had, from this computer or the datastore."""
-        pattern = f"{self.node.name.lower()}-"
-        here = {p.name: p for p in (self.home / "saved").glob(f"{pattern}*.tar.gz")}
+        here = {p.name: p for p in (self.home / "saved").glob("*.tar.gz") if saved_date(p.name)}
         store = str(self.settings.get("lab_vcenter_datastore"))
         folder = f"{self.datastore_folder}/saved"
-        there = [n for n in self.vcenter.files(self.vcenter.datastore(store), folder)
-                 if n.startswith(pattern) and n.endswith(".tar.gz")]
+        there = [n for n in self.vcenter.files(self.vcenter.datastore(store), folder) if saved_date(n)]
         if not here and not there:
             console.note("There are no saved files from an earlier lab to put back.")
             return
-        newest = max([*here, *there])  # the names are dates, so they sort
+        newest = max([*here, *there], key=saved_date)
         data = here[newest].read_bytes() if newest in here else self.vcenter.download(store, f"{folder}/{newest}")
         self.node.restore(data)
-        console.ok(f"put back the files saved from the last {self.node.name} ({newest})")
+        console.ok(f"put back the files saved from the last control node ({newest})")
 
     def follow(self, what: str, confirm: str = "") -> None:
         """Run lab.sh on AAP01 and show it. The run goes on there if this computer goes away."""
@@ -250,9 +266,9 @@ class Launcher:
     # ── destroy ─────────────────────────────────────────────────────────────
 
     def destroy(self) -> None:
-        self.gather()
+        self.gather(building=False)
         console.step(f"{self.node.name}, the control node")
-        vm = self.vcenter.control_node()
+        vm = self.find_node()
         if not vm:
             console.ok(f"vCenter has no {self.node.name}: there is nothing to delete")
             return
@@ -270,7 +286,7 @@ class Launcher:
             console.note(f"settings are copied to {self.home} and to the lab datastore.")
             if left_out := self.node.not_kept():
                 console.warn("NOT copied, and lost for good: " + ", ".join(left_out))
-        full_name = self.settings.node()["fqdn"]
+        full_name = f"{vm.name.lower()}.{self.settings.get('lab_domain')}"
         if console.ask(f"This deletes the whole lab AND {self.node.name}. Type {full_name} to go on") != full_name:
             raise console.Stop("Not confirmed. Nothing was changed.")
 

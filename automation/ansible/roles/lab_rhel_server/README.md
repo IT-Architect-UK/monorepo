@@ -19,7 +19,7 @@ is nothing to sign). Sign it on the CA server between the two TLS steps:
   tasks:
     - ansible.builtin.include_role: { name: lab_pki, tasks_from: sign_csr }
       vars:
-        lab_pki_csr_pem: "{{ hostvars['GITLAB01'].lab_rhel_server_csr_pem }}"
+        lab_pki_csr_pem: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_rhel_server_csr_pem }}"
 ```
 
 Always list port 22 for the control node in `lab_rhel_server_firewall`: the

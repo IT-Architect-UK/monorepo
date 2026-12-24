@@ -27,7 +27,8 @@ carry the lab tag, so `testlab-destroy.yml` removes them.
 - **Site**: `TestLab`, holding both lab subnets (resource and servers VLANs)
 - **DNS**: AD-integrated, forwarding outside names to `lab_upstream_dns`;
   reverse zones for both lab subnets; A records for the shared Linux servers
-  (they do not register their own) and PTR records for every shared server
+  (they do not register their own) and PTR records for every shared server;
+  the aliases `gitlab` and `repo` ([server-names.md](server-names.md))
 - **Time**: DC01 (PDC emulator) syncs from `lab_ad_ntp_servers`, the lab
   gateway by default; everything else follows the domain
 - **Recycle Bin**: on

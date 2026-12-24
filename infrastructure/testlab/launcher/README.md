@@ -39,7 +39,9 @@ computer itself needs to reach the internet, vCenter (443) and AAP01 (22).
 
 On the first run, each setting in
 [`local.yml.example`](../../../automation/ansible/inventory/testlab/group_vars/all/local.yml.example),
-with the comment above it as the question. If AAP01 is already running, it takes
+with the comment above it as the question. The first is the company prefix that starts
+every server name (Enter keeps `ITA`), and the names it gives are shown straight away:
+[server-names.md](../docs/server-names.md). This page uses the short name AAP01. If AAP01 is already running, it takes
 AAP01's own settings instead, after asking you to allow this computer's SSH key
 there once.
 
@@ -64,10 +66,11 @@ only its admin user can read. It is never on the install disc or in a log.
 
 ## What destroy does, in order
 
-1. Signs in to AAP01 and proves it is the VM of that name in vCenter, by comparing
-   hardware IDs. Any doubt, and it stops.
+1. Finds AAP01 in vCenter by the mark `build` left on it, its name or its address, so
+   one built under an earlier name is found too. Signs in to it and proves it is that
+   VM, by comparing hardware IDs. Any doubt, and it stops.
 2. Names anything in AAP01's home folder that will **not** be saved.
-3. Asks you to type AAP01's full name.
+3. Asks you to type AAP01's full name, as vCenter has it.
 4. Runs `lab.sh destroy all`, which saves the team repositories from GitLab first.
 5. Copies the saved team repositories, firewall backups, logs and settings to
    `saved/` and to `[datastore] testlab/control-node/saved/`, and checks both copies.
