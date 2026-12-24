@@ -17,15 +17,13 @@
   delay: "{{ lab_download_retry_seconds }}"
 
 - name: Apply every available update
-  ansible.builtin.dnf:
-    name: "*"
-    state: latest
-    update_only: true
-    exclude: "{{ lab_rhel_server_hold }}"
+  lab_live_command:
+    argv: "{{ ['dnf', '-y', 'upgrade'] + lab_rhel_server_hold | map('regex_replace', '^', '--exclude=') | list }}"
   register: lab_rhel_server_updates
-  until: lab_rhel_server_updates is succeeded
+  until: lab_rhel_server_updates is succeeded or lab_rhel_server_updates.stalled | default(false)
   retries: "{{ lab_download_retries }}"
   delay: "{{ lab_download_retry_seconds }}"
+  changed_when: "'Nothing to do.' not in lab_rhel_server_updates.stdout"
 
 - name: Install what the server needs
   ansible.builtin.dnf:

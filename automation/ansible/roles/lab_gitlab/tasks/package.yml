@@ -41,10 +41,10 @@
 
 # "present" would keep an older patch; the version is held to one release.
 - name: Install the newest {{ lab_gitlab_version }} patch of {{ lab_gitlab_package }}
-  ansible.builtin.dnf:  # noqa: package-latest
-    name: "{{ lab_gitlab_package }}-{{ lab_gitlab_version }}.*"
-    state: latest
+  lab_live_command:
+    argv: [dnf, -y, install, "{{ lab_gitlab_package }}-{{ lab_gitlab_version }}.*"]
   register: lab_gitlab_package_installed
-  until: lab_gitlab_package_installed is succeeded
+  until: lab_gitlab_package_installed is succeeded or lab_gitlab_package_installed.stalled | default(false)
   retries: "{{ lab_download_retries }}"
   delay: "{{ lab_download_retry_seconds }}"
+  changed_when: "'Nothing to do.' not in lab_gitlab_package_installed.stdout"

@@ -51,6 +51,28 @@ runs the phase with a full log in `~/testlab-logs/`, and ends with a short
 summary to read or share. Extra options go to `ansible-playbook`, e.g.
 `lab.sh network --check`.
 
+Long steps show that they are still working. Package updates and installs name
+the package and how many are done, and every other step says once a minute
+which servers it is waiting for:
+
+```
+    GITLAB01    3m 20s  Upgrading : glibc-common-2.34-270.el9.x86_64 120/490
+    ... still running after 4m: DC02
+```
+
+A package update that shows nothing new for 20 minutes is stopped, and the run
+fails with the last thing it said (`lab_progress_stall_minutes` in `lab.yml`).
+
+A run does not depend on your connection. Closing the window or Ctrl+C only
+stops showing it. Signed in to the control node from any computer:
+
+```bash
+~/monorepo/infrastructure/testlab/lab.sh watch   # the current run, or the last one's summary
+~/monorepo/infrastructure/testlab/lab.sh stop    # end the current run
+```
+
+Only one run at a time can be started.
+
 Or everything, straight from Ansible:
 
 ```bash

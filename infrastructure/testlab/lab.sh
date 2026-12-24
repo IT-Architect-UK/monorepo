@@ -10,6 +10,13 @@
 #   ~/monorepo/infrastructure/testlab/lab.sh network --check    # preview only
 #   ~/monorepo/infrastructure/testlab/lab.sh destroy repositories   # undo one phase
 #
+# The run does not depend on your connection. Closing the window, losing the
+# network or Ctrl+C only stops showing it. From any computer signed in here:
+#
+#   ~/monorepo/infrastructure/testlab/lab.sh watch    # show the current run, or
+#                                                     # the last one's summary
+#   ~/monorepo/infrastructure/testlab/lab.sh stop     # end the current run
+#
 # What it does, in order:
 #   1. pulls the latest code from GitHub (fast-forward only)
 #   2. updates Python packages and Ansible collections if their lists changed
@@ -35,6 +42,7 @@ VENV_DIR="${VENV_DIR:-$HOME/venvs/testlab}"
 TOKEN_FILE="$HOME/.config/testlab/bws-token"
 LOG_DIR="$HOME/testlab-logs"
 STATE_DIR="$HOME/.cache/testlab"
+RUN_FILE="$STATE_DIR/current-run"
 UNSET_ID="00000000-0000-0000-0000-000000000000"
 PHASES="foundation sources network identity repositories gitlab"
 DESTROYABLE="repositories gitlab"
@@ -45,6 +53,7 @@ die()  { printf '\n\033[1;31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
 usage() {
   echo "Usage: $(basename "$0") <phase> [ansible-playbook options]"
   echo "       $(basename "$0") destroy <phase>"
+  echo "       $(basename "$0") watch | stop"
   echo "Phases: $PHASES"
   echo "Can be destroyed on their own: $DESTROYABLE"
   exit 2
@@ -156,9 +165,82 @@ phase_settings() {
   esac
 }
 
+# ── The current run ──────────────────────────────────────────────────────────
+# RUN_FILE describes the newest run: its process, name, log and start time. The
+# exit code appears next to the log, in <log>.rc, when the run has ended.
+
+# Read RUN_FILE into run_pid, run_name, run_log and run_started.
+load_run() {
+  [[ -r "$RUN_FILE" ]] && { read -r run_pid; read -r run_name; read -r run_log; read -r run_started; } < "$RUN_FILE"
+}
+
+# Is it still going? The log's name on its command line rules out another
+# process that got the same number later.
+run_active() {
+  [[ ! -f "$run_log.rc" ]] && grep -qF "$run_log" "/proc/$run_pid/cmdline" 2>/dev/null
+}
+
+# Show the run from line $1 of its log until it ends, then its summary.
+follow_run() {
+  trap 'printf "\n\n%s is still running. To see it again: lab.sh watch. To end it: lab.sh stop\n" "$run_name"; exit 130' INT
+  tail -n "$1" -F --pid="$run_pid" "$run_log" 2>/dev/null
+  trap - INT
+  show_summary
+}
+
+# The short result to share. Exits with the run's own exit code.
+show_summary() {
+  local rc summary="$LOG_DIR/$run_name-summary.txt"
+  rc="$(cat "$run_log.rc" 2>/dev/null || echo 130)"
+  say "5/5  Summary: $run_name, started $run_started, finished $(date -r "$run_log" '+%H:%M')"
+  sed -n 's/^Code: /&/p;1q' "$run_log"
+  if [[ -f "$summary" ]]; then
+    echo
+    cat "$summary"
+  fi
+  echo
+  sed -n '/^PLAY RECAP/,/^$/p' "$run_log"
+  if [[ "$rc" -eq 130 ]]; then
+    echo "STOPPED before it finished."
+  elif [[ "$rc" -ne 0 ]]; then
+    echo "FAILED (exit code $rc). First failure:"
+    # The task name line and the error, without the full dump.
+    grep -n -m 1 -B 3 -A 6 -E '^(fatal|failed):|FAILED!|ERROR!' "$run_log" | cut -c1-400 || true
+  fi
+  echo
+  echo "Full log: $run_log"
+  exit "$rc"
+}
+
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 [[ $# -ge 1 ]] || usage
+
+if [[ "$1" == watch ]]; then
+  load_run || die "Nothing has been run yet."
+  if run_active; then
+    say "Watching: $run_name, started $run_started (Ctrl+C stops watching, not the run)"
+    follow_run 40
+  fi
+  show_summary
+elif [[ "$1" == stop ]]; then
+  if ! load_run || ! run_active; then echo "Nothing is running."; exit 0; fi
+  read -r -p "End $run_name, started $run_started, before it has finished? Type yes: " answer
+  [[ "$answer" == yes ]] || die "Not confirmed. It is still running."
+  # The whole session: Ansible and everything it started here.
+  kill -TERM "-$run_pid" 2>/dev/null || true
+  sleep 3
+  kill -KILL "-$run_pid" 2>/dev/null || true
+  [[ -f "$run_log.rc" ]] || echo 130 > "$run_log.rc"
+  echo "Stopped. Run the phase again to carry on where it was."
+  exit 0
+fi
+
+# Two runs at once would change the same servers, and the code under each other.
+if load_run && run_active; then
+  die "$run_name is already running, started $run_started. To see it: lab.sh watch"
+fi
+
 ACTION=create
 if [[ "$1" == destroy ]]; then
   ACTION=destroy; shift
@@ -225,27 +307,20 @@ chmod 700 "$LOG_DIR"
 log="$LOG_DIR/$RUN_NAME-$(date +%Y%m%d-%H%M%S).log"
 summary="$LOG_DIR/$RUN_NAME-summary.txt"
 rm -f "$summary"
-started="$(date '+%H:%M')"
-echo "Started $started. Full log: $log"
 cd "$ANSIBLE_DIR"
-set +e
-ansible-playbook -i inventory/testlab "${playbook[@]}" "$@" 2>&1 | tee "$log"
-rc="${PIPESTATUS[0]}"
-set -e
+# Show that long steps are still running (callback_plugins/lab_progress.py).
+export ANSIBLE_CALLBACK_PLUGINS="$ANSIBLE_DIR/playbooks/testlab/callback_plugins" ANSIBLE_STDOUT_CALLBACK=lab_progress
+# Ansible's own SSH options, plus a check that the other side still answers: a
+# connection that dies is reported within a minute instead of waiting forever.
+export ANSIBLE_SSH_ARGS="-C -o ControlMaster=auto -o ControlPersist=60s -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
 
-say "5/5  Summary: $RUN_NAME, started $started, finished $(date '+%H:%M')"
-echo "Code: $(git -C "$REPO_DIR" log -1 --format='%h %s')"
-if [[ -f "$summary" ]]; then
-  echo
-  cat "$summary"
-fi
-echo
-sed -n '/^PLAY RECAP/,/^$/p' "$log"
-if [[ "$rc" -ne 0 ]]; then
-  echo "FAILED (exit code $rc). First failure:"
-  # The task name line and the error, without the full dump.
-  grep -n -m 1 -B 3 -A 6 -E '^(fatal|failed):|FAILED!|ERROR!' "$log" | cut -c1-400 || true
-fi
-echo
-echo "Full log: $log"
-exit "$rc"
+echo "Code: $(git -C "$REPO_DIR" log -1 --format='%h %s')" > "$log"
+# In a session of its own, so it goes on when this window closes.
+# shellcheck disable=SC2016  # expanded by the inner shell
+setsid bash -c 'log="$1"; shift; "$@" >> "$log" 2>&1; echo $? > "$log.rc"' lab-run "$log" \
+  ansible-playbook -i inventory/testlab "${playbook[@]}" "$@" < /dev/null > /dev/null 2>&1 &
+printf '%s\n' "$!" "$RUN_NAME" "$log" "$(date '+%H:%M')" > "$RUN_FILE"
+load_run
+echo "Started $run_started. Full log: $log"
+echo "It goes on if you close this window. To see it from anywhere: lab.sh watch"
+follow_run +1

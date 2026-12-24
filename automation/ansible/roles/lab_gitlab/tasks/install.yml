@@ -67,8 +67,9 @@
   when: (lab_gitlab_applied.content | default('') | b64decode | trim) != lab_gitlab_wanted.stdout
   block:
     - name: Reconfigure GitLab
-      ansible.builtin.command:
-        cmd: gitlab-ctl reconfigure
+      lab_live_command:
+        argv: [gitlab-ctl, reconfigure]
+        show: '^(\* |Recipe: )'  # the steps, not the settings they write
       changed_when: true
 
     # A renewed certificate has the same file name, so nginx must be told.

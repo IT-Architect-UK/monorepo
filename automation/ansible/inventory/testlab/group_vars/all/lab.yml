@@ -140,6 +140,13 @@ lab_download_retries: 10
 # Seconds to wait before each new try.
 lab_download_retry_seconds: 30
 
+# ── Progress on screen ────────────────────────────────────────────────────────
+
+# Package updates, package installs and GitLab's set-up show what they are
+# doing. One that shows nothing new for this many minutes is stopped, and the
+# run fails with the last thing it said.
+lab_progress_stall_minutes: 20
+
 # ── Red Hat subscription ──────────────────────────────────────────────────────
 
 # Organisation ID and activation key that register every RHEL VM in the lab

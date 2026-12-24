@@ -14,14 +14,13 @@
   delay: "{{ lab_download_retry_seconds }}"
 
 - name: Apply every available update
-  ansible.builtin.dnf:
-    name: "*"
-    state: latest
-    update_only: true
+  lab_live_command:
+    argv: [dnf, -y, upgrade]
   register: lab_binary_repo_updates
-  until: lab_binary_repo_updates is succeeded
+  until: lab_binary_repo_updates is succeeded or lab_binary_repo_updates.stalled | default(false)
   retries: "{{ lab_download_retries }}"
   delay: "{{ lab_download_retry_seconds }}"
+  changed_when: "'Nothing to do.' not in lab_binary_repo_updates.stdout"
 
 - name: Install what the repository needs
   ansible.builtin.dnf:
