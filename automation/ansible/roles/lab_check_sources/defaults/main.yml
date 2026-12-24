@@ -8,4 +8,4 @@
 # needs another ISO, and define its file name in lab.yml.
 lab_check_sources_isos:
   - "{{ lab_iso_windows_server_2025 }}"
-  - "{{ lab_iso_vmware_tools_windows }}"
+  - "{{ lab_iso_rhel_9 }}"

@@ -216,7 +216,7 @@ lab_iso_folder: ISO
 # Windows Server 2025 evaluation media.
 lab_iso_windows_server_2025: windows-server-2025-eval.iso
 
-# VMware Tools for Windows.
+# VMware Tools for Windows. For the templates phase; nothing needs it yet.
 lab_iso_vmware_tools_windows: vmware-tools-windows.iso
 
 # Red Hat Enterprise Linux 9 DVD (binary DVD, not the boot ISO), for FILE01.

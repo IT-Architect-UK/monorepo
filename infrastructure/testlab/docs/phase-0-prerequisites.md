@@ -54,7 +54,7 @@ not change, so nothing else needs editing.
 
 ## 2. Source files
 
-- [ ] The Windows Server 2025 and VMware Tools ISOs are in the ISO folder on
+- [ ] The Windows Server 2025 and RHEL 9 DVD ISOs are in the ISO folder on
       the datastore ([source-files.md](source-files.md#1-the-iso-library)).
 - [ ] The seed folder and its read-only SFTP account exist on the NAS
       ([source-files.md](source-files.md#2-the-seed-store)). It can stay empty

@@ -39,14 +39,16 @@ reads it: neither create nor destroy ever copies or deletes an ISO.
 | `lab_iso_datastore` | the lab datastore | Datastore that holds the folder |
 | `lab_iso_folder` | `ISO` | Folder on that datastore |
 | `lab_iso_windows_server_2025` | `windows-server-2025-eval.iso` | File name of the Windows media |
-| `lab_iso_vmware_tools_windows` | `vmware-tools-windows.iso` | File name of VMware Tools |
+| `lab_iso_rhel_9` | `rhel-9.9-x86_64-dvd.iso` | File name of the RHEL 9 DVD |
+| `lab_iso_vmware_tools_windows` | `vmware-tools-windows.iso` | File name of VMware Tools (not needed until the templates phase) |
 
 ### Getting the files
 
 | File | Where it comes from |
 |------|--------------------|
 | Windows Server 2025 | [Microsoft Evaluation Center](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025) |
-| VMware Tools for Windows | The VMware Tools ISO from the Broadcom support portal, or the `windows.iso` bundled on your ESXi host (`find / -name windows.iso` in the ESXi shell finds it) |
+| RHEL 9 DVD | The binary DVD (not the boot ISO) from the [Red Hat customer portal](https://access.redhat.com/downloads) |
+| VMware Tools for Windows (later) | The VMware Tools ISO from the Broadcom support portal, or the `windows.iso` bundled on your ESXi host (`find / -name windows.iso` in the ESXi shell finds it) |
 
 Either rename each file to the default name, or set its real name in
 `local.yml`.

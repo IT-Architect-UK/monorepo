@@ -25,7 +25,7 @@ step that builds the binary repository, because that step pulls from it.
 | `lab_iso_datastore` | lab.yml / local.yml | Datastore that holds the ISO folder |
 | `lab_iso_folder` | lab.yml / local.yml | ISO folder on it (default `ISO`) |
 | `lab_iso_windows_server_2025` | lab.yml | File name of the Windows Server 2025 ISO |
-| `lab_iso_vmware_tools_windows` | lab.yml | File name of the VMware Tools ISO |
+| `lab_iso_rhel_9` | lab.yml | File name of the RHEL 9 DVD ISO |
 | `lab_check_sources_isos` | role default | The ISOs to check (built from the two above) |
 
 ## Requirements
