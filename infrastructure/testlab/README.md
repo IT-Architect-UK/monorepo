@@ -27,6 +27,7 @@ is ever stored in this repository.
 | Firewall policy (service, server and rule groups) | `infrastructure/testlab/data/firewall-policy.yml`: [docs/network.md](docs/network.md) |
 | Source files (ISOs, GPOs, installers) | The ISO library and the seed store, outside the lab: [docs/source-files.md](docs/source-files.md) |
 | One-time setup | [docs/phase-0-prerequisites.md](docs/phase-0-prerequisites.md) |
+| Launcher (builds or removes everything from your own computer) | [launcher/README.md](launcher/README.md) |
 | Control node (AAP01, built first) | [aap01/README.md](aap01/README.md) |
 
 ## Network
@@ -37,6 +38,23 @@ is ever stored in this repository.
 | 9, servers | 192.168.9.0/24 | .190 to .199 | Servers deployed from templates, template builds |
 
 ## Create
+
+From nothing but vCenter and the [prerequisites](docs/phase-0-prerequisites.md),
+with one command on your own computer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\infrastructure\testlab\testlab.ps1 build   # Windows
+```
+
+```bash
+./infrastructure/testlab/testlab.sh build                                            # Linux, macOS
+```
+
+It asks for your settings once, checks that everything the lab needs is there,
+builds the control node (AAP01) and has it build the rest. How it works, and what
+it keeps where: [launcher/README.md](launcher/README.md).
+
+The rest of this page is about [`lab.sh`](lab.sh), which runs on the control node.
 
 One phase at a time, with one command on the control node:
 
@@ -73,7 +91,7 @@ stops showing it. Signed in to the control node from any computer:
 
 Only one run at a time can be started.
 
-Or the whole lab, from nothing:
+Or every phase:
 
 ```bash
 ~/monorepo/infrastructure/testlab/lab.sh all     # about three hours
@@ -120,3 +138,7 @@ their Red Hat registrations back first, and every `LAB_` object is removed from
 the firewall last. The ISO library, the seed store and AAP01 (the control node,
 kept outside the folder) are never touched. A rebuild is `lab.sh destroy all`,
 then `lab.sh all`.
+
+To remove AAP01 as well, run `testlab.ps1 destroy` or `testlab.sh destroy` on your
+own computer instead. It does all of the above, then saves what only AAP01 has
+before deleting it.

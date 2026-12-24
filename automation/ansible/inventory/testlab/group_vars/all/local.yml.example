@@ -4,6 +4,10 @@
 # =============================================================================
 #   cp local.yml.example local.yml
 #
+# The launcher (infrastructure/testlab/testlab.ps1 or testlab.sh) does this for
+# you: each setting below is one of its questions, and the comment above it is
+# what it asks. It finds a secret's ID by the name after "Bitwarden:".
+#
 # local.yml loads after lab.yml, so anything set here wins. Only set what
 # differs from lab.yml. Nothing in this file is a secret: passwords live in
 # Bitwarden (bitwarden.yml) or vault.yml. It stays out of git because it
@@ -14,6 +18,9 @@
 
 # vCenter FQDN or IP.
 lab_vcenter_server: vcenter.home.example
+
+# vCenter account of the lab, as user@sso-domain.
+lab_vcenter_username: vc-testlab-svc@vsphere.local
 
 # Datacenter that holds the lab.
 lab_vcenter_datacenter: Datacenter
@@ -43,6 +50,12 @@ lab_iso_datastore: datastore1
 # ISO folder on that datastore.
 lab_iso_folder: ISO
 
+# File name of the RHEL 9 DVD in that folder.
+lab_iso_rhel_9: rhel-9.9-x86_64-dvd.iso
+
+# File name of the Windows Server 2025 ISO in that folder.
+lab_iso_windows_server_2025: windows-server-2025-eval.iso
+
 # ── DNS outside the lab ───────────────────────────────────────────────────────
 
 # Your home DNS servers.
@@ -60,39 +73,51 @@ lab_rhsm_activation_key: testlab
 
 # ── Bitwarden secret IDs ──────────────────────────────────────────────────────
 # Copy each ID from Secrets Manager (open the secret; the ID is shown under its
-# name). Not needed if you use vault.yml instead.
+# name). In braces: named after the account in that setting. Not needed if you
+# use vault.yml instead.
 
 # vCenter account password.
+# (Bitwarden: {lab_vcenter_username})
 lab_bws_vcenter_password_id: 00000000-0000-0000-0000-000000000000
 
 # Build Administrator password (also the lab domain Administrator password).
+# (Bitwarden: testlab-admin-password)
 lab_bws_template_admin_password_id: 00000000-0000-0000-0000-000000000000
 
 # Seed store account svc-testlab-seed: password (or private key for ssh_key sign-in).
+# (Bitwarden: {lab_seed_username})
 lab_bws_seed_password_id: 00000000-0000-0000-0000-000000000000
 
-# Binary repository download account password (svc-ansible).
+# Binary repository download account password.
+# (Bitwarden: svc-ansible)
 lab_bws_binary_repo_password_id: 00000000-0000-0000-0000-000000000000
 
 # Binary repository local administrator password (SFTPGo on FILE01).
+# (Bitwarden: repo-admin)
 lab_bws_binary_repo_admin_password_id: 00000000-0000-0000-0000-000000000000
 
 # Directory Services Restore Mode password of the lab domain controllers.
+# (Bitwarden: testlab-dsrm-password)
 lab_bws_dsrm_password_id: 00000000-0000-0000-0000-000000000000
 
-# GitLab's local administrator password (gitlab-admin).
+# GitLab's local administrator password.
+# (Bitwarden: gitlab-admin)
 lab_bws_gitlab_admin_password_id: 00000000-0000-0000-0000-000000000000
 
-# GitLab's directory look-up account password (svc-gitlab).
+# GitLab's directory look-up account password.
+# (Bitwarden: svc-gitlab)
 lab_bws_gitlab_ldap_password_id: 00000000-0000-0000-0000-000000000000
 
 # Optional: your personal admin account's password.
+# (Bitwarden: testlab-named-admin-password)
 lab_bws_named_admin_password_id: 00000000-0000-0000-0000-000000000000
 
 # OPNsense API key of the firewall API user.
+# (Bitwarden: opnsense-api-key)
 lab_bws_opnsense_api_key_id: 00000000-0000-0000-0000-000000000000
 
 # OPNsense API secret of the firewall API user.
+# (Bitwarden: opnsense-api-secret)
 lab_bws_opnsense_api_secret_id: 00000000-0000-0000-0000-000000000000
 
 # Uncomment if your Bitwarden account is in the EU region.
@@ -100,9 +125,13 @@ lab_bws_opnsense_api_secret_id: 00000000-0000-0000-0000-000000000000
 
 # ── Seed store ────────────────────────────────────────────────────────────────
 
-# Seed store host name or IP, protocol (sftp, smb or https) and folder.
+# Seed store host name or IP.
 lab_seed_host: nas.home.example
+
+# How to reach it: sftp, smb or https.
 lab_seed_protocol: sftp
+
+# Folder that holds the seed tree there.
 lab_seed_root: /testlab-seed
 
 # How the seed account signs in: password, or ssh_key (sftp only).
@@ -118,6 +147,10 @@ lab_admin_cidrs: [192.168.2.0/24, 192.168.3.0/24, 192.168.4.0/24]
 
 # ── Active Directory ──────────────────────────────────────────────────────────
 
-# Your personal admin account in the lab domain (empty for none). lab.sh asks
-# for this on the first identity run.
+# Your personal admin account in the lab domain, e.g. adm-yourname (empty for none).
 lab_ad_named_admin_username: ""
+
+# ── Control node (AAP01) ──────────────────────────────────────────────────────
+
+# Your own SSH public keys, allowed to sign in to AAP01 (empty for none).
+lab_control_node_ssh_public_keys: []

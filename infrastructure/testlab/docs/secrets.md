@@ -62,8 +62,9 @@ values from the Bitwarden generator.
 Name each secret so it is clear what it unlocks; the vCenter one simply
 carries the account's own name.
 
-Each secret has an **ID** (a UUID) shown when you open it. Copy each into
-`local.yml`:
+With these exact names, the [launcher](../launcher/README.md) finds each secret by
+itself. Otherwise, each secret has an **ID** (a UUID) shown when you open it. Copy
+each into `local.yml`:
 
 ```yaml
 lab_bws_vcenter_password_id: 1b2c3d4e-...

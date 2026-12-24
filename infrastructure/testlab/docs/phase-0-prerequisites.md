@@ -3,7 +3,8 @@
 One-time setup before the first `testlab-create.yml`. Everything here lives
 outside the lab, so a destroy and rebuild never repeats it.
 
-Tick each item off in order.
+Tick each item off in order. `testlab.ps1 check` or `testlab.sh check`
+([launcher](../launcher/README.md)) then looks for what is still missing.
 
 ## 1. vCenter
 
@@ -62,9 +63,8 @@ not change, so nothing else needs editing.
 
 ## 3. Ansible control node
 
-The lab's control node is **AAP01**, built first with an unattended
-install and a one-shot bootstrap: [aap01/README.md](../aap01/README.md).
-The bootstrap does everything in this section for you. To use another Linux
+The lab's control node is **AAP01**. The [launcher](../launcher/README.md)
+builds it and does everything in this section for you. To use another Linux
 machine instead, do these by hand:
 
 - [ ] Python virtual environment and packages:

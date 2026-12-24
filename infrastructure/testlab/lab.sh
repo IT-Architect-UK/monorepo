@@ -354,8 +354,12 @@ else
   say "3/5  Confirm: destroy $PHASE"
   domain="$(local_value lab_domain)"
   [[ -n "$domain" ]] || domain="$(sed -n -E 's/^lab_domain:[[:space:]]*"?([^"#]*)"?.*$/\1/p' "$LAB_YML" | xargs)"
-  [[ -t 0 ]] || die "No terminal to confirm on."
-  read -r -p "This deletes $what. Type $domain to go on: " answer
+  # The launcher (testlab.sh, testlab.ps1) has already asked, and passes the answer on.
+  answer="${LAB_CONFIRM:-}"
+  if [[ -z "$answer" ]]; then
+    [[ -t 0 ]] || die "No terminal to confirm on."
+    read -r -p "This deletes $what. Type $domain to go on: " answer
+  fi
   [[ "$answer" == "$domain" ]] || die "Not confirmed. Nothing was changed."
   playbook=("$destroy_playbook" -e "confirm_destroy=$domain")
 fi

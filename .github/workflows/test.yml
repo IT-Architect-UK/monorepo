@@ -1,7 +1,8 @@
 # =============================================================================
 # test.yml — Unit tests for the Python automation on every push and PR
 # =============================================================================
-# Runs pytest over every tests/ directory under automation/, with no network,
+# Runs pytest over every tests/ directory under automation/, and over the test
+# lab launcher in infrastructure/testlab/launcher, with no network,
 # credentials or live services: the tools' HTTP layer is replaced by fakes.
 # Also compiles every Python file in the repository so a syntax error in a
 # tool without tests still fails here rather than on the box that runs it.
@@ -42,3 +43,10 @@ jobs:
 
       - name: Run the automation test suites
         run: python3 -m pytest -q automation
+
+      # Needs the packages the launcher itself declares, so it gets its own run.
+      - name: Run the test lab launcher's tests
+        run: |
+          pip install --quiet uv
+          uvx --with-requirements infrastructure/testlab/launcher/testlab.py \
+            pytest -q infrastructure/testlab/launcher

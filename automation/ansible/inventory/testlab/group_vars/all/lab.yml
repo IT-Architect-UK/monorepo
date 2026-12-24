@@ -551,6 +551,23 @@ lab_rhel_lang: en_GB.UTF-8
 # Time zone.
 lab_rhel_timezone: Europe/London
 
+# ── Control node (AAP01) ──────────────────────────────────────────────────────
+# Built by the launcher (infrastructure/testlab/testlab.ps1 or testlab.sh)
+# before Ansible exists. Its name and address are the aap row of
+# resource-servers.csv; the RHEL settings above apply to it too.
+
+# vCPUs.
+lab_control_node_cpu: 4
+
+# Memory in MB. Ansible Automation Platform needs 16 GB.
+lab_control_node_memory_mb: 16384
+
+# Disk, in GB.
+lab_control_node_disk_gb: 120
+
+# Your own SSH public keys, allowed to sign in besides the launcher's key.
+lab_control_node_ssh_public_keys: []
+
 # ── Certificate authority (repositories phase) ────────────────────────────────
 # CA01 (role certificate_authority) is an AD CS enterprise root CA. Domain
 # members trust it automatically; the control node and Linux servers get its

@@ -1,8 +1,8 @@
 # =============================================================================
 # ks.cfg.template — unattended RHEL 9 install for AAP01, the lab control node
 # =============================================================================
-# make-kickstart-iso.py fills in the placeholders and writes the result to a
-# small CD labelled OEMDRV. The RHEL installer reads ks.cfg from any disc with
+# launcher/disc.py fills in the placeholders and writes the result to a small
+# CD labelled OEMDRV. The RHEL installer reads ks.cfg from any disc with
 # that label automatically, so booting the VM from the RHEL DVD with the
 # OEMDRV disc also attached installs everything with no keyboard input.
 #
@@ -32,7 +32,7 @@ autopart --type=lvm
 # ── Accounts: SSH key only ───────────────────────────────────────────────────
 rootpw --lock
 user --name=${ADMIN_USER} --groups=wheel --gecos="Lab administrator" --lock
-sshkey --username=${ADMIN_USER} "${SSH_PUBLIC_KEY}"
+${SSH_KEYS}
 
 # ── Security ─────────────────────────────────────────────────────────────────
 selinux --enforcing

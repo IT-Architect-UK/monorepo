@@ -1,0 +1,10 @@
+# uv runs the launcher's program with the right Python and packages, without
+# installing either on the computer. testlab.ps1 and testlab.sh both read this
+# list: <system> <SHA-256 of the package> <address>. To upgrade, replace all
+# five lines with those of a newer version from https://pypi.org/project/uv/#files
+# Windows on Arm uses the x86-64 build too: Bitwarden has no Arm package.
+windows-x86_64 bf2aa77b0798ddc74520593c4a89f37deca603761eec08a792587a934f42ecb3 https://files.pythonhosted.org/packages/bf/58/06a44d31faa6c149eb8ff52b5f8788a1a7ab49a99600d648c49c96d0f53d/uv-0.14.0-py3-none-win_amd64.whl
+linux-x86_64 db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66 https://files.pythonhosted.org/packages/82/2e/71128f4d8235d7d82560f0c9ab305f26880a2122e4402f464dff7aae14f1/uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+linux-aarch64 8e0f49f43a6b8dffa1101e53543e751f8ef2b89e2554b820dfd556bc4a4ae3c3 https://files.pythonhosted.org/packages/c3/9c/539451da25a0501c0512317f41678d73a97601e29693ea0737a4b3967c24/uv-0.14.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl
+macos-x86_64 278b26679b8213678e50c675d44fe374086ae4451c10503021fba1745af1317f https://files.pythonhosted.org/packages/cc/44/25800c67dc2bfc113b878c51d46efb9de2db785315106197530caa393fdf/uv-0.14.0-py3-none-macosx_10_12_x86_64.whl
+macos-aarch64 facb765f1064d5831935155ff350e181a691aeb57671edac3df03e4fc19c43ee https://files.pythonhosted.org/packages/4f/b6/53273f03693939d28b735d44d37dadd578187efefab8f91e1b3fdfb5dbfe/uv-0.14.0-py3-none-macosx_11_0_arm64.whl
