@@ -12,8 +12,8 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 
 | Playbook | What it does |
 |----------|--------------|
-| `testlab-create.yml` | Runs every phase in order (tagged by phase, idempotent) |
-| `testlab-destroy.yml` | Removes lab VMs, templates, build media, folders and tag (never the ISO library), then every `LAB_` firewall object. Needs `-e confirm_destroy=testlab.private`; use `--check` to preview |
+| `testlab-create.yml` | Every phase in order (tagged by phase, idempotent). `lab.sh all` runs them one by one and ends with one summary |
+| `testlab-destroy.yml` | Removes the whole lab except the control node: saves the team repositories, gives back the Red Hat registrations, then removes lab VMs, templates, build media, folders and tag (never the ISO library) and every `LAB_` firewall object. `lab.sh destroy all` asks for the confirmation it needs; add `--check` to preview |
 | `testlab-destroy-repositories.yml` | Undoes only the repositories phase (CA01, WSUS01, FILE01 and their objects in AD and on the DCs), keeping the DCs. Needs `-e confirm_destroy=testlab.private`; `lab.sh destroy repositories` asks for it |
 | `testlab-destroy-gitlab.yml` | Undoes only the gitlab phase (GITLAB01, RUNNER01 and their records), after saving the team repositories. `lab.sh destroy gitlab` asks for the confirmation it needs |
 | `testlab-save-scripts.yml` | Saves the team repositories to the control node; both destroys that touch GitLab run it first |

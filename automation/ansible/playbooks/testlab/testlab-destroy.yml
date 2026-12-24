@@ -6,6 +6,7 @@
 # (testlab-save-scripts.yml), and stops if that fails. Then deletes only what
 # the lab automation created:
 #
+#   - The Red Hat registrations of the lab's Linux servers.
 #   - VMs and templates that are inside the TestLab VM folder AND carry the
 #     testlab tag. Anything in the folder without the tag is reported and left
 #     alone, and the folders are then kept so it is not orphaned.
@@ -13,8 +14,9 @@
 #     on the datastore (the empty folder itself stays: vSphere cannot delete
 #     datastore folders through this API, and an empty folder costs nothing).
 #   - The lab CA certificate from the control node's trust store (the next
-#     lab gets a new CA), and the old SSH host keys of the lab's Linux servers. The CA itself, WSUS's GPO and the lab's DNS records
-#     live in the forest, so they go with the domain controllers.
+#     lab gets a new CA), and the old SSH host keys of the lab's Linux servers.
+#     The CA itself, WSUS's GPO and the lab's DNS records live in the forest,
+#     so they go with the domain controllers.
 #   - The empty TestLab folders, then the tag and tag category.
 #   - Every LAB_ alias, rule and rule group category on the OPNsense firewall
 #     (after saving its config.xml). Nothing else on the firewall is touched.
@@ -23,11 +25,11 @@
 # source files, git, the saved team scripts, or anything outside the TestLab
 # folder.
 #
-# Preview first (nothing is changed in check mode):
-#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
-#     -e confirm_destroy=testlab.private --check
+# Safe to run more than once, and on a lab that is only partly built.
 #
-# Then destroy:
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy all            # or, to preview:
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy all --check
+# or
 #   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
 #     -e confirm_destroy=testlab.private
 #
@@ -52,6 +54,42 @@
 - name: Save the team scripts
   ansible.builtin.import_playbook: testlab-save-scripts.yml
 
+# The activation key allows a limited number of systems, and a rebuilt server
+# registers as a new one. Best effort: a server that is gone or half built must
+# not stop the clean-up.
+- name: Find the lab's Red Hat servers
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add them to this run's inventory
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: [lab_destroy_linux]
+        ansible_host: "{{ item.ip_address }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+      # Never the control node: it stays, and stays registered.
+      loop: >-
+        {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+           | selectattr('os', 'search', 'RHEL') | rejectattr('role', 'equalto', 'aap') | list }}
+      loop_control:
+        label: "{{ item.hostname }}"
+
+- name: Give back the Red Hat registrations
+  hosts: lab_destroy_linux
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Unregister
+      ansible.builtin.command:
+        cmd: subscription-manager unregister
+      register: lab_destroy_unregister
+      changed_when: lab_destroy_unregister.rc | default(1) == 0
+      failed_when: false
+
 - name: Destroy the test lab
   hosts: localhost
   gather_facts: false
@@ -69,6 +107,13 @@
 
   vars:
     lab_folder_path: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_vcenter_folder }}"
+    # Everything in the shared server list except the control node, which runs this.
+    lab_destroy_servers: >-
+      {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+         | rejectattr('role', 'equalto', 'aap') | list }}
+    lab_destroy_control_node: >-
+      {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
+         | selectattr('role', 'equalto', 'aap') | map(attribute='hostname') | list }}
 
   handlers:
     - name: Rebuild the control node's trust store
@@ -107,7 +152,8 @@
         lab_destroy_others: "{{ lab_destroy_others | default([]) + [item] if not lab_vm_is_owned else lab_destroy_others | default([]) }}"
       vars:
         lab_vm_is_owned: >-
-          {{ item.tags | default([])
+          {{ item.guest_name not in lab_destroy_control_node
+             and item.tags | default([])
              | selectattr('category_name', 'equalto', lab_vcenter_tag_category)
              | selectattr('name', 'equalto', lab_vcenter_tag)
              | list | length > 0 }}
@@ -152,7 +198,7 @@
         path: "{{ lab_build_media_folder }}/{{ item.hostname | lower }}-answer.iso"
         state: absent
         timeout: 60
-      loop: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv | selectattr('os', 'search', 'Windows') | list }}"
+      loop: "{{ lab_destroy_servers | selectattr('os', 'search', 'Windows') | list }}"
       loop_control:
         label: "{{ item.hostname }}"
 
@@ -164,7 +210,7 @@
         path: "{{ lab_build_media_folder }}/{{ item.hostname | lower }}-ks.iso"
         state: absent
         timeout: 60
-      loop: "{{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv | selectattr('os', 'search', 'RHEL') | list }}"
+      loop: "{{ lab_destroy_servers | selectattr('os', 'search', 'RHEL') | list }}"
       loop_control:
         label: "{{ item.hostname }}"
 
@@ -200,9 +246,7 @@
            + lab_destroy_rhel | map(attribute='hostname') | map('lower') | list
            + lab_destroy_rhel | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}
       vars:
-        lab_destroy_rhel: >-
-          {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
-             | selectattr('os', 'search', 'RHEL') | list }}
+        lab_destroy_rhel: "{{ lab_destroy_servers | selectattr('os', 'search', 'RHEL') | list }}"
 
     # ── Remove the fence, only if nothing else is inside it ─────────────────
     - name: Remove the lab folders and tag
@@ -233,6 +277,11 @@
               - name: "{{ lab_vcenter_tag }}"
                 category_name: "{{ lab_vcenter_tag_category }}"
             state: absent
+          register: lab_destroy_tag
+          # The module fails when the category is already gone (a second destroy).
+          failed_when:
+            - lab_destroy_tag is failed
+            - "'were not found' not in lab_destroy_tag.msg | default('')"
 
         - name: Remove the lab tag category
           vmware.vmware.tag_categories:
@@ -259,3 +308,37 @@
         name: lab_firewall
       vars:
         lab_firewall_state: absent
+
+- name: Summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_destroy_summary_file: "{{ lab_log_dir }}/destroy-all-summary.txt"
+    lab_destroy_kept: "{{ lab_destroy_others | default([]) | map(attribute='guest_name') | list }}"
+  tasks:
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Write {{ lab_destroy_summary_file }}
+      ansible.builtin.copy:
+        dest: "{{ lab_destroy_summary_file }}"
+        mode: "0600"
+        content: |
+          Whole lab removed   {{ now(fmt='%Y-%m-%d %H:%M') }}
+          Team scripts: {{ lab_gitlab_saved | default('nothing new to save: no GitLab with team repositories was in use'
+                           if not lab_gitlab_skip_save | default(false) | bool else 'NOT saved (lab_gitlab_skip_save)') }}
+          VMs deleted:  {{ lab_destroy_owned | default([]) | map(attribute='guest_name') | sort | join(', ') or 'none (already gone)' }}
+          Red Hat:      {% for host in groups['lab_destroy_linux'] | default([]) %}{{ host }} {{ 'unregistered' if (hostvars[host].lab_destroy_unregister | default({})).rc | default(1) == 0 else 'not reached or not registered' }}{{ '' if loop.last else ', ' }}{% endfor +%}
+          vCenter:      {{ 'the ' ~ lab_vcenter_folder ~ ' folders and the tag are gone' if lab_destroy_kept | length == 0
+                           else 'KEPT the ' ~ lab_vcenter_folder ~ ' folders and the tag: not lab-owned: ' ~ lab_destroy_kept | join(', ') }}
+          Firewall:     {{ lab_firewall_rules.delete | length }} rules, {{ lab_firewall_aliases.delete | length }} aliases and {{ lab_firewall_categories.delete | length }} rule groups removed
+          Kept:         the control node, the ISO library, the seed store and the saved team scripts
+          Rebuild with: lab.sh all
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_destroy_summary_file).splitlines() }}"
+      when: not ansible_check_mode

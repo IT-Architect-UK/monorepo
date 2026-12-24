@@ -73,16 +73,17 @@ stops showing it. Signed in to the control node from any computer:
 
 Only one run at a time can be started.
 
-Or everything, straight from Ansible:
+Or the whole lab, from nothing:
 
 ```bash
-cd automation/ansible
-ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml
+~/monorepo/infrastructure/testlab/lab.sh all     # about three hours
 ```
 
-Phases run in order and are tagged, so `--tags <phase>` runs one on its own.
-Every phase is idempotent: after a failure, fix the cause and run the same
-command again.
+It runs every phase in the order below, stops at the first that fails, and ends
+with one summary: each phase's result and time, then its own test results.
+
+Each phase is a tag of `playbooks/testlab/testlab-create.yml`, and is
+idempotent: after a failure, fix the cause and run the same command again.
 
 | Phase | Tag | What it does | Status |
 |-------|-----|--------------|--------|
@@ -99,14 +100,11 @@ command again.
 ## Destroy
 
 ```bash
-# Preview: lists what would be deleted and changes nothing
-ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
-  -e confirm_destroy=testlab.private --check
-
-# Destroy
-ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy.yml \
-  -e confirm_destroy=testlab.private
+~/monorepo/infrastructure/testlab/lab.sh destroy all
 ```
+
+It asks for the lab's domain name first. To see what it would delete without
+changing anything, add `--check`.
 
 To undo one phase and keep the rest, for example to rebuild step 4 without
 touching the DCs: `lab.sh destroy repositories` or `lab.sh destroy gitlab`.
@@ -117,7 +115,8 @@ cannot. The next GitLab starts from that copy.
 
 Destroy deletes only VMs and templates that are both inside the `TestLab`
 VM folder **and** tagged `testlab`, then the empty folders and the tag.
-Anything else in that folder is reported
-and left alone. It then removes every `LAB_` object from the firewall. The ISO library, the seed store and AAP01 (the control
-node, kept outside the folder) are never touched. A
-rebuild is simply destroy, then create.
+Anything else in that folder is reported and left alone. The Linux servers give
+their Red Hat registrations back first, and every `LAB_` object is removed from
+the firewall last. The ISO library, the seed store and AAP01 (the control node,
+kept outside the folder) are never touched. A rebuild is `lab.sh destroy all`,
+then `lab.sh all`.
