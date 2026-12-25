@@ -25,6 +25,10 @@ MARK = "testlab.control-node"
 INSTALLING, READY = "installing", "ready"
 
 
+class Unreachable(console.Stop):
+    """Nothing at the vCenter address answers."""
+
+
 def trusted_connection(server: str, home: Path, verify: bool) -> ssl.SSLContext:
     """TLS settings that trust this vCenter, asking once if its CA is unknown.
 
@@ -44,7 +48,7 @@ def trusted_connection(server: str, home: Path, verify: bool) -> ssl.SSLContext:
         return context  # it answered, so the certificate is fine
     except urllib.error.URLError as error:
         if not isinstance(error.reason, ssl.SSLCertVerificationError):
-            raise console.Stop(f"Cannot reach vCenter {server}: {error.reason}") from None
+            raise Unreachable(f"Cannot reach vCenter {server}: {error.reason}") from None
         if "ostname mismatch" in str(error.reason) or "IP address mismatch" in str(error.reason):
             raise console.Stop(f"{error.reason.verify_message} Set lab_vcenter_server to that name.") from None
 
@@ -78,8 +82,11 @@ class VCenter:
             raise console.Stop(f"vCenter refused {user}. Check the password in Bitwarden, "
                                "and that it has not expired.") from None
         self.content = self.service.RetrieveContent()
-        name = settings.get("lab_vcenter_datacenter")
-        self.datacenter = self._find(vim.Datacenter, name)
+        self.datacenter = None  # until use_datacenter
+
+    def use_datacenter(self, name: object) -> None:
+        """The datacenter that everything below looks in and builds in."""
+        self.datacenter = next((item for item in self.all(vim.Datacenter) if item.name == name), None)
         if not self.datacenter:
             raise console.Stop(f"vCenter has no datacenter called {name} (lab_vcenter_datacenter).")
 
@@ -89,26 +96,50 @@ class VCenter:
 
     # ── Looking ─────────────────────────────────────────────────────────────
 
-    def _all(self, kind: type, root: object = None) -> list:
+    def all(self, kind: type, root: object = None) -> list:
         view = self.content.viewManager.CreateContainerView(root or self.content.rootFolder, [kind], True)
         try:
             return list(view.view)
         finally:
             view.Destroy()
 
-    def _find(self, kind: type, name: object, root: object = None) -> object | None:
-        return next((item for item in self._all(kind, root) if item.name == name), None)
+    def all_here(self, kind: type) -> list:
+        return self.all(kind, self.datacenter)
 
     def datastore(self, name: object) -> object | None:
-        return self._find(vim.Datastore, name, self.datacenter)
+        return next((item for item in self.all_here(vim.Datastore) if item.name == name), None)
 
     def network(self, name: object) -> object | None:
-        return self._find(vim.Network, name, self.datacenter)
+        return next((item for item in self.all_here(vim.Network) if item.name == name), None)
+
+    def port_groups(self) -> dict[str, int | None]:
+        """Every port group a VM can use, with its VLAN ID where it has a single one."""
+        vlans: dict[str, int | None] = {}
+        for host in self.all_here(vim.HostSystem):
+            network = host.config.network if host.config else None  # none while a host is disconnected
+            vlans |= {group.spec.name: group.spec.vlanId for group in (network.portgroup if network else [])}
+        found = {}
+        for network in self.all_here(vim.Network):
+            if isinstance(network, vim.dvs.DistributedVirtualPortgroup):
+                if network.config.uplink:
+                    continue  # the switch's own way out, not for VMs
+                vlan = getattr(network.config.defaultPortConfig, "vlan", None)
+                number = getattr(vlan, "vlanId", None)  # a trunk has a list of ranges instead
+                found[network.name] = number if isinstance(number, int) else None
+            else:
+                found[network.name] = vlans.get(network.name)
+        return found
+
+    def dns_servers(self) -> list[str]:
+        for host in self.all_here(vim.HostSystem):
+            if host.config and host.config.network and host.config.network.dnsConfig:
+                return list(host.config.network.dnsConfig.address)
+        return []
 
     def host(self) -> object:
         """The ESXi host to build on, chosen as the lab's Ansible roles choose it."""
         wanted = self.settings.get("lab_vcenter_esxi_host")
-        hosts = [h for h in self._all(vim.HostSystem, self.datacenter) if not wanted or h.name == wanted]
+        hosts = [h for h in self.all_here(vim.HostSystem) if not wanted or h.name == wanted]
         if len(hosts) != 1:
             raise console.Stop(f"Found {len(hosts)} ESXi hosts. Set lab_vcenter_esxi_host in "
                                f"{self.settings.path} to the one the lab should use.")
@@ -125,6 +156,18 @@ class VCenter:
             return {}
         return {item.path: item.fileSize or 0 for item in result.file}
 
+    def iso_folders(self, datastore: object) -> dict[str, int]:
+        """Every folder of a datastore that has ISO files directly in it, and how many."""
+        spec = vim.host.DatastoreBrowser.SearchSpec(matchPattern=["*.iso", "*.ISO"])
+        found = {}
+        for folder in self._wait(datastore.browser.SearchDatastoreSubFolders_Task(f"[{datastore.name}]", spec)):
+            path = folder.folderPath.removeprefix(f"[{datastore.name}]").strip(" /")
+            # A NAS keeps its recycle bin and thumbnails in folders such as #recycle and @eaDir.
+            hidden = any(part[0] in "#@." for part in path.split("/") if part)
+            if folder.file and not hidden:
+                found[path] = len({item.path for item in folder.file})
+        return found
+
     def control_node(self) -> object | None:
         """The VM that is AAP01, wherever it is in the datacenter and whatever it is called.
 
@@ -133,7 +176,7 @@ class VCenter:
         The caller proves that it is the right machine before it relies on it.
         """
         node = self.settings.node()
-        found = [vm for vm in self._all(vim.VirtualMachine, self.datacenter)
+        found = [vm for vm in self.all_here(vim.VirtualMachine)
                  if vm.config and (self.mark(vm) or vm.name.lower() == node["hostname"].lower()
                                    or node["ip_address"] in self.addresses(vm))]
         if len(found) > 1:

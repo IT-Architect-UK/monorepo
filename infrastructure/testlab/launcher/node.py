@@ -2,6 +2,7 @@
 
 import codecs
 import hashlib
+import io
 import logging
 import re
 import shlex
@@ -184,6 +185,11 @@ class Node:
         self.need(f"umask 077 && mkdir -p {folder} && cat > {target}.partial && mv {target}.partial {target}",
                   f"write {path}", data)
 
+    def saved_repositories(self) -> int:
+        """How many team repositories the newest set saved on AAP01 holds."""
+        _, found = self.run("find testlab-backups/gitlab -name '*.bundle'")
+        return repositories_in(found.splitlines())
+
     # ── What only AAP01 has ─────────────────────────────────────────────────
 
     def not_kept(self) -> list[str]:
@@ -236,6 +242,12 @@ def saved_date(archive: str) -> str:
     """
     found = re.fullmatch(r".+-(\d{8}-\d{6})\.tar\.gz", archive)
     return found.group(1) if found else ""
+
+
+def settings_in(archive: bytes) -> str:
+    """The settings file that save() put in an archive."""
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        return tar.extractfile("testlab-backups/local.yml").read().decode("utf-8")
 
 
 def repositories_in(names: list[str]) -> int:

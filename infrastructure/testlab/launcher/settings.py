@@ -7,10 +7,12 @@ in local.yml.example, so a setting added there is asked for here too.
 """
 
 import csv
+import ipaddress
 import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,6 +88,34 @@ def to_yaml(value: object) -> str:
     return json.dumps(value)
 
 
+def answer_fault(name: str, value: object) -> str:
+    """What is wrong with a typed answer, or "". For answers with a form that can be checked."""
+    def each(works: Callable, items: list) -> str:
+        for item in items:
+            try:
+                works(item)
+            except ValueError:
+                return item
+        return ""
+
+    if name == "lab_upstream_dns" and (wrong := each(ipaddress.ip_address, value)):
+        return f"{wrong} is not an IP address."
+    if name == "lab_admin_cidrs" and (wrong := each(ipaddress.ip_network, value)):
+        return f"{wrong} is not a network, such as 192.168.2.0/24."
+    if name == "lab_rhsm_org_id" and not str(value).isdecimal():
+        return "The organisation ID is a number."
+    if name == "lab_seed_root" and not str(value).startswith("/"):
+        return "Start it with a /."
+    if name == "lab_vcenter_username" and "@" not in str(value):
+        return "It needs its domain too, as user@sso-domain."
+    if name in ("lab_vcenter_server", "lab_seed_host") and not re.fullmatch(r"[\w.-]+(:\d+)?", str(value)):
+        return "Only the name or address, without https:// or a path."
+    if name == "lab_control_node_ssh_public_keys" and any(
+            not re.fullmatch(r"(ssh|ecdsa|sk)-\S+ [A-Za-z0-9+/=]+( .*)?", key) for key in value):
+        return "A public key is one line that starts with its type, such as ssh-ed25519."
+    return ""
+
+
 class Settings:
     """local.yml on top of the committed defaults in lab.yml."""
 
@@ -114,7 +144,13 @@ class Settings:
         return value
 
     def set(self, name: str, value: object, comment: str = "") -> None:
-        """Save a setting: replace its line, or add it at the end."""
+        """Save a setting: replace its line, or add it at the end.
+
+        Until there is a file, it is only remembered: see save_first.
+        """
+        if not self.saved:
+            self.local[name] = value
+            return
         line = f"{name}: {to_yaml(value)}"
         text = self.path.read_text(encoding="utf-8")
         if re.search(rf"^{name}:", text, re.MULTILINE):
@@ -133,14 +169,13 @@ class Settings:
 
     # ── Asking ──────────────────────────────────────────────────────────────
 
-    def missing(self) -> list[Question]:
-        """Settings that still need an answer.
+    @staticmethod
+    def questions() -> list[Question]:
+        return read_questions(GROUP_VARS / "local.yml.example")
 
-        A new file is asked about in full. In a file that has been used, a
-        setting it lacks keeps its default, unless the default is a placeholder.
-        """
-        questions = read_questions(GROUP_VARS / "local.yml.example")
-        return [q for q in questions if q.name not in self.local or not self.usable(q, self.local[q.name])]
+    def missing(self) -> list[Question]:
+        """Settings that still need an answer."""
+        return [q for q in self.questions() if q.name not in self.local or not self.usable(q, self.local[q.name])]
 
     @staticmethod
     def usable(question: Question, value: object) -> bool:
@@ -148,31 +183,67 @@ class Settings:
             return True
         return value not in ("", None, [], UNSET_ID) and not PLACEHOLDER.search(str(value))
 
-    def ask_missing(self, building: bool = True) -> None:
+    def save_first(self) -> None:
+        """Write the first settings file, once every question is answered.
+
+        Not before: a first run that is cut short leaves nothing, so the next
+        one does not take half the answers for the whole of them.
+        """
+        answers, comments = self.local, {q.name: q.comment for q in self.questions()}
+        self.replace_file(
+            "---\n# Your lab's settings, as in local.yml.example. No passwords: those stay in Bitwarden.\n")
+        for name, value in answers.items():
+            self.set(name, value, comments.get(name, ""))
+
+    def ask_missing(self, offers: Callable = lambda name: None) -> None:
         """Ask for everything missing except secret IDs, which Bitwarden answers.
 
-        The company prefix is only asked for when there is something to name.
+        offers says what vCenter has for a setting (choices.py), so those are
+        picked from a list, and a saved name that vCenter no longer has is too.
         """
-        first_time = not self.saved
-        questions = [q for q in self.missing() if not q.is_secret_id and (building or q.name != COMPANY_PREFIX)]
-        if first_time:
-            console.note(f"Your answers are saved in {self.path}. None of them is a password.")
-        for question in questions:
-            default = self.get(question.name)
-            has_default = self.usable(question, default)
-            # The prefix has a default, but it names every server, so a file from
-            # an earlier lab without one is worth a question.
-            if first_time or not has_default or question.name in self.local or question.name == COMPANY_PREFIX:
-                default = self.ask_one(question, default if has_default else None)
-            # Later questions may use this answer as their default.
-            self.local[question.name] = default
-        # Saved together, so a first run that is cut short asks everything again.
-        answers = {q: self.local[q.name] for q in questions}
-        if first_time:
-            self.replace_file(
-                "---\n# Your lab's settings, as in local.yml.example. No passwords: those stay in Bitwarden.\n")
-        for question, answer in answers.items():
-            self.set(question.name, answer, question.comment)
+        for question in self.questions():
+            if not question.is_secret_id:
+                self.ask_if_needed(question.name, offers(question.name))
+
+    def ask_if_needed(self, name: str, offer: object = None) -> bool:
+        """Settle one setting, asking only if it has to. Returns whether it asked."""
+        question = next(q for q in self.questions() if q.name == name)
+        value = self.get(name)
+        known = name in self.local and self.usable(question, value)
+        listed = not offer or not offer.values or value in offer.values
+        if known and listed:
+            return False
+        # In a used file, a setting it lacks keeps its default. Not the prefix:
+        # it names every server, so it is worth a question.
+        if self.saved and name not in self.local and name != COMPANY_PREFIX and self.usable(question, value) and listed:
+            self.set(name, value, question.comment)
+            return False
+        if offer and offer.none_fits and not offer.values:
+            self.set(name, value, question.comment)  # nothing to pick from yet: the checks say what to do
+            return False
+        if offer and offer.values:
+            return self.pick_one(question, offer, value, missing=known)
+        if offer and offer.suggested is not None and not known:
+            value = offer.suggested
+        self.set(name, self.ask_one(question, value if self.usable(question, value) else None), question.comment)
+        return True
+
+    def pick_one(self, question: Question, offer: object, value: object, missing: bool) -> bool:
+        """Let the person pick from a list, or take the only thing on it. Returns whether it asked."""
+        if missing:
+            console.note(f"There is no {value} any more ({question.name}).")
+        if len(offer.values) == 1 and offer.take_only:
+            self.set(question.name, offer.values[0], question.comment)
+            console.ok(f"{question.comment.rstrip('.')}: {offer.labels[0]}, the only one there is")
+            return False
+        print()
+        console.note(question.comment)
+        suggested = offer.suggested if offer.suggested in offer.values else value
+        default = offer.values.index(suggested) if suggested in offer.values else None
+        picked = console.choose([*offer.labels, *([offer.none_fits] if offer.none_fits else [])], default)
+        # The last choice, that none fits, keeps the name: the checks then say what is missing.
+        self.set(question.name, offer.values[picked] if picked < len(offer.values) else value, question.comment)
+        return True
 
     def ask_one(self, question: Question, default: object) -> object:
         """Ask until the answer is usable. Enter takes the default, if there is one."""
@@ -187,6 +258,8 @@ class Settings:
             if value is None or (answer and not self.usable(question, value)):
                 console.note("That one needs a value of your own.")
             elif question.name == COMPANY_PREFIX and (fault := self.prefix_fault(str(value))):
+                console.note(fault)
+            elif answer and (fault := answer_fault(question.name, value)):
                 console.note(fault)
             else:
                 return value

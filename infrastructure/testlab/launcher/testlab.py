@@ -28,17 +28,19 @@ import os
 import socket
 import sys
 import urllib.parse
+from functools import partial
 from pathlib import Path
 
 from paramiko import SSHException
-from pyVmomi import vmodl
+from pyVmomi import vim, vmodl
 
 import console
 import disc
-from bitwarden import Bitwarden, fill_secret_ids, sign_in
-from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node, saved_date
-from settings import COMPANY_PREFIX, GROUP_VARS, Settings, read_questions, to_yaml
-from vcenter import INSTALLING, READY, VCenter
+from bitwarden import Bitwarden, fill_secret_ids, names_seen, sign_in
+from choices import Choices, accounts
+from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node, NotAllowed, saved_date, settings_in
+from settings import COMPANY_PREFIX, Question, Settings, to_yaml
+from vcenter import INSTALLING, READY, Unreachable, VCenter
 
 SMALLEST_ISO = 1024 ** 3  # a smaller "DVD" is an upload that has not finished
 INSTALL_MINUTES = 60
@@ -65,24 +67,116 @@ class Launcher:
 
     # ── Settings and sign-in ────────────────────────────────────────────────
 
-    def gather(self, building: bool = True) -> None:
-        """Settings, the Bitwarden token and vCenter: what every command but watch starts with."""
+    def gather(self, command: str) -> None:
+        """Sign in to Bitwarden and vCenter, then settle every setting: what all commands but watch start with.
+
+        The settings come from the first of these that has them: this computer,
+        AAP01, the copy saved from the last AAP01, and only then the person.
+        """
         console.step("Settings")
-        if not self.settings.saved and self.node.answers():
+        if self.settings.saved:
+            console.note(f"Using the settings on this computer, {self.settings.path}.")
+        elif self.node.answers():
             console.note(f"There are no settings on this computer yet, but {self.node.name} is running: using its own.")
             self.node.connect_or_explain()
             self.fetch_settings()
-        self.settings.ask_missing(building)
-        self.bitwarden = sign_in(self.settings)
-        fill_secret_ids(self.settings, self.bitwarden)
+        else:
+            console.note(f"There are no settings on this computer yet, and {self.node.name} does not answer it at "
+                         f"{self.node.address}. Signing in to vCenter to see what is there.")
+        known = self.sign_in()
+        if command == "destroy":
+            return  # AAP01 has the rest
+        if not self.settings.saved:
+            self.find_settings(command)
+        if not self.settings.saved:
+            console.note("This is a new lab. Your answers are kept on this computer. None of them is a password.")
+
+        offers = Choices(self.vcenter, self.settings)
+        self.settings.ask_missing(offers)
+        self.pick_host(offers)
+        fill_secret_ids(self.settings, known)
+        if not self.settings.saved:
+            self.settings.save_first()
         console.ok(f"settings are complete ({self.settings.path})")
-        password = self.bitwarden.read(str(self.settings.get("lab_bws_vcenter_password_id")))
-        self.vcenter = VCenter(self.settings, password, self.home)
-        console.ok(f"signed in to vCenter {self.settings.get('lab_vcenter_server')}")
+
+    def sign_in(self) -> dict[str, str]:
+        """Bitwarden first, because it has the vCenter password. Returns the IDs of its secrets by name."""
+        settings, password_id = self.settings, "lab_bws_vcenter_password_id"
+        self.bitwarden = sign_in(settings)
+        known = names_seen(self.bitwarden) if settings.missing() else {}
+        account = "lab_vcenter_username"
+        settings.ask_if_needed(account, None if account in settings.local else accounts(known))
+        fill_secret_ids(settings, known, only=password_id)
+        password = self.bitwarden.read(str(settings.get(password_id)))
+        while not self.vcenter:
+            typed = settings.ask_if_needed("lab_vcenter_server")
+            try:
+                self.vcenter = VCenter(settings, password, self.home)
+            except Unreachable as problem:
+                if not typed:
+                    raise
+                console.note(str(problem))
+                del settings.local["lab_vcenter_server"]
+        console.ok(f"signed in to vCenter {settings.get('lab_vcenter_server')}")
+        self.pick_datacenter()
+        return known
+
+    def pick_datacenter(self) -> None:
+        name = "lab_vcenter_datacenter"
+        offer = Choices(self.vcenter, self.settings)(name)
+        if not offer.values:
+            raise console.Stop(f"{self.settings.get('lab_vcenter_username')} sees no datacenter in vCenter.")
+        self.settings.ask_if_needed(name, offer)
+        self.vcenter.use_datacenter(self.settings.get(name))
+
+    def pick_host(self, offers: Choices) -> None:
+        """With several ESXi hosts, the lab has to be told which one to build on."""
+        name = "lab_vcenter_esxi_host"
+        hosts = self.vcenter.all_here(vim.HostSystem)
+        if len(hosts) > 1 and self.settings.get(name) not in [host.name for host in hosts]:
+            question = Question(name, "ESXi host the lab VMs run on.", "")
+            self.settings.pick_one(question, offers(name), self.settings.get(name), missing=False)
+
+    def find_settings(self, command: str) -> None:
+        """Settings the lab already has, when this computer has none and AAP01 did not answer."""
+        vm = self.find_node()
+        if vm and self.vcenter.mark(vm) != INSTALLING:
+            if command == "check" and vm.runtime.powerState != "poweredOn":
+                raise console.Stop(f"{vm.name} has the lab's settings, but it is switched off. "
+                                   "The build and destroy commands start it.")
+            self.start(vm)
+            self.fetch_settings()
+        elif not vm and (saved := self.newest_saved()):
+            name, data = saved
+            self.settings.replace_file(settings_in(data))
+            console.ok(f"using the settings saved from the last control node ({name})")
+        else:
+            return
+        self.pick_datacenter()
+
+    def start(self, vm: object) -> None:
+        """Switch AAP01 on if it is off, and sign in to it."""
+        was_on = vm.runtime.powerState == "poweredOn"
+        self.vcenter.power_on(vm)
+        if not self.node.answers():
+            if was_on:
+                raise console.Stop(
+                    f"{vm.name} is running, but does not answer this computer at {self.node.address} port 22. Nothing "
+                    "was changed. Check that the firewall lets this computer's network reach it. If it has only just "
+                    "started, run this again in a minute.")
+            self.node.wait(10)
+        self.node.connect_or_explain()
 
     def fetch_settings(self) -> None:
-        """Take AAP01's local.yml, and the keys it lets in, as this computer's settings."""
+        """Take AAP01's local.yml, and the keys it lets in, as this computer's settings.
+
+        An answer that only this computer has, such as a new company prefix, stays.
+        """
+        before = self.settings.local
         self.settings.replace_file(self.node.need(f"cat {LOCAL_YML}", "read local.yml") + "\n")
+        for name, value in before.items():
+            if name not in self.settings.local:
+                self.settings.set(name, value)
         keys = self.node.need("cat ~/.ssh/authorized_keys", "read its SSH keys").splitlines()
         own = self.node.public_key.split()[1]
         others = [k.strip() for k in keys if k.startswith(("ssh-", "ecdsa-", "sk-")) and own not in k]
@@ -129,7 +223,7 @@ class Launcher:
             expect(isos.get(get(name), 0) >= SMALLEST_ISO, str(get(name)),
                    f"missing, or not fully uploaded, in {folder} (docs/source-files.md, or set {name})")
 
-        secrets = [q for q in read_questions(GROUP_VARS / "local.yml.example") if q.is_secret_id and not q.optional]
+        secrets = [q for q in self.settings.questions() if q.is_secret_id and not q.optional]
         unreadable = [q.name for q in secrets if not self.has_value(q.name)]
         expect(not unreadable, f"{len(secrets)} Bitwarden secrets",
                f"could not be read, or are empty: {', '.join(unreadable)}")
@@ -164,7 +258,7 @@ class Launcher:
     # ── build ───────────────────────────────────────────────────────────────
 
     def build(self) -> None:
-        self.gather()
+        self.gather("build")
         self.check()
 
         console.step(f"{self.node.name}, the control node")
@@ -231,18 +325,34 @@ class Launcher:
         self.node.need("test -f testlab-seed/bootstrap-aap01.sh", "find the lab's install files")
 
     def restore_saved(self) -> None:
-        """Give a new AAP01 what the last one had, from this computer or the datastore."""
-        here = {p.name: p for p in (self.home / "saved").glob("*.tar.gz") if saved_date(p.name)}
-        store = str(self.settings.get("lab_vcenter_datastore"))
-        folder = f"{self.datastore_folder}/saved"
-        there = [n for n in self.vcenter.files(self.vcenter.datastore(store), folder) if saved_date(n)]
-        if not here and not there:
+        """Give a new AAP01 what the last one had."""
+        saved = self.newest_saved()
+        if not saved:
             console.note("There are no saved files from an earlier lab to put back.")
             return
-        newest = max([*here, *there], key=saved_date)
-        data = here[newest].read_bytes() if newest in here else self.vcenter.download(store, f"{folder}/{newest}")
+        name, data = saved
         self.node.restore(data)
-        console.ok(f"put back the files saved from the last control node ({newest})")
+        console.ok(f"put back the files saved from the last control node ({name})")
+
+    def newest_saved(self) -> tuple[str, bytes] | None:
+        """The newest copy that destroy saved, from this computer or any datastore."""
+        found = {p.name: p.read_bytes for p in (self.home / "saved").glob("*.tar.gz") if saved_date(p.name)}
+        folder = f"{self.datastore_folder}/saved"
+        for datastore in self.vcenter.all_here(vim.Datastore):
+            try:
+                names = self.vcenter.files(datastore, folder) if datastore.summary.accessible else {}
+            except (vim.fault.VimFault, vmodl.RuntimeFault):
+                if datastore.name == self.settings.get("lab_vcenter_datastore"):
+                    raise  # the lab's own: a saved copy there must not be missed
+                console.warn(f"Could not look for saved files on {datastore.name}.")
+                continue
+            for name in names:
+                if saved_date(name):
+                    found.setdefault(name, partial(self.vcenter.download, datastore.name, f"{folder}/{name}"))
+        if not found:
+            return None
+        newest = max(found, key=saved_date)
+        return newest, found[newest]()
 
     def follow(self, what: str, confirm: str = "") -> None:
         """Run lab.sh on AAP01 and show it. The run goes on there if this computer goes away."""
@@ -266,7 +376,7 @@ class Launcher:
     # ── destroy ─────────────────────────────────────────────────────────────
 
     def destroy(self) -> None:
-        self.gather(building=False)
+        self.gather("destroy")
         console.step(f"{self.node.name}, the control node")
         vm = self.find_node()
         if not vm:
@@ -276,12 +386,13 @@ class Launcher:
         if never_used:
             console.note(f"{self.node.name} never finished being set up, so it has built nothing and holds nothing.")
         else:
-            self.vcenter.power_on(vm)
-            if not self.node.answers():
-                self.node.wait(10)
-            self.node.connect_or_explain()
+            self.start(vm)
             self.prove_identity(vm)
             console.ok(f"signed in to {self.node.name}, and it is the VM {vm.name} in vCenter")
+            if not self.settings.saved:
+                self.fetch_settings()
+            console.note(f"It holds {self.node.saved_repositories()} saved team repositories. "
+                         "Any GitLab that is running is saved again first.")
             console.note("First the whole lab is removed. Then the saved team scripts, firewall backups, logs and")
             console.note(f"settings are copied to {self.home} and to the lab datastore.")
             if left_out := self.node.not_kept():
@@ -304,6 +415,8 @@ class Launcher:
         """Has lab.sh ever run on an AAP01 whose set-up never finished? Then it holds something."""
         try:
             self.node.connect()
+        except NotAllowed:  # installed, from another computer
+            self.node.connect_or_explain()
         except Exception:  # still installing, or the install failed
             return False
         code, _ = self.node.run(f"test -e {RUN_FILE}")
@@ -355,7 +468,7 @@ def main() -> int:
     launcher = Launcher(Path(os.environ.get("TESTLAB_HOME") or Path.home() / ".testlab"))
     try:
         if command == "check":
-            launcher.gather()
+            launcher.gather(command)
             launcher.check()
             console.step("Everything the lab needs is there")
         else:

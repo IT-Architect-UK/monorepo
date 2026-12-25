@@ -18,6 +18,7 @@ import console  # noqa: E402
 import disc  # noqa: E402
 import node  # noqa: E402
 import testlab  # noqa: E402
+from choices import Choices, Offer, accounts  # noqa: E402
 from settings import GROUP_VARS, UNSET_ID, Settings, read_questions, to_yaml  # noqa: E402
 from vcenter import MARK, VCenter  # noqa: E402
 
@@ -34,6 +35,7 @@ def settings(tmp_path, monkeypatch):
     monkeypatch.setattr(console, "ask", lambda question: ANSWERS.get(question.split(" (")[0], ""))
     made = Settings(tmp_path)
     made.ask_missing()
+    made.save_first()
     return made
 
 
@@ -70,7 +72,7 @@ def test_secret_ids_are_found_by_name(settings):
     names = ["vc-testlab-svc@vsphere.local", "svc-testlab-seed", "testlab-admin-password", "svc-ansible", "repo-admin",
              "testlab-dsrm-password", "gitlab-admin", "svc-gitlab", "opnsense-api-key", "opnsense-api-secret"]
     ids = {name: str(uuid.uuid4()) for name in names}
-    bitwarden.fill_secret_ids(settings, types.SimpleNamespace(ids_by_name=lambda: ids))
+    bitwarden.fill_secret_ids(settings, ids)
     assert settings.get("lab_bws_vcenter_password_id") == ids["vc-testlab-svc@vsphere.local"]
     assert settings.get("lab_bws_named_admin_password_id") == UNSET_ID  # optional, and not in Bitwarden
     assert settings.missing() == []
@@ -127,16 +129,16 @@ def machine(name, mark="", address=None):
 def test_the_control_node_is_found_by_mark_address_or_name(settings, vm):
     vcenter = VCenter.__new__(VCenter)
     vcenter.settings, vcenter.datacenter = settings, None
-    vcenter._all = lambda *_: [machine("other", address="192.168.8.50"), machine("off"), vm]
+    vcenter.all = lambda *_: [machine("other", address="192.168.8.50"), machine("off"), vm]
     assert vcenter.control_node() is vm
-    vcenter._all = lambda *_: [machine("other", address="192.168.8.50")]
+    vcenter.all = lambda *_: [machine("other", address="192.168.8.50")]
     assert vcenter.control_node() is None
 
 
 def test_two_possible_control_nodes_stop_everything(settings):
     vcenter = VCenter.__new__(VCenter)
     vcenter.settings, vcenter.datacenter = settings, None
-    vcenter._all = lambda *_: [machine("ITALXNAAP01", mark="ready"), machine("AAP01", address="192.168.8.192")]
+    vcenter.all = lambda *_: [machine("ITALXNAAP01", mark="ready"), machine("AAP01", address="192.168.8.192")]
     with pytest.raises(console.Stop, match="AAP01, ITALXNAAP01"):
         vcenter.control_node()
 
@@ -144,7 +146,6 @@ def test_two_possible_control_nodes_stop_everything(settings):
 def test_a_used_file_without_a_prefix_is_asked_for_one_until_it_fits(settings, monkeypatch):
     kept = "\n".join(line for line in settings.path.read_text().splitlines() if not line.startswith("lab_naming_prefix"))
     settings.replace_file(kept)
-    settings.ask_missing(building=False)  # a destroy names nothing, so it does not ask
     answers = iter(["TOOLONG", "A_B", "ACME"])
     monkeypatch.setattr(console, "ask", lambda _: next(answers))
     settings.ask_missing()
@@ -168,14 +169,16 @@ def stand_in(tmp_path, monkeypatch, mark, answer="aap01.testlab.private", save=l
     """A launcher whose vCenter and AAP01 only write down what is asked of them."""
     launcher, done = testlab.Launcher(tmp_path), []
     launcher.vcenter = types.SimpleNamespace(
-        control_node=lambda: types.SimpleNamespace(name="AAP01"), mark=lambda vm: mark, power_on=lambda vm: None,
+        control_node=lambda: types.SimpleNamespace(
+            name="AAP01", runtime=types.SimpleNamespace(powerState="poweredOn")), mark=lambda vm: mark, power_on=lambda vm: None,
         delete_control_node=lambda vm: done.append("delete"), close=lambda: None)
     monkeypatch.setattr(console, "ask", lambda _: answer)
     monkeypatch.setattr(node.Node, "answers", lambda _: True)
     monkeypatch.setattr(node.Node, "connect_or_explain", lambda _: None)
     monkeypatch.setattr(node.Node, "not_kept", lambda _: [])
-    for name, step in {"gather": lambda **_: None, "prove_identity": lambda vm: done.append("prove"),
-                       "has_run_lab": lambda: False, "save": lambda: done.append("save") or save(),
+    monkeypatch.setattr(node.Node, "saved_repositories", lambda _: 9)
+    for name, step in {"gather": lambda command: None, "prove_identity": lambda vm: done.append("prove"),
+                       "has_run_lab": lambda: False, "fetch_settings": lambda: done.append("settings"), "save": lambda: done.append("save") or save(),
                        "follow": lambda what, confirm: done.append(f"{what} {confirm}"),
                        "unregister": lambda: done.append("unregister")}.items():
         monkeypatch.setattr(launcher, name, step)
@@ -185,7 +188,7 @@ def stand_in(tmp_path, monkeypatch, mark, answer="aap01.testlab.private", save=l
 def test_destroy_saves_before_it_deletes(tmp_path, monkeypatch):
     launcher, done = stand_in(tmp_path, monkeypatch, "ready")
     launcher.destroy()
-    assert done == ["prove", "destroy all testlab.private", "save", "unregister", "delete"]
+    assert done == ["prove", "settings", "destroy all testlab.private", "save", "unregister", "delete"]
 
 
 def test_an_aap01_built_by_hand_is_treated_as_used(tmp_path, monkeypatch):
@@ -198,7 +201,7 @@ def test_destroy_deletes_nothing_without_the_full_name(tmp_path, monkeypatch):
     launcher, done = stand_in(tmp_path, monkeypatch, "ready", answer="testlab.private")
     with pytest.raises(console.Stop):
         launcher.destroy()
-    assert done == ["prove"]
+    assert done == ["prove", "settings"]
 
 
 def test_destroy_keeps_aap01_when_saving_fails(tmp_path, monkeypatch):
@@ -214,3 +217,101 @@ def test_an_unfinished_install_is_deleted_without_saving(tmp_path, monkeypatch):
     launcher, done = stand_in(tmp_path, monkeypatch, "installing")
     launcher.destroy()
     assert done == ["unregister", "delete"]
+
+
+def answers(monkeypatch, *given):
+    """Give these answers in turn. One question too many fails the test."""
+    left = iter(given)
+    monkeypatch.setattr(console, "ask", lambda _: next(left))
+    return left
+
+
+THREE = Offer(("one", "two", "three"), ("one", "two", "three"))
+
+
+@pytest.mark.parametrize("typed, picked", [(["2"], "two"), (["9", "two", "3"], "three"), ([""], "three")])
+def test_a_list_takes_only_a_number_on_it(tmp_path, monkeypatch, typed, picked):
+    fresh = Settings(tmp_path)
+    answers(monkeypatch, *typed)
+    offer = Offer(THREE.values, THREE.labels, suggested="three")
+    assert fresh.ask_if_needed("lab_vcenter_datastore", offer)
+    assert fresh.get("lab_vcenter_datastore") == picked
+
+
+def test_a_list_of_one_is_not_a_question(tmp_path, monkeypatch):
+    fresh = Settings(tmp_path)
+    answers(monkeypatch)
+    assert not fresh.ask_if_needed("lab_vcenter_datacenter", Offer(("Home",), ("Home",)))
+    assert fresh.get("lab_vcenter_datacenter") == "Home"
+
+
+def test_a_saved_name_is_asked_about_only_once_it_is_gone(settings, monkeypatch):
+    settings.set("lab_vcenter_datastore", "two")
+    answers(monkeypatch, "1")
+    assert not settings.ask_if_needed("lab_vcenter_datastore", THREE)
+    settings.set("lab_vcenter_datastore", "four")
+    assert settings.ask_if_needed("lab_vcenter_datastore", THREE)
+    assert yaml.safe_load(settings.path.read_text())["lab_vcenter_datastore"] == "one"
+
+
+def test_an_iso_that_is_not_uploaded_keeps_its_usual_name(tmp_path, monkeypatch):
+    fresh = Settings(tmp_path)
+    usual = fresh.get("lab_iso_rhel_9")
+    answers(monkeypatch, "2")
+    fresh.ask_if_needed("lab_iso_rhel_9", Offer(("win.iso",), ("win.iso",), take_only=False, none_fits="None"))
+    assert fresh.get("lab_iso_rhel_9") == usual
+
+
+@pytest.mark.parametrize("name, wrong, right", [
+    ("lab_upstream_dns", "192.168.4", "192.168.4.1"), ("lab_admin_cidrs", "192.168.3.7/24", "192.168.3.0/24"),
+    ("lab_rhsm_org_id", "my org", "998877"), ("lab_vcenter_server", "https://vc.lab.test/ui", "vc.lab.test"),
+    ("lab_vcenter_username", "administrator", "administrator@lab.test")])
+def test_an_answer_that_cannot_be_right_is_asked_again(tmp_path, monkeypatch, name, wrong, right):
+    left = answers(monkeypatch, wrong, right)
+    Settings(tmp_path).ask_if_needed(name)
+    assert not list(left)
+
+
+def test_port_groups_are_suggested_by_vlan(settings):
+    vcenter = types.SimpleNamespace(port_groups=lambda: {"Management": 0, "VLAN-8": 8, "VLAN-9": 9, "Trunk": None})
+    offer = Choices(vcenter, settings)("lab_resource_portgroup")
+    assert offer.suggested == "VLAN-8"
+    assert offer.labels == ("Management  (VLAN 0)", "Trunk", "VLAN-8  (VLAN 8)", "VLAN-9  (VLAN 9)")
+
+
+def test_vcenter_accounts_are_found_among_the_secrets():
+    assert accounts(["repo-admin", "svc@lab.test"]).values == ("svc@lab.test",)
+    assert accounts(["repo-admin"]) is None
+
+
+def test_settings_from_aap01_keep_what_only_this_computer_has(tmp_path, monkeypatch, settings):
+    launcher = testlab.Launcher(tmp_path)
+    launcher.settings.set("lab_naming_prefix", "ACME")
+    monkeypatch.setattr(launcher.node, "need", lambda command, what:
+                        "lab_vcenter_datacenter: Theirs" if "local.yml" in command else "ssh-ed25519 AAAA me")
+    launcher.fetch_settings()
+    assert launcher.settings.get("lab_vcenter_datacenter") == "Theirs"
+    assert launcher.settings.get("lab_naming_prefix") == "ACME"
+
+
+@pytest.mark.parametrize("command, power, message", [
+    ("destroy", "poweredOn", "does not answer this computer"), ("build", "poweredOn", "does not answer this computer"),
+    ("check", "poweredOff", "switched off")])
+def test_an_aap01_out_of_reach_is_said_not_asked_around(tmp_path, monkeypatch, command, power, message):
+    launcher = testlab.Launcher(tmp_path)
+    vm = types.SimpleNamespace(name="AAP01", runtime=types.SimpleNamespace(powerState=power))
+    launcher.vcenter = types.SimpleNamespace(
+        control_node=lambda: vm, mark=lambda _: "ready", power_on=lambda _: None, close=lambda: None)
+    monkeypatch.setattr(node.Node, "answers", lambda _: False)
+    answers(monkeypatch)
+    with pytest.raises(console.Stop, match=message):
+        launcher.find_settings(command)
+
+
+def test_an_unfinished_aap01_that_refuses_this_computer_is_not_taken_for_unused(tmp_path, monkeypatch):
+    def refuse(_):
+        raise node.NotAllowed
+    monkeypatch.setattr(node.Node, "connect", refuse)
+    monkeypatch.setattr(node.Node, "connect_or_explain", lambda _: None)
+    monkeypatch.setattr(node.Node, "run", lambda *_: (0, ""))
+    assert testlab.Launcher(tmp_path).has_run_lab()

@@ -49,3 +49,17 @@ def ask_secret(question: str) -> str:
     if not sys.stdin.isatty():
         raise Stop(f"There is no terminal to ask on. Needed: {question}")
     return getpass.getpass(f"   {question}: ").strip()
+
+
+def choose(labels: list[str], default: int | None = None) -> int:
+    """Which of a numbered list the person wants, counted from 0. Enter takes the default, if there is one."""
+    for number, label in enumerate(labels, 1):
+        note(f"{number:>4}. {label}")
+    hint = "" if default is None else f" (Enter for {default + 1})"
+    while True:
+        answer = ask(f"Number{hint}")
+        if not answer and default is not None:
+            return default
+        if answer.isdecimal() and 1 <= int(answer) <= len(labels):
+            return int(answer) - 1
+        note(f"Type a number from 1 to {len(labels)}.")

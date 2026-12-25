@@ -37,17 +37,33 @@ computer itself needs to reach the internet, vCenter (443) and AAP01 (22).
 
 ## What it asks
 
-On the first run, each setting in
-[`local.yml.example`](../../../automation/ansible/inventory/testlab/group_vars/all/local.yml.example),
-with the comment above it as the question. The first is the company prefix that starts
-every server name (Enter keeps `ITA`), and the names it gives are shown straight away:
-[server-names.md](../docs/server-names.md). This page uses the short name AAP01. If AAP01 is already running, it takes
-AAP01's own settings instead, after asking you to allow this computer's SSH key
-there once.
+As little as it can. It uses the first settings it finds:
 
-On every run except `watch`, the Bitwarden access token. That is the only secret
-it asks for: the vCenter password comes from Bitwarden, and so do the secrets'
-IDs, found by name. `BWS_ACCESS_TOKEN` in the environment is used if it is set.
+1. This computer's own, from an earlier run.
+2. AAP01's, if AAP01 is running, or can be started. The first time, it gives you one
+   line to paste on AAP01, so that this computer may sign in there.
+3. The copy that the last `destroy` saved, from the datastore.
+
+So a second computer needs only the vCenter address. If AAP01 is running but does not
+answer this computer, it stops and says so. `destroy` never asks about the lab itself.
+
+For a new lab, it signs in first and then shows what vCenter has as numbered lists:
+datacenter, cluster, host, datastores, port groups (with their VLAN), ISO folder and ISO
+files. Enter takes the suggested one, and a list of one is not a question. A saved
+name that vCenter no longer has brings its list back.
+
+What is left are the settings in
+[`local.yml.example`](../../../automation/ansible/inventory/testlab/group_vars/all/local.yml.example)
+that no list can answer, with the comment above each as the question. It suggests the
+ESXi host's DNS servers and this computer's network, and refuses an answer that cannot
+be right. The first is the company prefix that starts every server name (Enter keeps
+`ITA`), and the names it gives are shown straight away:
+[server-names.md](../docs/server-names.md). This page uses the short name AAP01.
+
+On every run except `watch`, it asks for the Bitwarden access token. That is the only
+secret it asks for: the vCenter password comes from Bitwarden, and so do the secrets'
+IDs and the vCenter account, found by name. `BWS_ACCESS_TOKEN` in the environment is
+used if it is set.
 
 ## Where things are kept
 
@@ -94,6 +110,7 @@ An AAP01 whose set-up never finished holds nothing, so it is deleted without ste
 | `settings.py` | `local.yml`: reading, asking, saving |
 | `bitwarden.py` | The access token, passwords and secret IDs |
 | `vcenter.py` | Looks in vCenter, and creates and deletes AAP01 |
+| `choices.py` | What each setting can be: the lists from vCenter, and the suggestions |
 | `disc.py` | The install disc, from [`../aap01`](../aap01/README.md) |
 | `node.py` | AAP01 over SSH: commands, saving and restoring |
 | `testlab.py.lock` | The exact version and checksum of every package. After changing the list at the top of `testlab.py`: `uv lock --script testlab.py` |

@@ -72,17 +72,20 @@ def sign_in(settings: Settings) -> Bitwarden:
     return bitwarden
 
 
-def fill_secret_ids(settings: Settings, bitwarden: Bitwarden) -> None:
-    """Save the ID of each secret the lab needs, found by its name in Bitwarden."""
-    wanted = [q for q in settings.missing() if q.is_secret_id]
-    if not wanted:
-        return
+def names_seen(bitwarden: Bitwarden) -> dict[str, str]:
+    """ids_by_name, or nothing if Bitwarden will not list them. The IDs can still be pasted."""
     try:
-        known = bitwarden.ids_by_name()
-    except Exception as error:  # the IDs can still be pasted
+        return bitwarden.ids_by_name()
+    except Exception as error:
         console.warn(f"Could not list the secrets by name ({type(error).__name__}), so their IDs are needed.")
-        known = {}
-    for question in wanted:
+        return {}
+
+
+def fill_secret_ids(settings: Settings, known: dict[str, str], only: str = "") -> None:
+    """Save the ID of each secret the lab needs, or of only one, found by its name in Bitwarden."""
+    for question in settings.missing():
+        if not question.is_secret_id or only not in ("", question.name):
+            continue
         name = question.secret_name.format_map({
             "lab_vcenter_username": settings.get("lab_vcenter_username"),
             "lab_seed_username": settings.get("lab_seed_username"),
