@@ -1,4 +1,4 @@
-"""The small disc that installs AAP01 with no keyboard input.
+"""The small disc that installs the control node, AAP01, with no keyboard input.
 
 The RHEL installer automatically reads ks.cfg from any disc labelled OEMDRV.
 The disc holds:
@@ -26,7 +26,7 @@ def render_kickstart(settings: Settings, public_keys: list[str]) -> str:
     """ks.cfg.template with this lab's values. Fails on any placeholder left over."""
     node = settings.node()
     user = settings.get("lab_rhel_admin_user")
-    address = ipaddress.ip_interface(f"{node['ip_address']}/{settings.get('lab_resource_prefix')}")
+    address = ipaddress.ip_interface(f"{node['ip_address']}/{str(settings.get('lab_resource_network')).split('/')[1]}")
     return string.Template((AAP01_DIR / "ks.cfg.template").read_text(encoding="utf-8")).substitute({
         "LANG": settings.get("lab_rhel_lang"),
         "KEYBOARD": settings.get("lab_rhel_keyboard"),

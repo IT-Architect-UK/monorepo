@@ -1,6 +1,6 @@
 # AAP01: the lab's control node
 
-AAP01 (RHEL 9, VLAN 8, `.192`) is built first, before any of the lab exists,
+AAP01 (RHEL 9, on the resource VLAN) is built first, before any of the lab exists,
 and runs every lab playbook from its command line. Red Hat Ansible Automation
 Platform is installed on the same VM later in the build order.
 

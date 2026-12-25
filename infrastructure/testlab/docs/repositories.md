@@ -16,7 +16,7 @@ VMs that already exist are never rebuilt.
 
 ## What you get
 
-| Server | Address | OS | Role |
+| Server | Default address | OS | Role |
 |--------|---------|----|------|
 | CA01 | 192.168.8.197 | Windows Server 2025 | Enterprise root CA `TestLab-Root-CA` |
 | WSUS01 | 192.168.8.195 | Windows Server 2025 | WSUS, content on D: (150 GB) |

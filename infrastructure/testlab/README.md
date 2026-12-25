@@ -3,7 +3,7 @@
 A personal home lab that builds and runs a small enterprise-style Windows
 server platform on VMware vSphere, end to end, with Ansible:
 
-- an Active Directory forest, **testlab.private**
+- an Active Directory forest, `testlab.private` unless you choose another domain
 - Red Hat Ansible Automation Platform, GitLab CE, WSUS, a binary repository
   and the lab's own certificate authority
 - Windows Server 2025 golden templates built from the ISO
@@ -23,7 +23,7 @@ is ever stored in this repository.
 | Passwords | Bitwarden Secrets Manager, read at run time: [docs/secrets.md](docs/secrets.md) |
 | Playbooks | `automation/ansible/playbooks/testlab/` |
 | Roles | `automation/ansible/roles/lab_*` |
-| Shared servers: role, number, address, size | `infrastructure/testlab/data/resource-servers.csv` |
+| Shared servers: role, number, place in the address range, size | `infrastructure/testlab/data/resource-servers.csv` |
 | Server names, from a standard you can change | `lab_naming_*` in `lab.yml`: [docs/server-names.md](docs/server-names.md) |
 | Firewall policy (service, server and rule groups) | `infrastructure/testlab/data/firewall-policy.yml`: [docs/network.md](docs/network.md) |
 | Source files (ISOs, GPOs, installers) | The ISO library and the seed store, outside the lab: [docs/source-files.md](docs/source-files.md) |
@@ -43,11 +43,15 @@ environment, role and number. The first run asks for your prefix:
 | GITLAB01, RUNNER01 | ITALXNGITLAB01, ITALXNRUNNER01 |
 | WSUS01, FILE01, CA01 | ITAMWNWSUS01, ITALXNFILE01, ITAMWNCA01 |
 
-The documentation and the comments in the code use the short names, because the
-real ones are yours to choose. `lab.sh names` shows them. How to change any part:
+The documentation and the comments in the code use the short names, and the default
+addresses and domain, because the real ones are yours to choose. `lab.sh names` shows them. How to change any part:
 [docs/server-names.md](docs/server-names.md).
 
 ## Network
+
+Two networks, each on its own VLAN. The first run asks for both, and for the first
+of ten free addresses on each. Every server's address follows from that and its
+place in `resource-servers.csv`. With the default answers:
 
 | VLAN | Subnet | Lab range | Holds |
 |------|--------|-----------|-------|

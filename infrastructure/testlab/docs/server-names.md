@@ -31,6 +31,8 @@ lab_naming_pattern: "{prefix}{role}{number}"
 
 What each server is comes from
 [`resource-servers.csv`](../data/resource-servers.csv): its `role`, `number` and `os`.
+Its `address` is the server's place in the ten addresses from
+`lab_resource_range_start`: 1 is the first. An exact address in that range works too.
 Two columns are normally empty:
 
 | Column | Use it for |
@@ -48,7 +50,7 @@ Every run checks all the names before it touches anything, and lists every fault
 - 15 characters at most, the limit for a Windows computer name. The longest role code,
   `GITLAB`, leaves 4 for the prefix.
 - Only letters, digits and hyphens, not all digits, and no hyphen at either end.
-- No name or address twice, and a code for every role, type and environment.
+- No name or address twice, no address outside the range or the same as the gateway, and a code for every role, type and environment.
 
 ## Changing the standard later
 

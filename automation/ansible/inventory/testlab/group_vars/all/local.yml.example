@@ -19,6 +19,11 @@
 # Company prefix at the start of every server name: up to 4 letters or digits.
 lab_naming_prefix: ITA
 
+# ── The lab's domain ──────────────────────────────────────────────────────────
+
+# Active Directory domain to create for the lab. Never one that you already use.
+lab_domain: testlab.private
+
 # ── vCenter ───────────────────────────────────────────────────────────────────
 
 # vCenter FQDN or IP.
@@ -39,13 +44,33 @@ lab_vcenter_datastore: datastore1
 # Uncomment only until the control node trusts vCenter's CA.
 # lab_vcenter_validate_certs: false
 
-# ── Port groups ───────────────────────────────────────────────────────────────
+# ── Networks ──────────────────────────────────────────────────────────────────
+# Two, each with its own port group and VLAN, and OPNsense as the gateway. Every
+# server's address is worked out from the first one you give.
 
-# Port group for VLAN 8 (shared resources).
+# Port group for the lab's shared servers: domain controllers, GitLab and so on.
 lab_resource_portgroup: VLAN8-Resource
 
-# Port group for VLAN 9 (deployed servers).
+# Network of the shared servers.
+lab_resource_network: 192.168.8.0/24
+
+# Gateway of the shared servers' network.
+lab_resource_gateway: 192.168.8.1
+
+# First of ten free addresses in a row for the shared servers.
+lab_resource_range_start: 192.168.8.190
+
+# Port group for the servers that the lab deploys from its templates.
 lab_servers_portgroup: VLAN9-Servers
+
+# Network of the deployed servers.
+lab_servers_network: 192.168.9.0/24
+
+# Gateway of the deployed servers' network.
+lab_servers_gateway: 192.168.9.1
+
+# First of ten free addresses in a row for the deployed servers.
+lab_servers_range_start: 192.168.9.190
 
 # ── ISO library ───────────────────────────────────────────────────────────────
 
@@ -157,5 +182,5 @@ lab_ad_named_admin_username: ""
 
 # ── Control node (AAP01) ──────────────────────────────────────────────────────
 
-# Your own SSH public keys, allowed to sign in to AAP01 (empty for none).
+# Your own SSH public keys, allowed to sign in to the control node (empty for none).
 lab_control_node_ssh_public_keys: []

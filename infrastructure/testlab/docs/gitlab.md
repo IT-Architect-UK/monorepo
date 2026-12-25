@@ -28,7 +28,7 @@ command again. VMs that already exist are never rebuilt.
 
 ## What you get
 
-| Server | Address | OS | Role |
+| Server | Default address | OS | Role |
 |--------|---------|----|------|
 | GITLAB01 | 192.168.8.193 | RHEL 9 | GitLab CE, data on a 100 GB disk |
 | RUNNER01 | 192.168.8.194 | RHEL 9 | GitLab Runner, for the copy job only |

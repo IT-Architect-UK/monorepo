@@ -1,6 +1,6 @@
 ---
 # Build the wanted state: every LAB_ category, alias and rule, from the policy
-# file, the server CSVs and the lab settings. The work is done in Python
+# file, the server list and the lab settings. The work is done in Python
 # (filter_plugins/lab_firewall.py), which has its own unit tests.
 
 - name: Read the firewall policy
@@ -8,18 +8,11 @@
     file: "{{ lab_firewall_policy_file }}"
     name: lab_firewall_policy
 
-- name: Read the server CSVs
-  community.general.read_csv:
-    path: "{{ item }}"
-  loop: "{{ lab_firewall_server_csvs }}"
-  register: lab_firewall_csv
-  check_mode: false
-
 - name: Plan the lab objects
   ansible.builtin.set_fact:
     lab_firewall_plan: >-
       {{ lab_firewall_policy | lab_firewall_plan(
-           lab_firewall_csv.results | map(attribute='list') | flatten,
+           lab_firewall_servers,
            {
              'prefix': lab_firewall_prefix,
              'ranges': [[lab_resource_range_start, lab_resource_range_end],

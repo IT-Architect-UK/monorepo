@@ -14,19 +14,20 @@
 Started by testlab.ps1 (Windows) or testlab.sh (Linux, macOS), which only fetch
 what this program needs. All the work is here, so both behave the same.
 
-    build     ask for any missing setting, check what the lab needs, build AAP01,
-              set it up, then run "lab.sh all" on it. Safe to run again: it
+    build     ask for any missing setting, check what the lab needs, build the control
+              node, set it up, then run "lab.sh all" on it. Safe to run again: it
               carries on from wherever the last run got to.
     check     only the settings and the checks. Changes nothing in vCenter.
-    watch     show the lab run that is going on AAP01, or the last one's summary
-    destroy   run "lab.sh destroy all", copy what only AAP01 has to this
-              computer and to the datastore, then delete AAP01 as well
+    watch     show the lab run that is going on, or the last one's summary
+    destroy   run "lab.sh destroy all", copy what only the control node has to
+              this computer and to the datastore, then delete it as well
 """
 
 import argparse
 import os
 import socket
 import sys
+import time
 import urllib.parse
 from functools import partial
 from pathlib import Path
@@ -38,7 +39,7 @@ import console
 import disc
 from bitwarden import Bitwarden, fill_secret_ids, names_seen, sign_in
 from choices import Choices, accounts
-from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node, NotAllowed, saved_date, settings_in
+from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node, NotAllowed, repositories_saved, saved_date, settings_in
 from settings import COMPANY_PREFIX, Question, Settings, to_yaml
 from vcenter import INSTALLING, READY, Unreachable, VCenter
 
@@ -54,6 +55,9 @@ class Launcher:
         self.node = Node(self.settings, home)
         self.bitwarden: Bitwarden | None = None
         self.vcenter: VCenter | None = None
+        self.showing_run = False
+        self.unmarked: object = None  # a VM the person said is the control node, or False for none
+        self.saved_copy: tuple[str, bytes] | None = None
 
     def close(self) -> None:
         self.node.close()
@@ -76,24 +80,24 @@ class Launcher:
         console.step("Settings")
         if self.settings.saved:
             console.note(f"Using the settings on this computer, {self.settings.path}.")
-        elif self.node.answers():
-            console.note(f"There are no settings on this computer yet, but {self.node.name} is running: using its own.")
-            self.node.connect_or_explain()
-            self.fetch_settings()
         else:
-            console.note(f"There are no settings on this computer yet, and {self.node.name} does not answer it at "
-                         f"{self.node.address}. Signing in to vCenter to see what is there.")
+            console.note("There are no settings on this computer yet. Signing in to vCenter, to see if it has a lab.")
         known = self.sign_in()
         if command == "destroy":
             return  # AAP01 has the rest
         if not self.settings.saved:
             self.find_settings(command)
+        if command == "watch":
+            if not self.settings.saved:
+                raise console.Stop("vCenter has no lab that this tool built, so there is no run to show.")
+            return
         if not self.settings.saved:
             console.note("This is a new lab. Your answers are kept on this computer. None of them is a password.")
 
         offers = Choices(self.vcenter, self.settings)
         self.settings.ask_missing(offers)
         self.pick_host(offers)
+        self.note_vlans()
         fill_secret_ids(self.settings, known)
         if not self.settings.saved:
             self.settings.save_first()
@@ -137,16 +141,29 @@ class Launcher:
             question = Question(name, "ESXi host the lab VMs run on.", "")
             self.settings.pick_one(question, offers(name), self.settings.get(name), missing=False)
 
+    def note_vlans(self) -> None:
+        """The VLAN IDs, read from the port groups. A port group without a single one leaves them as they are."""
+        vlans = self.vcenter.port_groups()
+        for kind in ("resource", "servers"):
+            name, vlan = f"lab_{kind}_vlan_id", vlans.get(self.settings.get(f"lab_{kind}_portgroup"))
+            if vlan and vlan != self.settings.get(name):
+                self.settings.set(name, vlan, f"VLAN ID of the port group in lab_{kind}_portgroup.")
+
     def find_settings(self, command: str) -> None:
-        """Settings the lab already has, when this computer has none and AAP01 did not answer."""
+        """Settings the lab already has, when this computer has none."""
         vm = self.find_node()
-        if vm and self.vcenter.mark(vm) != INSTALLING:
-            if command == "check" and vm.runtime.powerState != "poweredOn":
+        if vm and self.vcenter.mark(vm) == INSTALLING and not self.has_run_lab():
+            raise console.Stop(f"{vm.name} is still being set up from another computer. Finish it there, "
+                               "or use the destroy command to remove it and start again.")
+        if vm:
+            console.note(f"vCenter has {vm.name}, the control node of a lab: using its settings.")
+            if command in ("check", "watch") and vm.runtime.powerState != "poweredOn":
                 raise console.Stop(f"{vm.name} has the lab's settings, but it is switched off. "
                                    "The build and destroy commands start it.")
             self.start(vm)
+            self.prove_identity(vm)
             self.fetch_settings()
-        elif not vm and (saved := self.newest_saved()):
+        elif saved := self.newest_saved():
             name, data = saved
             self.settings.replace_file(settings_in(data))
             console.ok(f"using the settings saved from the last control node ({name})")
@@ -158,6 +175,15 @@ class Launcher:
         """Switch AAP01 on if it is off, and sign in to it."""
         was_on = vm.runtime.powerState == "poweredOn"
         self.vcenter.power_on(vm)
+        if not self.settings.saved:
+            # One that did not note its address has to run before VMware Tools reports it.
+            give_up = time.monotonic() + (0 if was_on else 300)
+            while not (address := self.vcenter.address(vm)):
+                if time.monotonic() > give_up:
+                    raise console.Stop(f"vCenter does not know the address of {vm.name}. "
+                                       "Run this again once VMware Tools is running in it.")
+                time.sleep(5)
+            self.node.vm_address = address
         if not self.node.answers():
             if was_on:
                 raise console.Stop(
@@ -181,13 +207,26 @@ class Launcher:
         own = self.node.public_key.split()[1]
         others = [k.strip() for k in keys if k.startswith(("ssh-", "ecdsa-", "sk-")) and own not in k]
         self.settings.set("lab_control_node_ssh_public_keys", others,
-                          "Your own SSH public keys, allowed to sign in to AAP01.")
+                          "Your own SSH public keys, allowed to sign in to the control node.")
 
     def find_node(self) -> object | None:
-        """AAP01's VM, if there is one. From then on every message calls it what vCenter does."""
-        vm = self.vcenter.control_node()
+        """The control node's VM, if there is one. From then on every message calls it what vCenter does."""
+        vm = self.vcenter.control_node() or self.ask_unmarked()
         self.node.vm_name = vm.name if vm else ""
+        self.node.vm_address = self.vcenter.address(vm) if vm and not self.settings.saved else ""
         return vm
+
+    def ask_unmarked(self) -> object | None:
+        """The control node among VMs that only look like one. Asked once, and never guessed."""
+        if self.unmarked is None:
+            found = self.vcenter.lookalikes()
+            if found:
+                console.note("vCenter has no VM with this tool's mark. Is one of these the lab's control node?")
+                state = {"poweredOn": "running", "poweredOff": "switched off"}
+                labels = [f"{vm.name}  ({state.get(vm.runtime.powerState, vm.runtime.powerState)})" for vm in found]
+                picked = console.choose([*labels, "None of these"])
+                self.unmarked = found[picked] if picked < len(found) else False
+        return self.unmarked or None
 
     # ── What has to exist first ─────────────────────────────────────────────
 
@@ -232,6 +271,7 @@ class Launcher:
         if not vm:
             expect(not self.node.answers(), f"address {self.node.address} for {self.node.name}",
                    f"another machine already uses it, and vCenter has no {self.node.name}")
+            self.tell_saved()
 
         # The lab reaches these two itself, and this computer may not be allowed
         # to, so no answer here is worth a mention but proves nothing.
@@ -261,7 +301,7 @@ class Launcher:
         self.gather("build")
         self.check()
 
-        console.step(f"{self.node.name}, the control node")
+        console.step("The control node")
         vm = self.find_node()
         if vm:
             console.ok(f"{self.node.name} already exists, so it is not built again")
@@ -270,6 +310,10 @@ class Launcher:
                 console.note(f"It keeps that name. To have it called {wanted}, run destroy first and then build.")
             self.vcenter.power_on(vm)
         else:
+            if not self.newest_saved() and console.ask(
+                    "This starts an empty lab. If you had one before, its files would be lost. "
+                    "Type new to go on") != "new":
+                raise console.Stop("Nothing was built.")
             vm = self.create()
         if self.vcenter.mark(vm) == INSTALLING:
             self.node.wait(INSTALL_MINUTES)
@@ -336,6 +380,8 @@ class Launcher:
 
     def newest_saved(self) -> tuple[str, bytes] | None:
         """The newest copy that destroy saved, from this computer or any datastore."""
+        if self.saved_copy:
+            return self.saved_copy
         found = {p.name: p.read_bytes for p in (self.home / "saved").glob("*.tar.gz") if saved_date(p.name)}
         folder = f"{self.datastore_folder}/saved"
         for datastore in self.vcenter.all_here(vim.Datastore):
@@ -352,13 +398,24 @@ class Launcher:
         if not found:
             return None
         newest = max(found, key=saved_date)
-        return newest, found[newest]()
+        self.saved_copy = newest, found[newest]()
+        return self.saved_copy
+
+    def tell_saved(self) -> None:
+        """Say what is left of the last lab once its control node is gone."""
+        if saved := self.newest_saved():
+            console.ok(f"saved from the last control node: {saved[0]}, "
+                       f"with {repositories_saved(saved[1])} team repositories")
+        else:
+            console.warn("There is no saved copy of an earlier lab, on this computer or on any datastore.")
 
     def follow(self, what: str, confirm: str = "") -> None:
         """Run lab.sh on AAP01 and show it. The run goes on there if this computer goes away."""
         console.step(f"lab.sh {what} on {self.node.name}")
         console.note("It goes on if you close this window. To see it again, use the watch command.")
+        self.showing_run = True
         code, _ = self.node.run(f"{f'LAB_CONFIRM={confirm} ' if confirm else ''}{LAB_SH} {what}", show=True)
+        self.showing_run = code == -1
         if code == -1:
             raise console.Stop(f"Lost the connection to {self.node.name}. The run goes on without it: "
                                "use the watch command to see it.")
@@ -368,6 +425,9 @@ class Launcher:
     # ── watch ───────────────────────────────────────────────────────────────
 
     def watch(self) -> None:
+        if not self.settings.saved:
+            self.gather("watch")
+        self.showing_run = True
         self.node.connect_or_explain()
         code, _ = self.node.run(f"{LAB_SH} watch", show=True)
         if code != 0:
@@ -377,10 +437,11 @@ class Launcher:
 
     def destroy(self) -> None:
         self.gather("destroy")
-        console.step(f"{self.node.name}, the control node")
+        console.step("The control node")
         vm = self.find_node()
         if not vm:
-            console.ok(f"vCenter has no {self.node.name}: there is nothing to delete")
+            console.ok("vCenter has no control node of this lab: there is nothing to delete")
+            self.tell_saved()
             return
         never_used = self.vcenter.mark(vm) == INSTALLING and not self.has_run_lab()
         if never_used:
@@ -484,7 +545,8 @@ def main() -> int:
         console.stopped(f"a connection failed: {error}. Run the same command to carry on.")
         return 1
     except KeyboardInterrupt:
-        print("\nStopped here. A lab run that had started on AAP01 goes on: use the watch command to see it.")
+        print("\nStopped here." + (f" The run on {launcher.node.name} goes on: use the watch command to see it."
+                                   if launcher.showing_run else ""))
         return 130
     finally:
         launcher.close()

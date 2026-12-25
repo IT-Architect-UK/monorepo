@@ -171,4 +171,4 @@ cd "$REPO_DIR/automation/ansible"
 # The ISO library check (check-sources.yml) runs later, with the template step.
 ansible-playbook -i inventory/testlab playbooks/testlab/testlab-foundation.yml
 
-step "AAP01 is ready as the lab control node"
+step "$(hostname -s) is ready as the lab control node"

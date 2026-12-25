@@ -40,12 +40,16 @@ computer itself needs to reach the internet, vCenter (443) and AAP01 (22).
 As little as it can. It uses the first settings it finds:
 
 1. This computer's own, from an earlier run.
-2. AAP01's, if AAP01 is running, or can be started. The first time, it gives you one
-   line to paste on AAP01, so that this computer may sign in there.
+2. AAP01's, if vCenter has one: started if it is off. It is found by the mark `build`
+   leaves on it, whatever its name or address. The first time, it gives you one line to
+   paste on AAP01, so that this computer may sign in there.
 3. The copy that the last `destroy` saved, from the datastore.
 
 So a second computer needs only the vCenter address. If AAP01 is running but does not
 answer this computer, it stops and says so. `destroy` never asks about the lab itself.
+If only an unmarked VM looks like a control node, by its role in the name or its install
+disc, it asks whether that is the one. With no control node and no saved copy, `build`
+asks before it starts an empty lab.
 
 For a new lab, it signs in first and then shows what vCenter has as numbered lists:
 datacenter, cluster, host, datastores, port groups (with their VLAN), ISO folder and ISO
@@ -54,9 +58,10 @@ name that vCenter no longer has brings its list back.
 
 What is left are the settings in
 [`local.yml.example`](../../../automation/ansible/inventory/testlab/group_vars/all/local.yml.example)
-that no list can answer, with the comment above each as the question. It suggests the
-ESXi host's DNS servers and this computer's network, and refuses an answer that cannot
-be right. The first is the company prefix that starts every server name (Enter keeps
+that no list can answer, with the comment above each as the question. It suggests what
+it can see: the network and gateway of VMs on the port group you picked, ten addresses
+that no VM has, the ESXi host's DNS servers and this computer's network. An answer that
+cannot be right is refused. The first is the company prefix that starts every server name (Enter keeps
 `ITA`), and the names it gives are shown straight away:
 [server-names.md](../docs/server-names.md). This page uses the short name AAP01.
 
@@ -82,8 +87,8 @@ only its admin user can read. It is never on the install disc or in a log.
 
 ## What destroy does, in order
 
-1. Finds AAP01 in vCenter by the mark `build` left on it, its name or its address, so
-   one built under an earlier name is found too. Signs in to it and proves it is that
+1. Finds AAP01 in vCenter by the mark `build` left on it, or with settings of your own by
+   its name or address too. If there is none, it says what is saved from the last one. Signs in to it and proves it is that
    VM, by comparing hardware IDs. Any doubt, and it stops.
 2. Names anything in AAP01's home folder that will **not** be saved.
 3. Asks you to type AAP01's full name, as vCenter has it.

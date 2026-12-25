@@ -30,6 +30,7 @@ sys.path.insert(0, str(REPO_DIR / "automation/ansible/playbooks/testlab/filter_p
 import lab_naming  # noqa: E402
 
 COMPANY_PREFIX = "lab_naming_prefix"
+RANGE_SIZE = lab_naming.RANGE_SIZE
 UNSET_ID = "00000000-0000-0000-0000-000000000000"
 SECRET_ID = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 # Values in the committed files that stand for "yours goes here".
@@ -102,6 +103,13 @@ def answer_fault(name: str, value: object) -> str:
         return f"{wrong} is not an IP address."
     if name == "lab_admin_cidrs" and (wrong := each(ipaddress.ip_network, value)):
         return f"{wrong} is not a network, such as 192.168.2.0/24."
+    if re.fullmatch(r"lab_(resource|servers)_network", name):
+        if each(ipaddress.IPv4Network, [value]) or ipaddress.ip_network(str(value)).prefixlen not in (8, 16, 24):
+            return "Give the whole network as a /24, /16 or /8, such as 192.168.8.0/24."
+    if re.fullmatch(r"lab_(resource|servers)_(gateway|range_start)", name) and each(ipaddress.IPv4Address, [value]):
+        return f"{value} is not an IP address."
+    if name == "lab_domain" and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,14}(\.[a-z0-9][a-z0-9-]*)+", str(value)):
+        return "Use small letters and at least two parts, the first of 15 characters at most, such as testlab.private."
     if name == "lab_rhsm_org_id" and not str(value).isdecimal():
         return "The organisation ID is a number."
     if name == "lab_seed_root" and not str(value).startswith("/"):
@@ -215,7 +223,8 @@ class Settings:
             return False
         # In a used file, a setting it lacks keeps its default. Not the prefix:
         # it names every server, so it is worth a question.
-        if self.saved and name not in self.local and name != COMPANY_PREFIX and self.usable(question, value) and listed:
+        if self.saved and name not in self.local and name != COMPANY_PREFIX and self.usable(question, value) and listed \
+                and not self.fault(name, value):
             self.set(name, value, question.comment)
             return False
         if offer and offer.none_fits and not offer.values:
@@ -225,7 +234,8 @@ class Settings:
             return self.pick_one(question, offer, value, missing=known)
         if offer and offer.suggested is not None and not known:
             value = offer.suggested
-        self.set(name, self.ask_one(question, value if self.usable(question, value) else None), question.comment)
+        default = value if self.usable(question, value) and not self.fault(name, value) else None
+        self.set(name, self.ask_one(question, default, offer.fault if offer else lambda _: ""), question.comment)
         return True
 
     def pick_one(self, question: Question, offer: object, value: object, missing: bool) -> bool:
@@ -245,7 +255,7 @@ class Settings:
         self.set(question.name, offer.values[picked] if picked < len(offer.values) else value, question.comment)
         return True
 
-    def ask_one(self, question: Question, default: object) -> object:
+    def ask_one(self, question: Question, default: object, also: Callable = lambda _: "") -> object:
         """Ask until the answer is usable. Enter takes the default, if there is one."""
         print()
         console.note(question.comment)
@@ -259,10 +269,30 @@ class Settings:
                 console.note("That one needs a value of your own.")
             elif question.name == COMPANY_PREFIX and (fault := self.prefix_fault(str(value))):
                 console.note(fault)
-            elif answer and (fault := answer_fault(question.name, value)):
+            elif fault := self.fault(question.name, value) or also(value):
                 console.note(fault)
             else:
                 return value
+
+    def fault(self, name: str, value: object) -> str:
+        """What is wrong with an answer, or "", on its own or next to the answers before it."""
+        if fault := answer_fault(name, value):
+            return fault
+        kind = re.fullmatch(r"lab_(resource|servers)_(network|gateway|range_start)", name)
+        if not kind:
+            return ""
+        if kind[2] == "network":
+            other = ipaddress.ip_network(str(self.get("lab_resource_network")), strict=False)
+            overlaps = kind[1] == "servers" and other.overlaps(ipaddress.ip_network(str(value)))
+            return f"It overlaps the shared servers' network, {other}." if overlaps else ""
+        network = ipaddress.ip_network(str(self.get(f"lab_{kind[1]}_network")), strict=False)
+        first = ipaddress.ip_address(str(value))
+        last = first + (RANGE_SIZE - 1 if kind[2] == "range_start" else 0)
+        if first <= network.network_address or last >= network.broadcast_address:
+            return f"{first} to {last} is not inside {network}." if last > first else f"{first} is not in {network}."
+        if last > first and first <= ipaddress.ip_address(str(self.get(f"lab_{kind[1]}_gateway"))) <= last:
+            return f"The gateway is one of the {RANGE_SIZE} addresses from {first}."
+        return ""
 
     def prefix_fault(self, prefix: str) -> str:
         """What is wrong with a company prefix, or "". Shows the names it gives if nothing is."""
@@ -278,12 +308,13 @@ class Settings:
     # ── The control node ────────────────────────────────────────────────────
 
     def servers(self, **changes: object) -> list[dict]:
-        """The rows of resource-servers.csv, each with its hostname. changes tries out other settings."""
+        """The rows of resource-servers.csv, each with its hostname and address. changes tries out other settings."""
         naming = {name: self.get(name) for name in {**self.defaults, **self.local}
                   if name.startswith(lab_naming.PREFIX) and name != "lab_naming_keys"}
         with SERVERS_CSV.open(encoding="utf-8", newline="") as rows:
             try:
-                return lab_naming.server_names(list(csv.DictReader(rows)), naming | changes)
+                return lab_naming.server_names(list(csv.DictReader(rows)), naming | changes,
+                                               self.get("lab_resource_range_start"))
             except lab_naming.NamingError as error:
                 raise console.Stop(str(error)) from None
 

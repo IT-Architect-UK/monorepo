@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import io
+import ipaddress
 import re
 import ssl
 import time
@@ -23,6 +24,8 @@ from settings import Settings
 # from INSTALLING to READY once the bootstrap has finished.
 MARK = "testlab.control-node"
 INSTALLING, READY = "installing", "ready"
+# Next to it, the address the VM was given, for a computer that has no settings.
+ADDRESS = "testlab.control-node.address"
 
 
 class Unreachable(console.Stop):
@@ -130,6 +133,27 @@ class VCenter:
                 found[network.name] = vlans.get(network.name)
         return found
 
+    def network_of(self, port_group: str) -> tuple[object, str | None] | None:
+        """The IPv4 network and gateway of a port group, as VMware Tools in a VM on it reports them."""
+        for vm in self.all_here(vim.VirtualMachine):
+            for card in vm.guest.net or []:
+                if card.network != port_group or not card.ipConfig:
+                    continue
+                for item in card.ipConfig.ipAddress:
+                    network = ipaddress.ip_interface(f"{item.ipAddress}/{item.prefixLength}").network
+                    if network.version != 4 or network.is_link_local:
+                        continue
+                    routes = [route for stack in vm.guest.ipStack or [] if stack.ipRouteConfig
+                              for route in stack.ipRouteConfig.ipRoute]
+                    gateway = next((route.gateway.ipAddress for route in routes
+                                    if route.prefixLength == 0 and "." in (route.gateway.ipAddress or "")), None)
+                    return network, gateway
+        return None
+
+    def addresses_in_use(self) -> dict[str, str]:
+        """Every address a VM has, as far as VMware Tools reports them, and the VM's name."""
+        return {address: vm.name for vm in self.all_here(vim.VirtualMachine) for address in self.addresses(vm) if address}
+
     def dns_servers(self) -> list[str]:
         for host in self.all_here(vim.HostSystem):
             if host.config and host.config.network and host.config.network.dnsConfig:
@@ -169,22 +193,41 @@ class VCenter:
         return found
 
     def control_node(self) -> object | None:
-        """The VM that is AAP01, wherever it is in the datacenter and whatever it is called.
+        """The VM that is the control node, wherever it is in the datacenter and whatever it is called.
 
-        It is known by this launcher's mark, its name or its address. The mark
-        and the address still find it after the naming settings have changed.
+        It is known by this launcher's mark. Only with settings of your own do
+        its name and address count too: without them, those would be a guess.
         The caller proves that it is the right machine before it relies on it.
         """
+        vms = [vm for vm in self.all_here(vim.VirtualMachine) if vm.config]
+        found = [vm for vm in vms if self.mark(vm)]
+        if not self.settings.saved:
+            if len(found) > 1:
+                raise console.Stop(f"More than one VM in vCenter has the setting {MARK}: "
+                                   f"{', '.join(sorted(vm.name for vm in found))}. Only the lab's control node may.")
+            return found[0] if found else None
         node = self.settings.node()
-        found = [vm for vm in self.all_here(vim.VirtualMachine)
-                 if vm.config and (self.mark(vm) or vm.name.lower() == node["hostname"].lower()
-                                   or node["ip_address"] in self.addresses(vm))]
+        found = [vm for vm in vms if vm in found or vm.name.lower() == node["hostname"].lower()
+                 or node["ip_address"] in self.addresses(vm)]
         if len(found) > 1:
             raise console.Stop(
                 f"More than one VM in vCenter could be the control node: {', '.join(sorted(vm.name for vm in found))}. "
                 f"Only one may have the name {node['hostname']}, the address {node['ip_address']} or the "
                 f"setting {MARK}. Nothing was changed.")
         return found[0] if found else None
+
+    def lookalikes(self) -> list:
+        """VMs without the mark that may still be a control node: made by hand, or by an earlier tool.
+
+        Named after the role in any naming standard, or with a kickstart disc
+        in the drive. Switched off or not, so the person can say which it is.
+        """
+        role = re.escape(str(self.settings.get("lab_naming_role_aap")))
+        discs = vim.vm.device.VirtualCdrom.IsoBackingInfo
+        return sorted((vm for vm in self.all_here(vim.VirtualMachine) if vm.config and not self.mark(vm) and (
+            re.search(rf"{role}[-_]?\d+$", vm.name, re.IGNORECASE)
+            or any(isinstance(device.backing, discs) and (device.backing.fileName or "").endswith("aap01-oemdrv.iso")
+                   for device in vm.config.hardware.device))), key=lambda vm: vm.name.lower())
 
     @staticmethod
     def addresses(vm: object) -> set[str]:
@@ -194,7 +237,18 @@ class VCenter:
 
     @staticmethod
     def mark(vm: object) -> str:
-        return next((str(o.value) for o in vm.config.extraConfig if o.key == MARK), "")
+        return VCenter.note(vm, MARK)
+
+    @staticmethod
+    def note(vm: object, key: str) -> str:
+        return next((str(o.value) for o in vm.config.extraConfig if o.key == key), "")
+
+    def address(self, vm: object) -> str:
+        """The control node's address: as noted when it was made, or as VMware Tools reports it."""
+        # Containers inside the VM have networks of their own, which vCenter has no name for.
+        reported = [address for card in vm.guest.net or [] if card.network for address in card.ipAddress or []]
+        reported.append(vm.guest.ipAddress or "")
+        return self.note(vm, ADDRESS) or next((a for a in reported if "." in a and not a.startswith("169.254.")), "")
 
     @staticmethod
     def is_machine(vm: object, hardware_id: str) -> bool:
@@ -278,7 +332,8 @@ class VCenter:
             guestId=get("lab_rhel_guest_id"), firmware="efi",
             numCPUs=int(get("lab_control_node_cpu")), memoryMB=int(get("lab_control_node_memory_mb")),
             files=vim.vm.FileInfo(vmPathName=f"[{datastore}]"), deviceChange=devices,
-            extraConfig=[vim.option.OptionValue(key=MARK, value=INSTALLING)])
+            extraConfig=[vim.option.OptionValue(key=MARK, value=INSTALLING),
+                         vim.option.OptionValue(key=ADDRESS, value=self.settings.node()["ip_address"])])
         vm = self._wait(self.datacenter.vmFolder.CreateVM_Task(spec, host.parent.resourcePool, host))
         # Disk first: it is empty on the first boot, so the RHEL DVD starts instead.
         disks = [d.key for d in vm.config.hardware.device if isinstance(d, vim.vm.device.VirtualDisk)]

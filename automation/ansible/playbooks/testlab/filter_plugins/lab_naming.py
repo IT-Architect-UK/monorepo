@@ -1,17 +1,21 @@
-"""Server names for the test lab, worked out from a naming standard.
+"""Server names and addresses for the test lab, worked out from its settings.
 
 resource-servers.csv says what each server is; the lab_naming_* settings in
-group_vars say how a name is put together. This file joins the two, for the
+group_vars say how a name is put together, and lab_resource_range_start where
+the addresses begin. This file joins them, for the
 playbooks (as the lab_server_names filter) and for the launcher, which imports
 it directly. That is why it uses nothing but the standard library.
 """
 
+import ipaddress
 import re
 import string
 
 # A Windows computer name can be no longer. Every server keeps to it, so a
 # server can change operating system without a second standard.
 LONGEST_NAME = 15
+# Addresses the lab uses on each network, counted from lab_*_range_start.
+RANGE_SIZE = 10
 PREFIX = "lab_naming_"
 PARTS = {"prefix", "type", "environment", "role", "number"}
 # What the os column has to contain for each type of server.
@@ -90,8 +94,25 @@ def faults(name):
     return found
 
 
-def server_names(rows, settings):
-    """The server list with a hostname added to each row.
+def address(first, place):
+    """The address at a place in a range: place 1 is the first."""
+    return str(ipaddress.ip_address(str(first)) + int(place) - 1)
+
+
+def address_of(row, first):
+    """One server's address. The row has its place in the lab's range, or an exact address."""
+    value = str(row.get("address", "")).strip()
+    places = [address(first, place) for place in range(1, RANGE_SIZE + 1)]
+    if value in places:
+        return value
+    if re.fullmatch(r"[0-9]+", value) and 1 <= int(value) <= RANGE_SIZE:
+        return places[int(value) - 1]
+    raise NamingError(f'address "{value}" is neither a place from 1 to {RANGE_SIZE} '
+                      f"nor an address from {places[0]} to {places[-1]}")
+
+
+def server_names(rows, settings, first_address):
+    """The server list with a hostname and an ip_address added to each row.
 
     Checks every row before it gives up, so that one run shows all the faults.
     """
@@ -99,23 +120,23 @@ def server_names(rows, settings):
     for line, row in enumerate(rows, start=2):  # line 1 of the file is the header
         where = f"line {line} ({row.get('role') or 'no role'})"
         try:
-            name = name_of(row, settings)
+            name, ip_address = name_of(row, settings), address_of(row, first_address)
         except NamingError as error:
             problems.append(f"{where}: {error}")
             continue
         problems += [f"{where}: the name {name} {fault}" for fault in faults(name)]
-        for value in filter(None, (name.lower(), row.get("ip_address"))):
+        for value in (name.lower(), ip_address):
             if value in taken:
                 problems.append(f"{where}: {value} is already used on {taken[value]}")
             taken.setdefault(value, where)
-        named.append({**row, "hostname": name})
+        named.append({**row, "hostname": name, "ip_address": ip_address})
     if problems:
         raise NamingError("The server names cannot be used. In the server list: " + "; ".join(problems) + ".")
     return named
 
 
 class FilterModule:
-    """Makes the function available to playbooks."""
+    """Makes the functions available to playbooks."""
 
     def filters(self):
-        return {"lab_server_names": server_names}
+        return {"lab_server_names": server_names, "lab_address": address}

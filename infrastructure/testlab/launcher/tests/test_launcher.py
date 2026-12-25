@@ -1,6 +1,7 @@
 """Tests for the launcher that need no vCenter, Bitwarden or AAP01."""
 
 import io
+import ipaddress
 import sys
 import types
 import uuid
@@ -9,6 +10,7 @@ from pathlib import Path
 import pycdlib
 import pytest
 import yaml
+from pyVmomi import vim
 
 LAUNCHER = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(LAUNCHER))
@@ -169,7 +171,7 @@ def stand_in(tmp_path, monkeypatch, mark, answer="aap01.testlab.private", save=l
     """A launcher whose vCenter and AAP01 only write down what is asked of them."""
     launcher, done = testlab.Launcher(tmp_path), []
     launcher.vcenter = types.SimpleNamespace(
-        control_node=lambda: types.SimpleNamespace(
+        address=lambda _: "192.0.2.10", control_node=lambda: types.SimpleNamespace(
             name="AAP01", runtime=types.SimpleNamespace(powerState="poweredOn")), mark=lambda vm: mark, power_on=lambda vm: None,
         delete_control_node=lambda vm: done.append("delete"), close=lambda: None)
     monkeypatch.setattr(console, "ask", lambda _: answer)
@@ -301,7 +303,8 @@ def test_an_aap01_out_of_reach_is_said_not_asked_around(tmp_path, monkeypatch, c
     launcher = testlab.Launcher(tmp_path)
     vm = types.SimpleNamespace(name="AAP01", runtime=types.SimpleNamespace(powerState=power))
     launcher.vcenter = types.SimpleNamespace(
-        control_node=lambda: vm, mark=lambda _: "ready", power_on=lambda _: None, close=lambda: None)
+        control_node=lambda: vm, mark=lambda _: "ready", power_on=lambda _: None, address=lambda _: "192.0.2.10",
+        close=lambda: None)
     monkeypatch.setattr(node.Node, "answers", lambda _: False)
     answers(monkeypatch)
     with pytest.raises(console.Stop, match=message):
@@ -315,3 +318,86 @@ def test_an_unfinished_aap01_that_refuses_this_computer_is_not_taken_for_unused(
     monkeypatch.setattr(node.Node, "connect_or_explain", lambda _: None)
     monkeypatch.setattr(node.Node, "run", lambda *_: (0, ""))
     assert testlab.Launcher(tmp_path).has_run_lab()
+
+
+def suggestions(settings, vms=(), seen=None):
+    """Choices for a vCenter whose VMs have these addresses."""
+    return Choices(types.SimpleNamespace(addresses_in_use=lambda: dict(vms), network_of=lambda _: seen), settings)
+
+
+def test_addresses_follow_the_network_that_was_given(tmp_path):
+    fresh = Settings(tmp_path)
+    fresh.set("lab_resource_network", "10.20.30.0/24")
+    offers = suggestions(fresh)
+    assert offers("lab_resource_gateway").suggested == "10.20.30.1"
+    fresh.set("lab_resource_gateway", "10.20.30.1")
+    assert offers("lab_resource_range_start").suggested == "10.20.30.190"
+    fresh.set("lab_resource_range_start", "10.20.30.50")
+    assert [server["ip_address"] for server in fresh.servers()][:3] == ["10.20.30.50", "10.20.30.51", "10.20.30.52"]
+
+
+def test_addresses_in_use_are_neither_suggested_nor_taken(tmp_path):
+    fresh = Settings(tmp_path)
+    offer = suggestions(fresh, {"192.168.8.195": "printer", "192.168.8.241": "nas"})("lab_resource_range_start")
+    assert offer.suggested == "192.168.8.230"
+    assert "192.168.8.195 (printer)" in offer.fault("192.168.8.190")
+
+
+def test_the_network_comes_from_vms_already_on_the_port_group(settings):
+    seen = (ipaddress.ip_network("10.1.0.0/24"), "10.1.0.254")
+    settings.set("lab_servers_network", "10.1.0.0/24")
+    offers = suggestions(settings, seen=seen)
+    assert offers("lab_servers_network").suggested == "10.1.0.0/24"
+    assert offers("lab_servers_gateway").suggested == "10.1.0.254"
+
+
+@pytest.mark.parametrize("name, wrong", [
+    ("lab_resource_network", "192.168.8.0/25"), ("lab_resource_network", "192.168.8.1/24"),
+    ("lab_servers_network", "192.168.8.0/24"), ("lab_resource_gateway", "192.168.7.1"),
+    ("lab_resource_range_start", "192.168.8.246"), ("lab_resource_range_start", "192.168.8.1"),
+    ("lab_domain", "testlab"), ("lab_domain", "averylonglabname1.private")])
+def test_a_network_that_cannot_work_is_refused(tmp_path, name, wrong):
+    fresh = Settings(tmp_path)
+    assert fresh.fault(name, wrong)
+    assert not fresh.fault(name, fresh.get(name))
+
+
+def test_without_settings_only_the_mark_counts(tmp_path):
+    vcenter = VCenter.__new__(VCenter)
+    vcenter.settings, vcenter.datacenter = Settings(tmp_path), None
+    lookalike, marked = machine("ITALXNAAP01", address="192.168.8.192"), machine("whatever", mark="ready")
+    vcenter.all = lambda *_: [lookalike]
+    assert vcenter.control_node() is None
+    vcenter.all = lambda *_: [lookalike, marked]
+    assert vcenter.control_node() is marked
+
+
+def test_without_settings_no_name_or_address_is_assumed(tmp_path):
+    launcher = testlab.Launcher(tmp_path)
+    assert (launcher.node.name, launcher.node.address) == ("the control node", "")
+    assert not launcher.node.answers()
+    with pytest.raises(node.NoAnswer):
+        launcher.node.connect()
+
+
+def test_an_unmarked_control_node_is_asked_about_even_if_switched_off(tmp_path, monkeypatch):
+    launcher = testlab.Launcher(tmp_path)
+    old = types.SimpleNamespace(name="AAP01", runtime=types.SimpleNamespace(powerState="poweredOff"))
+    launcher.vcenter = types.SimpleNamespace(
+        control_node=lambda: None, lookalikes=lambda: [old], address=lambda _: "", close=lambda: None)
+    answers(monkeypatch, "1")
+    assert launcher.find_node() is old
+    assert launcher.find_node() is old  # not asked twice
+    assert launcher.node.name == "AAP01"
+
+
+def test_a_control_node_is_recognised_by_role_or_install_disc(settings):
+    def vm(name, disc=""):
+        made = machine(name)
+        backing = vim.vm.device.VirtualCdrom.IsoBackingInfo(fileName=disc)
+        made.config.hardware = types.SimpleNamespace(device=[types.SimpleNamespace(backing=backing)])
+        return made
+    vcenter = VCenter.__new__(VCenter)
+    vcenter.settings, vcenter.datacenter = settings, None
+    vcenter.all = lambda *_: [vm("aap01"), vm("ACMELXPAAP02"), vm("AAPL-WEB"), vm("control", "[ds] x/aap01-oemdrv.iso")]
+    assert [found.name for found in vcenter.lookalikes()] == ["aap01", "ACMELXPAAP02", "control"]

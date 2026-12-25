@@ -62,10 +62,10 @@ def own_key(home: Path) -> tuple[Path, str]:
 class Node:
     def __init__(self, settings: Settings, home: Path):
         self.settings = settings
-        self.address = settings.node()["ip_address"]
-        # What the VM is called, once it is found. One built before the naming
+        # What vCenter says of the VM, once it is found. A computer without
+        # settings has nothing else to go by, and a VM built before the naming
         # settings changed keeps its old name.
-        self.vm_name = ""
+        self.vm_name = self.vm_address = ""
         self.user = str(settings.get("lab_rhel_admin_user"))
         self.home = home
         self.key_file, self.public_key = own_key(home)
@@ -75,11 +75,18 @@ class Node:
     @property
     def name(self) -> str:
         # Looked up each time: the answer to the prefix question changes it.
-        return self.vm_name or self.settings.node()["hostname"]
+        return self.vm_name or (self.settings.node()["hostname"] if self.settings.saved else "the control node")
+
+    @property
+    def address(self) -> str:
+        """Empty if it is not known: a computer without settings never guesses one."""
+        return self.vm_address or (self.settings.node()["ip_address"] if self.settings.saved else "")
 
     # ── Connecting ──────────────────────────────────────────────────────────
 
     def answers(self) -> bool:
+        if not self.address:
+            return False
         try:
             socket.create_connection((self.address, 22), timeout=5).close()
             return True
@@ -88,6 +95,8 @@ class Node:
 
     def connect(self) -> None:
         self.close()
+        if not self.address:
+            raise NoAnswer
         client = paramiko.SSHClient()
         self.known_hosts.touch(mode=0o600)
         client.load_host_keys(str(self.known_hosts))
@@ -242,6 +251,11 @@ def saved_date(archive: str) -> str:
     """
     found = re.fullmatch(r".+-(\d{8}-\d{6})\.tar\.gz", archive)
     return found.group(1) if found else ""
+
+
+def repositories_saved(archive: bytes) -> int:
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        return repositories_in(tar.getnames())
 
 
 def settings_in(archive: bytes) -> str:

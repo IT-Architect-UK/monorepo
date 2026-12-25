@@ -3,12 +3,13 @@
 import ipaddress
 import re
 import socket
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from pyVmomi import vim, vmodl
 
 import console
-from settings import Settings
+from settings import RANGE_SIZE, Settings
 from vcenter import VCenter
 
 GB = 1024 ** 3
@@ -24,6 +25,7 @@ class Offer:
     suggested: object = None
     take_only: bool = True  # a single value is taken without asking
     none_fits: str = ""  # an extra last choice, which keeps the setting as it is
+    fault: Callable[[object], str] = lambda _: ""  # what vCenter knows to be wrong with an answer
 
 
 class Choices:
@@ -42,6 +44,12 @@ class Choices:
             "lab_iso_datastore": self.datastores,
             "lab_resource_portgroup": lambda: self.networks("lab_resource_vlan_id"),
             "lab_servers_portgroup": lambda: self.networks("lab_servers_vlan_id"),
+            "lab_resource_network": lambda: self.network("resource"),
+            "lab_servers_network": lambda: self.network("servers"),
+            "lab_resource_gateway": lambda: self.gateway("resource"),
+            "lab_servers_gateway": lambda: self.gateway("servers"),
+            "lab_resource_range_start": lambda: self.first_address("resource"),
+            "lab_servers_range_start": lambda: self.first_address("servers"),
             "lab_iso_folder": self.iso_folders,
             "lab_iso_rhel_9": lambda: self.isos(r"rhel-9.*dvd"),
             "lab_iso_windows_server_2025": lambda: self.isos(r"win.*2025"),
@@ -82,6 +90,33 @@ class Choices:
         names = tuple(sorted(vlans, key=str.lower))
         return Offer(names, tuple(name if vlans[name] is None else f"{name}  (VLAN {vlans[name]})" for name in names),
                      suggested=matching[0] if len(matching) == 1 else None)
+
+    def network(self, kind: str) -> Offer:
+        """The network that VMs already on the port group are in, if there are any."""
+        seen = self.vcenter.network_of(str(self.settings.get(f"lab_{kind}_portgroup")))
+        return Offer(suggested=str(seen[0]) if seen else None)
+
+    def gateway(self, kind: str) -> Offer:
+        """The gateway those VMs use, or else the first address of the network."""
+        network = ipaddress.ip_network(str(self.settings.get(f"lab_{kind}_network")), strict=False)
+        seen = self.vcenter.network_of(str(self.settings.get(f"lab_{kind}_portgroup")))
+        known = seen and seen[1] and ipaddress.ip_address(seen[1]) in network
+        return Offer(suggested=seen[1] if known else str(network[1]))
+
+    def first_address(self, kind: str) -> Offer:
+        """The usual start if no VM has an address there, or else the highest free one."""
+        network = ipaddress.ip_network(str(self.settings.get(f"lab_{kind}_network")), strict=False)
+        in_use = self.vcenter.addresses_in_use()
+
+        def taken(start: object) -> str:
+            first = ipaddress.ip_address(str(start))
+            clashes = [f"{first + n} ({in_use[str(first + n)]})" for n in range(RANGE_SIZE) if str(first + n) in in_use]
+            return f"In use in vCenter: {', '.join(clashes)}." if clashes else ""
+
+        name = f"lab_{kind}_range_start"
+        usual = [network[place] for place in (190, *range(240, 0, -10))]
+        free = (str(start) for start in usual if not taken(start) and not self.settings.fault(name, str(start)))
+        return Offer(suggested=next(free, None), fault=taken)
 
     def iso_folders(self) -> Offer | None:
         """Every folder with ISO files on the ISO datastore, leaving out the lab's own install discs."""

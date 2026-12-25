@@ -1,7 +1,7 @@
-# Identity: the testlab.private forest
+# Identity: the lab's Active Directory forest
 
 The identity phase builds the lab's own Active Directory forest,
-**testlab.private**, with two domain controllers, and fills it with the OUs,
+**testlab.private** (`lab_domain`), with two domain controllers, and fills it with the OUs,
 groups and service accounts the rest of the lab uses. It never touches any
 other domain.
 
@@ -15,7 +15,7 @@ VMs that already exist are never rebuilt.
 
 ## What you get
 
-| Server | Address | Role |
+| Server | Default address | Role |
 |--------|---------|------|
 | DC01 | 192.168.8.190 | First DC: creates the forest, PDC emulator, DNS |
 | DC02 | 192.168.8.191 | Second DC and DNS, promoted into the forest |
@@ -89,7 +89,7 @@ first run and keeps it in your `local.yml`, out of the repository.
 ## Resolving lab names from outside the lab
 
 To reach lab servers by name from the rest of your network, forward the lab
-domain to the DCs on your own DNS resolver. On OPNsense: **Services >
+domain to the DCs on your own DNS resolver. With the default settings, on OPNsense: **Services >
 Unbound DNS > Query Forwarding**, domain `testlab.private`, servers
 192.168.8.190 and 192.168.8.191. (Reverse lookups need the same for
 `8.168.192.in-addr.arpa` and `9.168.192.in-addr.arpa`.)

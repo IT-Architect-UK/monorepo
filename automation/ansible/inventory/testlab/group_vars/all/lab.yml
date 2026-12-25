@@ -36,12 +36,13 @@ lab_name: testlab
 # The lab's own Active Directory forest (never your home domain).
 lab_domain: testlab.private
 
-# NetBIOS name of the lab domain.
-lab_netbios: TESTLAB
+# NetBIOS name of the lab domain: its first part, in capitals.
+lab_netbios: "{{ lab_domain.split('.')[0] | upper }}"
 
 # ── Resource VLAN: shared services ────────────────────────────────────────────
 # Domain controllers, AAP, GitLab, the runner, WSUS and the binary repository.
-# Their roles and addresses are in infrastructure/testlab/data/resource-servers.csv.
+# Their roles, and their places in the address range below, are in
+# infrastructure/testlab/data/resource-servers.csv.
 
 # VLAN ID.
 lab_resource_vlan_id: 8
@@ -49,11 +50,11 @@ lab_resource_vlan_id: 8
 # vSphere port group for this VLAN (set your real name in local.yml).
 lab_resource_portgroup: VLAN8
 
-# Subnet, in CIDR form.
+# Network, in CIDR form: a /24, /16 or /8, for the reverse DNS zones.
 lab_resource_network: 192.168.8.0/24
 
 # Prefix length of the subnet.
-lab_resource_prefix: 24
+lab_resource_prefix: "{{ lab_resource_network.split('/')[1] | int }}"
 
 # Default gateway (the lab router).
 lab_resource_gateway: 192.168.8.1
@@ -61,8 +62,8 @@ lab_resource_gateway: 192.168.8.1
 # First address the lab may use on this VLAN.
 lab_resource_range_start: 192.168.8.190
 
-# Last address the lab may use on this VLAN.
-lab_resource_range_end: 192.168.8.199
+# Last address: the lab uses ten on each VLAN.
+lab_resource_range_end: "{{ lab_resource_range_start | lab_address(10) }}"
 
 # ── Servers VLAN: everything deployed from a template ─────────────────────────
 
@@ -72,11 +73,11 @@ lab_servers_vlan_id: 9
 # vSphere port group for this VLAN (set your real name in local.yml).
 lab_servers_portgroup: VLAN9
 
-# Subnet, in CIDR form.
+# Network, in CIDR form: a /24, /16 or /8, for the reverse DNS zones.
 lab_servers_network: 192.168.9.0/24
 
 # Prefix length of the subnet.
-lab_servers_prefix: 24
+lab_servers_prefix: "{{ lab_servers_network.split('/')[1] | int }}"
 
 # Default gateway (the lab router).
 lab_servers_gateway: 192.168.9.1
@@ -84,8 +85,8 @@ lab_servers_gateway: 192.168.9.1
 # First address the lab may use on this VLAN.
 lab_servers_range_start: 192.168.9.190
 
-# Last address the lab may use on this VLAN.
-lab_servers_range_end: 192.168.9.199
+# Last address: the lab uses ten on each VLAN.
+lab_servers_range_end: "{{ lab_servers_range_start | lab_address(10) }}"
 
 # ── Lab data ──────────────────────────────────────────────────────────────────
 # CSV files live outside the inventory folder, because Ansible would try to
@@ -94,7 +95,7 @@ lab_servers_range_end: 192.168.9.199
 # Folder that holds the lab's CSV files (infrastructure/testlab/data).
 lab_data_dir: "{{ (inventory_dir ~ '/../../../../infrastructure/testlab/data') | realpath }}"
 
-# CSV listing the shared resource servers: role, number, address and OS.
+# CSV listing the shared resource servers: role, number, place in the range and OS.
 lab_resource_servers_csv: "{{ lab_data_dir }}/resource-servers.csv"
 
 # ── Server names ──────────────────────────────────────────────────────────────
@@ -164,11 +165,11 @@ lab_naming: "{{ dict(lab_naming_keys | zip(query('ansible.builtin.vars', *lab_na
 # Their names.
 lab_naming_keys: "{{ query('ansible.builtin.varnames', '^lab_naming_(?!keys$)') }}"
 
-# The shared servers: every row of the CSV, with its hostname worked out.
+# The shared servers: every row of the CSV, with its hostname and ip_address worked out.
 # Playbooks and roles read this, never the CSV.
 lab_resource_servers: >-
   {{ lookup('ansible.builtin.file', lab_resource_servers_csv) | community.general.from_csv
-     | lab_server_names(lab_naming) }}
+     | lab_server_names(lab_naming, lab_resource_range_start) }}
 
 # ── DNS outside the lab ───────────────────────────────────────────────────────
 
@@ -578,7 +579,7 @@ lab_template_desktop_image_name: Windows Server 2025 Standard Evaluation (Deskto
 lab_template_build_portgroup: "{{ lab_servers_portgroup }}"
 
 # Fixed address for template builds (the lab has no DHCP).
-lab_template_build_ip: 192.168.9.199
+lab_template_build_ip: "{{ lab_servers_range_end }}"
 
 # Name prefix of build VMs.
 lab_template_build_vm_prefix: build-win2025

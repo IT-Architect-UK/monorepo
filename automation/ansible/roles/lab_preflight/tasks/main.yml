@@ -28,6 +28,14 @@
         fail_msg: "{{ lab_resource_servers_csv }} lists no servers."
         quiet: true
 
+    - name: Check that no server has the gateway's address
+      ansible.builtin.assert:
+        that: lab_resource_gateway not in lab_resource_servers | map(attribute='ip_address')
+        fail_msg: >-
+          The gateway, {{ lab_resource_gateway }}, is one of the ten addresses from
+          lab_resource_range_start. Choose another start in local.yml.
+        quiet: true
+
     - name: Look for a vault.yml (the alternative to Bitwarden)
       ansible.builtin.stat:
         path: "{{ inventory_dir }}/group_vars/all/vault.yml"

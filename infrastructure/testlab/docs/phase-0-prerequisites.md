@@ -10,7 +10,9 @@ Tick each item off in order. `testlab.ps1 check` or `testlab.sh check`
 
 ### 1.1 Port groups
 
-The lab uses two VLANs (the `lab_resource_*` and `lab_servers_*` settings in `lab.yml`):
+The lab uses two VLANs (the `lab_resource_*` and `lab_servers_*` settings). These are
+the defaults; the launcher asks for your own networks, each a /24, /16 or /8, and ten
+free addresses in a row on each:
 
 | Purpose | VLAN | Subnet | Lab range |
 |---------|------|--------|-----------|

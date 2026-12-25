@@ -27,7 +27,7 @@ The planning and comparison logic is Python, in
 | `lab_firewall_state` | `present` | `absent` deletes every `LAB_` object |
 | `lab_firewall_prefix` | `LAB_` | The fence: only objects with this prefix are managed |
 | `lab_firewall_policy_file` | `infrastructure/testlab/data/firewall-policy.yml` | Services, server roles and rule groups |
-| `lab_firewall_server_csvs` | the resource servers CSV | CSVs whose `os` and `role` columns set group membership |
+| `lab_firewall_servers` | `lab_resource_servers` | Servers whose `os` and `role` set group membership |
 | `lab_firewall_sequence_start` | `1000` | First rule sequence number |
 | `lab_firewall_backup` | `true` | Save `config.xml` before changing anything |
 

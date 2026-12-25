@@ -12,10 +12,9 @@ lab_firewall_prefix: LAB_
 # The policy: service groups, rule groups and their rules.
 lab_firewall_policy_file: "{{ lab_data_dir }}/firewall-policy.yml"
 
-# Server CSVs whose os and role columns decide group membership. The server
-# build step adds its own CSV here.
-lab_firewall_server_csvs:
-  - "{{ lab_resource_servers_csv }}"
+# Servers, each with an ip_address and the os and role that decide its groups.
+# The server build step adds its own here.
+lab_firewall_servers: "{{ lab_resource_servers }}"
 
 # First rule sequence number. Lab rules are numbered upwards from here.
 lab_firewall_sequence_start: 1000
