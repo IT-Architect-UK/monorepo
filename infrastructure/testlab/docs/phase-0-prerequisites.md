@@ -3,6 +3,10 @@
 One-time setup before the first `testlab-create.yml`. Everything here lives
 outside the lab, so a destroy and rebuild never repeats it.
 
+What the lab needs, what it does not support and what has been tested are in the
+[README](../README.md#what-you-need-and-what-this-does-not-support). Read that first. This
+page is how to set each part up.
+
 Tick each item off in order. `testlab.ps1 check` or `testlab.sh check`
 ([launcher](../launcher/README.md)) then looks for what is still missing.
 
@@ -11,8 +15,7 @@ Tick each item off in order. `testlab.ps1 check` or `testlab.sh check`
 ### 1.1 Port groups
 
 The lab uses two VLANs (the `lab_resource_*` and `lab_servers_*` settings). These are
-the defaults; the launcher asks for your own networks, each a /24, /16 or /8, and ten
-free addresses in a row on each:
+the defaults; the launcher asks for your own:
 
 | Purpose | VLAN | Subnet | Lab range |
 |---------|------|--------|-----------|
@@ -62,6 +65,9 @@ not change, so nothing else needs editing.
 - [ ] The seed folder and its read-only SFTP account exist on the NAS
       ([source-files.md](source-files.md#2-the-seed-store)). It can stay empty
       until the binary repository step.
+
+- [ ] The OPNsense API user exists, and its key and secret are in Bitwarden
+      ([network.md](network.md#one-time-setup-the-api-user)).
 
 ## 3. Ansible control node
 

@@ -257,6 +257,10 @@ lab_vcenter_cluster: Cluster
 # Datastore for lab VMs, templates and generated build media.
 lab_vcenter_datastore: datastore1
 
+# Free space that datastore must have before a new lab is started, in GB: what the
+# repositories phase asks for, once the control node and the DCs are on it.
+lab_min_free_gb: 500
+
 # ── vCenter fence ─────────────────────────────────────────────────────────────
 # Everything the lab creates lives under one VM folder and carries one tag.
 # testlab-destroy.yml deletes ONLY objects that match both.

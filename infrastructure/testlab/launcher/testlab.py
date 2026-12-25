@@ -37,6 +37,7 @@ from pyVmomi import vim, vmodl
 
 import console
 import disc
+import firewall
 from bitwarden import Bitwarden, fill_secret_ids, names_seen, sign_in
 from choices import Choices, accounts
 from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node, NotAllowed, repositories_saved, saved_date, settings_in
@@ -45,6 +46,15 @@ from vcenter import INSTALLING, READY, Unreachable, VCenter
 
 SMALLEST_ISO = 1024 ** 3  # a smaller "DVD" is an upload that has not finished
 INSTALL_MINUTES = 60
+TESTED_VSPHERE = "8."  # the start of its version number
+# The section of the README with the same heading has the whole of it.
+LIMITS = """This builds one kind of lab, and has been proved in one place. It needs:
+  - vCenter and ESXi 8, with a port group on each of two VLANs
+  - OPNsense 26 as the router of both. No other firewall works
+  - an ISO of RHEL 9 and one of Windows Server 2025, and a Red Hat subscription
+  - Bitwarden Secrets Manager for the passwords, and a NAS or other file server
+  - about {memory} GB of memory, {cpu} virtual CPUs and {disk} GB of disk
+Everything, and what is not supported: infrastructure/testlab/README.md, "What you need"."""
 
 
 class Launcher:
@@ -81,6 +91,10 @@ class Launcher:
         if self.settings.saved:
             console.note(f"Using the settings on this computer, {self.settings.path}.")
         else:
+            if command in ("build", "check"):
+                for line in LIMITS.format(**self.settings.size()).splitlines():
+                    console.note(line)
+                print()
             console.note("There are no settings on this computer yet. Signing in to vCenter, to see if it has a lab.")
         known = self.sign_in()
         if command == "destroy":
@@ -241,8 +255,11 @@ class Launcher:
             else:
                 problems.append(f"{what}: {fix}")
 
+        vm = self.find_node()
         try:
-            console.ok(f"ESXi host {self.vcenter.host().name}")
+            host = self.vcenter.host()
+            console.ok(f"ESXi host {host.name}")
+            self.note_untested(host)
         except console.Stop as stop:
             problems.append(str(stop))
 
@@ -250,7 +267,8 @@ class Launcher:
             expect(self.vcenter.network(get(name)), f"port group {get(name)}", f"not in vCenter ({name})")
 
         datastore = self.vcenter.datastore(get("lab_vcenter_datastore"))
-        needed = int(get("lab_gitlab_min_free_gb"))
+        # Half of a lab that exists is already on the datastore, and each phase checks for itself.
+        needed = int(get("lab_gitlab_min_free_gb" if vm else "lab_min_free_gb"))
         free = datastore.summary.freeSpace // 1024 ** 3 if datastore else 0
         expect(free >= needed, f"datastore {get('lab_vcenter_datastore')}, {free} GB free",
                f"needs at least {needed} GB free" if datastore else "not in vCenter (lab_vcenter_datastore)")
@@ -267,7 +285,6 @@ class Launcher:
         expect(not unreadable, f"{len(secrets)} Bitwarden secrets",
                f"could not be read, or are empty: {', '.join(unreadable)}")
 
-        vm = self.find_node()
         if not vm:
             expect(not self.node.answers(), f"address {self.node.address} for {self.node.name}",
                    f"another machine already uses it, and vCenter has no {self.node.name}")
@@ -275,18 +292,47 @@ class Launcher:
 
         # The lab reaches these two itself, and this computer may not be allowed
         # to, so no answer here is worth a mention but proves nothing.
-        firewall = urllib.parse.urlsplit(str(get("lab_opnsense_url")))
+        router = urllib.parse.urlsplit(str(get("lab_opnsense_url")))
         seed_port = {"sftp": 22, "smb": 445, "https": 443}[str(get("lab_seed_protocol"))]
-        for what, host, port in (("firewall", firewall.hostname, firewall.port or 443),
+        for what, host, port in (("firewall", router.hostname, router.port or 443),
                                  ("seed store", get("lab_seed_host"), seed_port)):
             if reachable(host, port):
                 console.ok(f"{what} {host} answers")
+                if what == "firewall" and not unreadable:
+                    problems += self.firewall_faults()
             else:
                 console.warn(f"The {what}, {host} port {port}, does not answer this computer. "
                              "That is fine if only the lab network may reach it.")
 
         if problems:
             raise console.Stop("The lab cannot be built yet:\n" + "\n".join(f"  - {p}" for p in problems))
+
+    def note_untested(self, host: object) -> None:
+        """Say where this vCenter and host differ from what the lab has been proved on. Neither stops a build."""
+        product = host.config.product if host.config else None
+        for name, version in (("vCenter", self.vcenter.content.about.version),
+                              (host.name, product.version if product else "")):
+            if version and not version.startswith(TESTED_VSPHERE):
+                console.warn(f"{name} is version {version}. The lab has only been tested on {TESTED_VSPHERE}x.")
+        memory, needed = host.summary.hardware.memorySize // 1024 ** 3, self.settings.size()["memory"]
+        if memory < needed:
+            console.warn(f"{host.name} has {memory} GB of memory, and the lab's servers have {needed} GB between them. "
+                         "They may be slow, or not all start.")
+
+    def firewall_faults(self) -> list[str]:
+        """Can the lab use the firewall? Reads from it only. Nothing to say if this computer cannot ask."""
+        get, read = self.settings.get, self.bitwarden.read
+        try:
+            found = firewall.faults(str(get("lab_opnsense_url")), read(str(get("lab_bws_opnsense_api_key_id"))),
+                                    read(str(get("lab_bws_opnsense_api_secret_id"))),
+                                    bool(get("lab_opnsense_validate_certs")))
+        except firewall.NotAsked as reason:
+            console.warn(f"This computer could not check the firewall's API ({reason}). "
+                         "The network phase does, before it changes anything.")
+            return []
+        if not found:
+            console.ok("OPNsense accepts the lab's API user, and has every rule setting the lab uses")
+        return [f"firewall {get('lab_opnsense_url')}: {fault} (docs/network.md)" for fault in found]
 
     def has_value(self, setting: str) -> bool:
         """Does the secret with this setting's ID exist, and hold something?"""

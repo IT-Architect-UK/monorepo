@@ -1,8 +1,11 @@
 """Tests for the launcher that need no vCenter, Bitwarden or AAP01."""
 
+import http.server
 import io
 import ipaddress
+import json
 import sys
+import threading
 import types
 import uuid
 from pathlib import Path
@@ -18,6 +21,7 @@ sys.path.insert(0, str(LAUNCHER))
 import bitwarden  # noqa: E402
 import console  # noqa: E402
 import disc  # noqa: E402
+import firewall  # noqa: E402
 import node  # noqa: E402
 import testlab  # noqa: E402
 from choices import Choices, Offer, accounts  # noqa: E402
@@ -401,3 +405,70 @@ def test_a_control_node_is_recognised_by_role_or_install_disc(settings):
     vcenter.settings, vcenter.datacenter = settings, None
     vcenter.all = lambda *_: [vm("aap01"), vm("ACMELXPAAP02"), vm("AAPL-WEB"), vm("control", "[ds] x/aap01-oemdrv.iso")]
     assert [found.name for found in vcenter.lookalikes()] == ["aap01", "ACMELXPAAP02", "control"]
+
+
+# ── What the lab needs ──────────────────────────────────────────────────────
+
+def test_the_readme_gives_the_size_the_servers_add_up_to(settings):
+    size, readme = settings.size(), (LAUNCHER.parent / "README.md").read_text(encoding="utf-8")
+    assert f"{size['cpu']} virtual CPUs, {size['memory']} GB of memory and {size['disk']:,} GB of disk" in readme
+    assert f"needs {settings.get('lab_min_free_gb')} GB free" in readme
+
+
+@pytest.fixture
+def opnsense():
+    """A firewall that answers as each test tells it to: path to (status, body)."""
+    replies = {"firewall/filter/getRule": (200, {"rule": dict.fromkeys(firewall.RULE_FIELDS, "")})}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            status, body = replies.get(self.path.removeprefix("/api/").split("?")[0], (200, {}))
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield replies, lambda: firewall.faults(f"http://127.0.0.1:{server.server_port}/", "key", "secret", True)
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("path, status, body, said", [
+    ("", 200, {}, ""),
+    ("firewall/alias/searchItem", 401, {}, "refused the API key"),
+    ("firewall/category/searchItem", 403, {}, "Firewall: Categories"),
+    ("firewall/filter/getRule", 404, {}, "Firewall: Rules [new]"),
+    ("firewall/filter/getRule", 200, {"rule": {"interface": ""}}, "destination_net"),
+    ("firewall/alias/searchItem", 200, b"<html>", "not the OPNsense API"),
+])
+def test_a_firewall_the_lab_cannot_use_is_named(opnsense, path, status, body, said):
+    replies, ask = opnsense
+    if path:
+        replies[path] = status, body
+    found = ask()
+    assert said in found[0] if said else found == []
+
+
+def test_a_firewall_this_computer_cannot_reach_is_not_a_fault(opnsense):
+    replies, ask = opnsense
+    replies["firewall/alias/searchItem"] = 500, {}
+    with pytest.raises(firewall.NotAsked):
+        ask()
+    with pytest.raises(firewall.NotAsked):
+        firewall.faults("https://127.0.0.1:1", "key", "secret", True)
+
+
+@pytest.mark.parametrize("version, memory, notes", [("8.0.3", 128, 0), ("7.0.3", 128, 2), ("9.0.0", 32, 3)])
+def test_an_untested_vsphere_or_a_small_host_is_said(tmp_path, monkeypatch, version, memory, notes):
+    launcher, said = testlab.Launcher(tmp_path), []
+    monkeypatch.setattr(console, "warn", said.append)
+    launcher.vcenter = types.SimpleNamespace(
+        content=types.SimpleNamespace(about=types.SimpleNamespace(version=version)), close=lambda: None)
+    launcher.note_untested(types.SimpleNamespace(
+        name="esxi", config=types.SimpleNamespace(product=types.SimpleNamespace(version=version)),
+        summary=types.SimpleNamespace(hardware=types.SimpleNamespace(memorySize=memory * 1024 ** 3))))
+    assert len(said) == notes

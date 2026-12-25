@@ -318,6 +318,22 @@ class Settings:
             except lab_naming.NamingError as error:
                 raise console.Stop(str(error)) from None
 
+    def size(self) -> dict[str, int]:
+        """What all the servers add up to: virtual CPUs, and GB of memory and disk. The disks are thin."""
+        total = {"cpu": 0, "memory": 0, "disk": 0}
+        with SERVERS_CSV.open(encoding="utf-8", newline="") as rows:
+            for row in csv.DictReader(rows):
+                if row["role"] == "aap":
+                    kind, data = "lab_control_node", 0
+                    disk = self.get("lab_control_node_disk_gb")
+                else:
+                    kind = f"lab_{'windows' if lab_naming.server_type(row['os']) == 'windows' else 'rhel'}"
+                    data, disk = row["data_disk_gb"] or self.get(f"{kind}_data_disk_gb"), self.get(f"{kind}_os_disk_gb")
+                total["cpu"] += int(row["cpu"] or self.get(f"{kind}_cpu"))
+                total["memory"] += int(row["memory_mb"] or self.get(f"{kind}_memory_mb")) // 1024
+                total["disk"] += int(disk) + int(data)
+        return total
+
     def node(self) -> dict:
         """The control node's row in resource-servers.csv, plus its full name."""
         row = next(server for server in self.servers() if server["role"] == "aap")

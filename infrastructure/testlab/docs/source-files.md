@@ -46,7 +46,7 @@ reads it: neither create nor destroy ever copies or deletes an ISO.
 
 | File | Where it comes from |
 |------|--------------------|
-| Windows Server 2025 | [Microsoft Evaluation Center](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025) |
+| Windows Server 2025 | Volume licence media, from the Microsoft 365 admin center. The [evaluation](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025) has not been tested, and needs `lab_ad_dc_image_name` and `lab_windows_product_key` set in `local.yml` |
 | RHEL 9 DVD | The binary DVD (not the boot ISO) from the [Red Hat customer portal](https://access.redhat.com/downloads) |
 | VMware Tools for Windows (later) | The VMware Tools ISO from the Broadcom support portal, or the `windows.iso` bundled on your ESXi host (`find / -name windows.iso` in the ESXi shell finds it) |
 

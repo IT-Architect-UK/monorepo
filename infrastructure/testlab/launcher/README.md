@@ -29,11 +29,10 @@ shut the computer down, and use `watch` later.
 
 ## What has to exist first
 
-vCenter with a port group for each VLAN, its service account, the Windows Server
-2025 and RHEL 9 ISOs, a Red Hat activation key, the Bitwarden secrets, the OPNsense
-firewall and the seed store: [phase-0-prerequisites.md](../docs/phase-0-prerequisites.md).
-`check` looks for all of them and lists everything that is missing at once. The
-computer itself needs to reach the internet, vCenter (443) and AAP01 (22).
+[What you need, and what this does not support](../README.md#what-you-need-and-what-this-does-not-support)
+has the whole list, and [phase-0-prerequisites.md](../docs/phase-0-prerequisites.md) how to
+set each part up. A first `build` or `check` starts with the short version. `check` then
+lists everything it finds missing at once.
 
 ## What it asks
 
@@ -116,6 +115,7 @@ An AAP01 whose set-up never finished holds nothing, so it is deleted without ste
 | `bitwarden.py` | The access token, passwords and secret IDs |
 | `vcenter.py` | Looks in vCenter, and creates and deletes AAP01 |
 | `choices.py` | What each setting can be: the lists from vCenter, and the suggestions |
+| `firewall.py` | Asks OPNsense, read-only, whether the lab can use it |
 | `disc.py` | The install disc, from [`../aap01`](../aap01/README.md) |
 | `node.py` | AAP01 over SSH: commands, saving and restoring |
 | `testlab.py.lock` | The exact version and checksum of every package. After changing the list at the top of `testlab.py`: `uv lock --script testlab.py` |

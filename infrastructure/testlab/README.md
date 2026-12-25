@@ -14,6 +14,80 @@ The whole lab can be **created and destroyed with one command each**. Every
 name, address and file location is a variable, and nothing licensed or private
 is ever stored in this repository.
 
+## What you need, and what this does not support
+
+This builds one kind of lab. It does not try to fit every hypervisor, firewall
+or network. Check this list before you start: if a line under "Fixed" does not
+match what you have, the lab will not work without changing the code. How to set
+each item up, step by step: [docs/phase-0-prerequisites.md](docs/phase-0-prerequisites.md).
+
+### Fixed
+
+| Part | What the lab needs |
+|------|--------------------|
+| Hypervisor | VMware vCenter managing the ESXi host. All the VMs run on one host |
+| vCenter account | One that may make folders, tags and VMs anywhere in the datacenter. Only the Administrator role has been tested |
+| Capacity | 22 virtual CPUs, 68 GB of memory and 1,150 GB of disk for the eight servers. The disks are thin, so they start much smaller: a new lab needs 500 GB free on one datastore. The phases still marked as planned below will add to this |
+| Firewall | OPNsense, as the router of both networks, with the firewall API of version 26. The lab adds rules of its own, all named `LAB_`, and never touches yours |
+| Networks | Two IPv4 networks, each with its own VLAN and port group. Each is a /24, /16 or /8, and they do not overlap |
+| Addresses | Ten free in a row on each network, outside any DHCP range. Every server has a fixed address |
+| Time | The router answers NTP on the shared servers' network, as OPNsense does unless you turn it off |
+| Domain | A new Active Directory domain. It never joins or changes one that you have |
+| Passwords | Bitwarden Secrets Manager (the free plan is enough) |
+| Linux | The RHEL 9 DVD, and a Red Hat subscription with an activation key for four servers |
+| Windows | Windows Server 2025 volume licence media. Without a key of your own, Windows runs unactivated |
+| Seed store | A file server outside the lab, such as a NAS, that the lab may read |
+| Internet | The lab reaches Red Hat, GitHub, GitLab, PyPI, Ansible Galaxy, Docker Hub, Bitwarden and Microsoft Update directly, with no proxy |
+| Your computer | Windows, Linux or macOS, able to reach the internet, vCenter on port 443 and the control node on port 22 |
+
+One thing is done by hand, and only if you want to open the lab's servers by name
+from the rest of your network: forward the lab's domain to its DCs on your DNS server
+([docs/identity.md](docs/identity.md)).
+
+### Yours to choose
+
+The first run asks for these: company prefix, domain, vCenter names, port groups, both
+networks and their addresses, ISO files, DNS servers, how the seed store is read (SFTP,
+SMB or HTTPS), and the networks you manage the lab from.
+
+Everything else in `lab.yml` can be changed in `local.yml`: server sizes, the parts of a
+server name, language and time zone, the Windows edition and product key.
+
+### Not supported
+
+- Any other hypervisor: Hyper-V, Proxmox, VMware Workstation, or ESXi without vCenter
+- Any other firewall or router, or a network with no router of its own
+- One network for everything, IPv6, or servers with DHCP addresses
+- An internet connection through a proxy, or none
+- A different Linux for the lab's servers, or an existing domain, WSUS or GitLab
+
+### What has been tested
+
+One lab, the author's: vCenter and ESXi 8, one host, standard switches, OPNsense 26.7,
+/24 networks, volume licence media and a Synology NAS over SFTP. The code allows for these
+too, but nobody has run them:
+
+- another version of vSphere or OPNsense, distributed switches, several hosts
+- /16 and /8 networks
+- a seed store over SMB or HTTPS
+- starting the build from Linux or macOS (only from Windows)
+- the Windows evaluation ISO. It names its editions differently, so it also needs
+  `lab_ad_dc_image_name` and `lab_windows_product_key` in `local.yml`
+
+### What is checked for you
+
+`testlab.ps1 check` or `testlab.sh check` changes nothing, and lists everything it finds
+missing at once.
+
+| Checked before anything is built | Only found out later |
+|----------------------------------|----------------------|
+| vCenter sign-in, ESXi host, port groups, free disk space | That each port group's VLAN reaches the router |
+| Both ISO files are there | That the ISO files hold the right edition |
+| Every Bitwarden secret can be read | That the Red Hat activation key works |
+| No VM in vCenter uses the addresses you give | Other machines on those addresses |
+| OPNsense's API user and rule settings, if your computer can reach it | The seed store's sign-in, before the first server that uses it |
+| A note if vSphere is a version nobody has tested, or the host is short of memory | Internet access from the lab |
+
 ## How it fits together
 
 | Piece | Where |
