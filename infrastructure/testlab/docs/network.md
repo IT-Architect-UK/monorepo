@@ -15,6 +15,12 @@ way rule groups are run on an enterprise firewall:
   are the standard rule sets every server of that OS gets, and role rules sit
   on top.
 
+OPNsense allows 31 characters in an alias name. A longer one is cut and ends in
+four characters worked out from the full name, such as
+`LAB_GRP_ROLE_CERTIFICATE_A_19F4` for the certificate authority; its description
+has the full wording. Everything OPNsense would refuse stops the run before the
+first change.
+
 Rules only ever name groups, so adding a server changes an alias, never a
 rule. The whole policy is one file:
 [data/firewall-policy.yml](../data/firewall-policy.yml).

@@ -1,8 +1,10 @@
 """Unit tests for the lab firewall filter plugin. No firewall needed."""
 
 import copy
+import csv
 import importlib.util
 import pathlib
+import re
 
 import pytest
 import yaml
@@ -168,3 +170,79 @@ def test_settings_can_set_a_service_port():
     assert alias(plan(), "LAB_SVC_SEED_STORE_TCP")["content"] == "22"
     assert alias(plan(settings=smb), "LAB_SVC_SEED_STORE_TCP")["content"] == "445"
     assert POLICY["services"]["seed_store"]["tcp"] == [22]   # the policy itself is untouched
+
+
+# ── What OPNsense accepts ─────────────────────────────────────────────────────
+
+# The check in OPNsense's own source, AliasNameField.php.
+OPNSENSE_ALIAS_NAME = re.compile(
+    r"([a-zA-Z]|(([_a-zA-Z][a-zA-Z0-9]|[a-zA-Z][_a-zA-Z0-9])[_a-zA-Z0-9]{0,29}))")
+
+
+def lab_servers():
+    """The server list the lab ships with. The addresses do not matter here."""
+    with (REPO / "infrastructure/testlab/data/resource-servers.csv").open(encoding="utf-8") as rows:
+        return [dict(row, ip_address="192.168.8.%d" % line) for line, row in enumerate(csv.DictReader(rows), 1)]
+
+
+def test_opnsense_accepts_every_name_in_the_shipped_lab():
+    for item in plan(servers=lab_servers())["aliases"]:
+        assert OPNSENSE_ALIAS_NAME.fullmatch(item["key"]), item["key"]
+
+
+def test_a_long_role_gets_a_short_alias_that_its_rules_use():
+    result = plan(servers=lab_servers())
+    short = [a["payload"] for a in result["aliases"] if "certificate_authority" in a["payload"]["description"]]
+    assert len(short) == 1 and short[0]["name"].startswith("LAB_GRP_ROLE_CERTIFICATE")
+    assert short[0]["content"] == "192.168.8.8"
+    used = {r["payload"]["destination_net"] for r in result["rules"] if "certificate authority" in r["key"]}
+    assert used == {short[0]["name"]}
+
+
+def test_every_rule_uses_aliases_that_exist():
+    result = plan(servers=lab_servers())
+    names = {a["key"] for a in result["aliases"]}
+    for rule in result["rules"]:
+        payload = rule["payload"]
+        assert {payload["source_net"], payload["destination_net"]} <= names
+        assert payload["destination_port"] in names | {""}
+
+
+def test_long_roles_and_services_that_start_alike_stay_apart():
+    servers = SERVERS + [
+        {"ip_address": "192.168.8.194", "os": "RHEL 9", "role": "customer_relationship_management_web"},
+        {"ip_address": "192.168.8.195", "os": "RHEL 9", "role": "customer_relationship_management_database"},
+    ]
+    policy = copy.deepcopy(POLICY)
+    policy["services"]["customer_relationship_management"] = {"tcp": [8080], "udp": [8080]}
+    result = plan(policy=policy, servers=servers)
+    names = [a["key"] for a in result["aliases"]]
+    assert all(OPNSENSE_ALIAS_NAME.fullmatch(name) for name in names)
+    assert len([n for n in names if n.startswith("LAB_GRP_ROLE_CUSTOMER")]) == 2
+    assert {n[-4:] for n in names if n.startswith("LAB_SVC_CUSTOMER")} == {"_TCP", "_UDP"}
+    assert result == plan(policy=policy, servers=servers)
+
+
+def test_names_that_fit_are_left_as_they_are():
+    names = [a["key"] for a in plan()["aliases"]]
+    assert "LAB_GRP_ROLE_DOMAIN_CONTROLLER" in names and "LAB_GRP_ROLE_BINARY_REPOSITORY" in names
+
+
+def test_roles_that_would_share_an_alias_are_refused():
+    servers = SERVERS + [{"ip_address": "192.168.8.194", "os": "RHEL 9", "role": role}
+                         for role in ("web server", "web-server")]
+    with pytest.raises(ValueError, match="would both be the alias LAB_GRP_ROLE_WEB_SERVER"):
+        plan(servers=servers)
+
+
+def test_what_opnsense_would_refuse_is_refused_first_and_all_at_once():
+    policy = copy.deepcopy(POLICY)
+    policy["services"]["dns"]["description"] = "D" * 300
+    policy["rule_groups"].append({"name": "Bootstrap", "rules": []})
+    with pytest.raises(ValueError) as error:
+        plan(policy=policy)
+    for part in ("LAB_SVC_DNS_TCP", "LAB_SVC_DNS_UDP", "more than one rule group 'LAB_BOOTSTRAP'"):
+        assert part in str(error.value)
+    for prefix in ("9LAB_", "LAB-", "A_VERY_LONG_PREFIX_FOR_THE_LAB_"):
+        with pytest.raises(ValueError):
+            plan(settings=dict(SETTINGS, prefix=prefix))

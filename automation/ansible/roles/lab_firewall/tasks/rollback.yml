@@ -51,9 +51,12 @@
 - name: Stop and say what happened
   ansible.builtin.fail:
     msg: >-
-      A change failed: {{ ansible_failed_result.msg | default('see the task above') }}
-      {{ (ansible_failed_result.results | default([]) | selectattr('failed', 'defined')
-          | selectattr('failed') | map(attribute='item.key') | list) or '' }}.
+      A change failed: {{ ansible_failed_result.msg | default('see the task above') }}.
+      {% for refused in ansible_failed_result.results | default([]) if refused.failed | default(false) %}
+      {{ refused.item.key | default(refused.item.name) | default(refused.item.description) | default('An object') }}:
+      {{ (refused.json.validations | default({})).values() | flatten | join(' ')
+         or refused.json.result | default(refused.msg) | default('no reason given') }}
+      {% endfor %}
       {% if lab_firewall_revert.json.status | default('') == 'reverted'
             and lab_firewall_reload.results | default([]) | selectattr('status', 'equalto', 200) | list | length == 2 %}
       The firewall was rolled back to {{ lab_firewall_restore_id }}, its

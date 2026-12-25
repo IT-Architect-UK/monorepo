@@ -43,6 +43,13 @@ WINDOWS_MARKERS = ("windows",)
 # OPNsense protocol names, per protocol key used in the policy.
 PROTOCOLS = {"tcp": "TCP", "udp": "UDP", "icmp": "ICMP"}
 
+# What OPNsense accepts (AliasNameField.php and DescriptionField.php in its
+# source): an alias name of at most 31 characters, and a description of one
+# line and at most 255 bytes.
+LONGEST_ALIAS_NAME = 31
+ALIAS_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9][A-Za-z0-9_]*|[A-Za-z][A-Za-z0-9_]*")
+LONGEST_DESCRIPTION = 255
+
 
 # ── Small helpers ─────────────────────────────────────────────────────────────
 
@@ -55,6 +62,29 @@ def _fingerprint(payload):
 def _slug(text):
     """'Domain Controller' -> 'DOMAIN_CONTROLLER' (safe in an alias name)."""
     return re.sub(r"[^A-Za-z0-9]+", "_", str(text)).strip("_").upper()
+
+
+def _alias_name(prefix, *parts):
+    """The alias name for these parts, shortened if OPNsense would refuse it.
+
+    Only a name that is too long changes: its longest part is cut, and ends in
+    four characters worked out from the full name, so that two long names that
+    start alike stay different and a name is the same on every run. The alias
+    description still holds the full wording.
+    """
+    parts = [_slug(p) for p in parts]
+    full = prefix + "_".join(parts)
+    excess = len(full) - LONGEST_ALIAS_NAME
+    if excess <= 0:
+        return full
+    mark = "_" + hashlib.sha256(full.encode("utf-8")).hexdigest()[:4].upper()
+    longest = max(range(len(parts)), key=lambda i: len(parts[i]))
+    keep = len(parts[longest]) - excess - len(mark)
+    if keep < 1:
+        raise ValueError("lab_firewall_prefix '%s' is too long: it leaves no room for the alias %s"
+                         % (prefix, "_".join(parts)))
+    parts[longest] = parts[longest][:keep].rstrip("_") + mark
+    return prefix + "_".join(parts)
 
 
 def _expand_range(start, end):
@@ -106,6 +136,9 @@ def lab_firewall_plan(policy, servers, settings):
     aliases = {}
 
     def add_alias(alias_name, alias_type, content, description):
+        if alias_name in aliases:
+            raise ValueError("'%s' and '%s' would both be the alias %s. Rename one of them"
+                             % (aliases[alias_name]["description"], description, alias_name))
         content = sorted(set(str(c) for c in content), key=_sort_key)
         aliases[alias_name] = {
             "name": alias_name,
@@ -130,7 +163,7 @@ def lab_firewall_plan(policy, servers, settings):
     endpoints = {}
     for group, members in by_group.items():
         kind, _, label = group.partition("_")
-        alias_name = name("GRP", kind, label)
+        alias_name = _alias_name(prefix, "GRP", kind, label)
         add_alias(alias_name, "host", members,
                   "Lab servers: %s %s" % ("OS" if kind == "os" else "role", label))
         endpoints[group] = {"net": alias_name, "not": False}
@@ -148,11 +181,11 @@ def lab_firewall_plan(policy, servers, settings):
         "private": ("network", PRIVATE_NETWORKS, "Private address space"),
     }
     for key, (alias_type, content, description) in named.items():
-        alias_name = name("NET", key)
+        alias_name = _alias_name(prefix, "NET", key)
         add_alias(alias_name, alias_type, content, description)
         endpoints[key] = {"net": alias_name, "not": False}
     # "internet" means "not a private address".
-    endpoints["internet"] = {"net": name("NET", "private"), "not": True}
+    endpoints["internet"] = {"net": endpoints["private"]["net"], "not": True}
 
     # Service groups: one port alias per protocol that has ports.
     services = dict(policy.get("services", {}))
@@ -163,7 +196,7 @@ def lab_firewall_plan(policy, servers, settings):
         for proto in ("tcp", "udp"):
             ports = _as_list(spec.get(proto))
             if ports:
-                alias_name = name("SVC", svc, proto)
+                alias_name = _alias_name(prefix, "SVC", svc, proto)
                 add_alias(alias_name, "port", [_port_entry(p) for p in ports],
                           "%s (%s)" % (spec.get("description", svc), proto.upper()))
                 parts.append((proto, alias_name))
@@ -234,7 +267,32 @@ def lab_firewall_plan(policy, servers, settings):
             },
         })
 
+    _check_objects(categories, alias_list, rules)
     return {"categories": categories, "aliases": alias_list, "rules": rules}
+
+
+def _check_objects(categories, aliases, rules):
+    """Stop, naming every fault, if OPNsense would refuse any of these objects.
+
+    The firewall checks each object only as it is added, by which time others
+    are already on it. Here nothing has been changed yet.
+    """
+    problems = []
+    for alias in aliases:
+        name = alias["key"]
+        if len(name) > LONGEST_ALIAS_NAME or not ALIAS_NAME.fullmatch(name):
+            problems.append("%s is not a name OPNsense accepts for an alias" % name)
+    for kind, objects in (("rule group", categories), ("rule", rules)):
+        keys = [item["key"] for item in objects]
+        problems += ["there is more than one %s '%s'" % (kind, key)
+                     for key in sorted(set(keys)) if keys.count(key) > 1]
+    for item in aliases + rules:
+        text = _final_description(item)
+        if len(text.encode("utf-8")) > LONGEST_DESCRIPTION or len(text.splitlines()) > 1:
+            problems.append("the description of '%s' is not one line of at most %d characters"
+                            % (item["key"], LONGEST_DESCRIPTION))
+    if problems:
+        raise ValueError("OPNsense would refuse the lab firewall policy: " + "; ".join(problems))
 
 
 def _resolve(refs, endpoints, side, rule):
