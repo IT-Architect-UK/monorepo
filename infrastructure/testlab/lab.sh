@@ -13,6 +13,9 @@
 #   ~/monorepo/infrastructure/testlab/lab.sh destroy registrations   # remove
 #                              # servers that no longer exist from Red Hat
 #
+#   ~/monorepo/infrastructure/testlab/lab.sh ipv6           # turn IPv6 off, or back
+#                              # on, on the servers that exist (lab_disable_ipv6)
+#
 #   ~/monorepo/infrastructure/testlab/lab.sh destroy all   # remove the whole lab
 #   ~/monorepo/infrastructure/testlab/lab.sh all           # build every phase, in order
 #
@@ -57,6 +60,7 @@ STATE_DIR="$HOME/.cache/testlab"
 RUN_FILE="$STATE_DIR/current-run"
 UNSET_ID="00000000-0000-0000-0000-000000000000"
 PHASES="foundation sources network identity repositories gitlab aap"   # in build order
+CHANGES="ipv6"   # changes servers that exist; never part of "all"
 DESTROYABLE="repositories gitlab aap registrations"   # registrations: unused ones at Red Hat, not a phase
 PHASE_MARK="######## Phase"   # starts each phase in the log of "all"
 
@@ -69,6 +73,7 @@ usage() {
   echo "       $(basename "$0") all | destroy all"
   echo "       $(basename "$0") watch | stop | names"
   echo "Phases: $PHASES"
+  echo "Changes to servers that exist: $CHANGES"
   echo "Can be destroyed on their own: $DESTROYABLE"
   exit 2
 }
@@ -389,7 +394,7 @@ if [[ "$1" == destroy ]]; then
   [[ " $DESTROYABLE all " == *" $1 "* ]] || { echo "No destroy for phase: $1"; usage; }
 fi
 PHASE="$1"; shift
-[[ "$ACTION" == destroy || " $PHASES all " == *" $PHASE "* ]] || { echo "Unknown phase: $PHASE"; usage; }
+[[ "$ACTION" == destroy || " $PHASES $CHANGES all " == *" $PHASE "* ]] || { echo "Unknown phase: $PHASE"; usage; }
 # Logs and the summary are named after what ran: "identity", "destroy-repositories".
 RUN_NAME="$PHASE"; [[ "$ACTION" == create ]] || RUN_NAME="destroy-$PHASE"
 [[ -f "$LOCAL_YML" ]] || die "No local.yml at $LOCAL_YML. See infrastructure/testlab/docs/phase-0-prerequisites.md."

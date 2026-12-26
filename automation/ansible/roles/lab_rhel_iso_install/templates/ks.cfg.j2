@@ -22,7 +22,7 @@ keyboard --xlayouts={{ lab_rhel_keyboard }}
 timezone {{ lab_rhel_timezone }} --utc
 
 # ── Network: static, no DHCP on the lab VLANs ────────────────────────────────
-network --device=link --bootproto=static --ip={{ lab_rhel_iso_install_server.ip_address }} --netmask={{ lab_rhel_iso_install_netmask }} --gateway={{ lab_rhel_iso_install_server.gateway }} --nameserver={{ lab_rhel_iso_install_server.dns_servers | join(',') }} --hostname={{ lab_rhel_iso_install_fqdn }} --noipv6 --activate --onboot=yes
+network --device=link --bootproto=static --ip={{ lab_rhel_iso_install_server.ip_address }} --netmask={{ lab_rhel_iso_install_netmask }} --gateway={{ lab_rhel_iso_install_server.gateway }} --nameserver={{ lab_rhel_iso_install_server.dns_servers | join(',') }} --hostname={{ lab_rhel_iso_install_fqdn }} --activate --onboot=yes
 
 # ── Disk: the operating system disk only; any data disk is left for Ansible ──
 # Written by %pre below: the OS disk is chosen by its SCSI address, not by
@@ -76,8 +76,10 @@ echo '{{ lab_rhel_admin_user }} ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/{{ lab
 chmod 0440 /etc/sudoers.d/{{ lab_rhel_admin_user }}
 # Key-only SSH.
 printf 'PasswordAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/10-{{ lab_name }}.conf
-# Search the lab domain for short names.
+# Search the lab domain for short names, and set IPv6. The network command's own
+# --noipv6 is not enough: RHEL 9 then leaves IPv6 to the kernel, which keeps it on.
 for f in /etc/NetworkManager/system-connections/*.nmconnection; do
-  [ -e "$f" ] && sed -i '/^\[ipv4\]/a dns-search={{ lab_domain }};' "$f"
+  [ -e "$f" ] && sed -i -e '/^\[ipv4\]/a dns-search={{ lab_domain }};' \
+    -e '/^\[ipv6\]/,/^\[/ s/^method=.*/method={{ 'disabled' if lab_disable_ipv6 | bool else 'auto' }}/' "$f"
 done
 %end

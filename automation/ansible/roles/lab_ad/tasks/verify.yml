@@ -11,6 +11,8 @@
 #   dcdiag        the tests in lab_ad_dcdiag_tests
 #   replication   every inbound partner's last replication succeeded
 #   partners      it replicates with every other DC
+#   LDAP (UDP)    every DC answers LDAP over UDP, which is how computers find
+#                 a DC; Microsoft names it as at risk when IPv6 is off
 #   SYSVOL        the SYSVOL and NETLOGON shares exist
 #   DNS           every DC's name and address resolve both ways here,
 #                 and a name outside the lab resolves through the forwarders
@@ -54,6 +56,29 @@
       $expected = $DomainControllers.Count - 1
       Result 'replication' ($bad.Count -eq 0) $(if ($bad) { "errors from: $(($bad.Partner | ForEach-Object { ($_ -split ',')[1] }) -join ', ')" } else { 'last inbound replication succeeded' })
       Result 'partners' ($partners.Count -ge $expected) "$($partners.Count) of $expected expected"
+
+      # The smallest LDAP question there is: read the rootDSE, no attributes.
+      $question = [byte[]] (0x30,0x25, 0x02,1,1, 0x63,0x20, 4,0, 0x0A,1,0, 0x0A,1,0, 2,1,0, 2,1,0, 1,1,0, 0x87,11) +
+          [Text.Encoding]::ASCII.GetBytes('objectClass') + [byte[]] (0x30,0)
+      $silent = foreach ($pair in $DomainControllers) {
+          $ip, $fqdn = $pair -split '='
+          $answered = $false
+          # UDP may lose a packet, so ask up to three times.
+          for ($try = 1; $try -le 3 -and -not $answered; $try++) {
+              $udp = [Net.Sockets.UdpClient]::new([Net.Sockets.AddressFamily]::InterNetwork)
+              try {
+                  $udp.Client.ReceiveTimeout = 2000
+                  $udp.Connect($ip, 389)
+                  $null = $udp.Send($question, $question.Length)
+                  $from = [Net.IPEndPoint]::new([Net.IPAddress]::Any, 0)
+                  $answered = $udp.Receive([ref] $from)[0] -eq 0x30
+              }
+              catch [Net.Sockets.SocketException] { $answered = $false }
+              finally { $udp.Close() }
+          }
+          if (-not $answered) { $fqdn }
+      }
+      Result 'LDAP (UDP)' (-not $silent) $(if ($silent) { "no answer from: $($silent -join ', ')" } else { 'every DC answers' })
 
       $shares = @(Get-SmbShare -Name SYSVOL, NETLOGON -ErrorAction SilentlyContinue).Name
       Result 'SYSVOL' ($shares.Count -eq 2) $(if ($shares.Count -eq 2) { 'SYSVOL and NETLOGON shared' } else { 'not shared yet' })

@@ -27,7 +27,8 @@ phase never rebuilds anything. To build several servers at once, call
 
 ## What the kickstart sets
 
-- static address, gateway, DNS servers and the lab search domain
+- static address, gateway, DNS servers and the lab search domain; IPv6 off
+  (`lab_disable_ipv6`)
 - the OS disk (disk 0 in vCenter, chosen by its SCSI address because names
   like `sda` can change between boots) with LVM; a data disk (disk 1) is left
   blank for the server's own role to set up

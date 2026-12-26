@@ -113,6 +113,7 @@ def test_the_disc_holds_the_install_and_nothing_secret(settings):
     assert "--nameserver=192.168.4.1,192.168.4.2 --hostname=italxnaap01.testlab.private" in kickstart
     assert [line for line in kickstart.splitlines() if line.startswith("sshkey")] == [
         f'sshkey --username=labadmin "{key}"' for key in keys]
+    assert "s/^method=.*/method=disabled/" in kickstart  # IPv6 off
     assert "\r" not in files["bootstrap-aap01.sh"]
     assert files["local.yml"] == settings.path.read_text()
 

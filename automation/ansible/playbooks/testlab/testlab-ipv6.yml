@@ -1,0 +1,171 @@
+---
+# =============================================================================
+# testlab-ipv6.yml — IPv6 off, or back on, on the servers that already exist
+# =============================================================================
+# Applies lab_disable_ipv6 to every server in resource-servers.csv, without
+# rebuilding any. New servers are built with it, so this is not part of a build.
+#
+#   1. checks that every server answers, before changing anything
+#   2. Linux servers, with no interruption
+#   3. Windows servers, restarted one at a time if they need it
+#   4. domain controllers, the same way, last. Each must pass the AD health
+#      checks before the next is touched; one that fails is put back
+#   5. writes a short summary
+#
+# Servers that are already right are left alone. Usually run through
+# infrastructure/testlab/lab.sh ipv6, or:
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-ipv6.yml
+# =============================================================================
+
+- name: Check that every server answers
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/community.vmware.vmware:
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids: [lab_bws_template_admin_password_id]
+
+  tasks:
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
+    - name: Try each server
+      ansible.builtin.wait_for:
+        host: "{{ item.ip_address }}"
+        port: "{{ lab_windows_winrm_port if 'Windows' in item.os else 22 }}"
+        timeout: 10
+      loop: "{{ lab_resource_servers }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      register: lab_ipv6_answers
+      check_mode: false
+      failed_when: false
+
+    - name: Stop if one is down
+      ansible.builtin.assert:
+        that: lab_ipv6_down | length == 0
+        fail_msg: >-
+          {{ lab_ipv6_down | join(', ') }} did not answer. Start the server, or run the
+          phase that builds it, then run this again. Nothing has been changed.
+        quiet: true
+      vars:
+        lab_ipv6_down: "{{ lab_ipv6_answers.results | rejectattr('state', 'defined') | map(attribute='item.hostname') | list }}"
+
+    # ── This run's inventory ──────────────────────────────────────────────────
+    - name: Read the Administrator password once for the WinRM connections
+      ansible.builtin.set_fact:
+        lab_ipv6_windows_password: "{{ lab_template_admin_password }}"
+      no_log: true
+
+    # The first DC holds the forest's special roles, so it goes last.
+    - name: Add the Windows servers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: "{{ 'lab_domain_controllers' if item.role == lab_ad_dc_role else 'lab_windows_members' }}"
+        ansible_host: "{{ item.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_ipv6_windows_password }}"
+        # Hosts added at run time have no inventory_dir, so pass the data folder on.
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: "{{ lab_resource_servers | selectattr('os', 'search', 'Windows') | reverse | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      no_log: true
+
+    - name: Add the Linux servers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: [lab_linux]
+        ansible_host: "{{ item.ip_address }}"
+        # AAP01 is the machine this runs on.
+        ansible_connection: "{{ 'local' if item.role == 'aap' else 'ssh' }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: "{{ lab_resource_servers | rejectattr('os', 'search', 'Windows') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+- name: Set IPv6 on the Linux servers
+  hosts: lab_linux
+  gather_facts: false
+  tasks:
+    - name: Network card
+      ansible.builtin.include_role:
+        name: lab_ipv6
+        tasks_from: linux
+
+- name: Set IPv6 on the Windows servers
+  hosts: lab_windows_members
+  gather_facts: false
+  serial: 1
+  tasks:
+    - name: Setting, restart and check
+      ansible.builtin.include_role:
+        name: lab_ipv6
+        tasks_from: windows
+
+- name: Set IPv6 on the domain controllers
+  hosts: lab_domain_controllers
+  gather_facts: false
+  # One at a time, so the other keeps the domain running.
+  serial: 1
+  tasks:
+    - name: Setting, restart and Active Directory health checks
+      ansible.builtin.include_role:
+        name: lab_ipv6
+        tasks_from: domain_controller
+      # Not after a DC that had to be put back.
+      when: >-
+        groups['lab_domain_controllers'] | map('extract', hostvars)
+        | selectattr('lab_ipv6_put_back', 'defined') | list | length == 0
+
+- name: Write the run summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_ipv6_summary_file: "{{ lab_log_dir }}/ipv6-summary.txt"
+    lab_ipv6_servers: "{{ groups['lab_linux'] + groups['lab_windows_members'] + groups['lab_domain_controllers'] }}"
+    lab_ipv6_put_back_on: >-
+      {{ groups['lab_domain_controllers'] | map('extract', hostvars)
+         | selectattr('lab_ipv6_put_back', 'defined') | map(attribute='inventory_hostname') | list }}
+  tasks:
+    - name: Write {{ lab_ipv6_summary_file }}
+      ansible.builtin.template:
+        src: ipv6-summary.txt.j2
+        dest: "{{ lab_ipv6_summary_file }}"
+        mode: "0600"
+      check_mode: false
+
+    - name: Fail the run if a domain controller was put back
+      ansible.builtin.assert:
+        that: lab_ipv6_put_back_on | length == 0
+        fail_msg: >-
+          {{ lab_ipv6_put_back_on | join(', ') }} failed its health checks and has its old IPv6
+          setting back. The reason is in the summary.
+        quiet: true

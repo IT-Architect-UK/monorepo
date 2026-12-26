@@ -25,7 +25,8 @@ build will reuse it.
 2. Removes the answer-file and Tools DVDs, deletes the answer-file ISO from
    the datastore, powers the server on and waits for WinRM.
 
-`firstlogon.ps1` sets the static address and DNS servers, moves the install
+`firstlogon.ps1` sets the static address and DNS servers, turns
+IPv6 off (`lab_disable_ipv6`), moves the install
 DVD to Z:, formats the data disk as D:, installs VMware Tools, and opens WinRM
 over HTTPS (self-signed certificate, NTLM, Basic off) to the control node only.
 

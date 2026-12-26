@@ -28,6 +28,7 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `testlab-repositories.yml` | CA01 (enterprise root CA, LDAPS on the DCs), WSUS01 (WSUS over HTTPS and its client GPO) and FILE01 (RHEL 9 binary repository with the seed sync), then end-to-end tests and a short summary |
 | `testlab-gitlab.yml` | GITLAB01 (GitLab CE with AD sign-in, team repositories), RUNNER01 (copies this repository from GitHub) and FILE01's team script sync, then end-to-end tests and a short summary |
 | `testlab-aap.yml` | Ansible Automation Platform on AAP01: download, installation, sign-in with AD accounts, teams, permissions and job templates, then end-to-end tests and a short summary |
+| `testlab-ipv6.yml` | Turns IPv6 off, or back on, on the servers that already exist (`lab_disable_ipv6`), restarting the Windows ones one at a time. Not part of a build: `lab.sh ipv6` |
 
 The playbooks in `jobs/` are not run from here: they are the job templates in Ansible
 Automation Platform ([aap.md](../../../../infrastructure/testlab/docs/aap.md)).

@@ -1,0 +1,11 @@
+---
+# =============================================================================
+# roles/lab_ipv6 — defaults
+# =============================================================================
+
+# Turn IPv6 off (true) or back on (false). Follows the lab's one setting.
+lab_ipv6_disable: "{{ lab_disable_ipv6 }}"
+
+# Longest a Windows server may take to restart, in seconds. Updates waiting for
+# a restart are finished during it.
+lab_ipv6_reboot_timeout: 1800

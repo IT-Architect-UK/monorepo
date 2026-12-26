@@ -39,6 +39,11 @@ lab_domain: testlab.private
 # NetBIOS name of the lab domain: its first part, in capitals.
 lab_netbios: "{{ lab_domain.split('.')[0] | upper }}"
 
+# Turn IPv6 off on every lab server, Windows and Linux: the lab is IPv4 only.
+# New servers are built this way. After changing it, "lab.sh ipv6" applies it to
+# the servers that exist, in either direction. See roles/lab_ipv6.
+lab_disable_ipv6: true
+
 # ── Resource VLAN: shared services ────────────────────────────────────────────
 # Domain controllers, AAP, GitLab, the runner, WSUS and the binary repository.
 # Their roles, and their places in the address range below, are in

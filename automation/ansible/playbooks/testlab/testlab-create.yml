@@ -22,6 +22,9 @@
 #   aap          Ansible Automation Platform on AAP01              (available)
 #   templates    Windows Server 2025 golden templates              (planned)
 #   ...
+#
+# One more tag changes servers that already exist, and runs only when named:
+#   ipv6         IPv6 off, or back on, as lab_disable_ipv6 says
 # =============================================================================
 
 - name: Foundation
@@ -51,3 +54,7 @@
 - name: Ansible Automation Platform
   ansible.builtin.import_playbook: testlab-aap.yml
   tags: [aap]
+
+- name: IPv6 on the servers that exist
+  ansible.builtin.import_playbook: testlab-ipv6.yml
+  tags: [ipv6, never]

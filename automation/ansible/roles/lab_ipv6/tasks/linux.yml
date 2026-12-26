@@ -1,0 +1,75 @@
+---
+# =============================================================================
+# roles/lab_ipv6 — linux.yml: IPv6 on the network card, through NetworkManager
+# =============================================================================
+# Only the network card that carries the default route is changed. The loopback
+# address ::1 stays, because web servers in containers also listen on IPv6
+# there. IPv4 connections are not interrupted.
+# =============================================================================
+
+- name: Find the network card
+  ansible.builtin.command:
+    argv: [ip, -json, -4, route, show, default]
+  register: lab_ipv6_route
+  check_mode: false
+  changed_when: false
+
+- name: Find its NetworkManager connection
+  ansible.builtin.command:
+    argv: [nmcli, --get-values, GENERAL.CON-UUID, device, show, "{{ lab_ipv6_card }}"]
+  vars:
+    lab_ipv6_card: "{{ (lab_ipv6_route.stdout | from_json | first).dev }}"
+  register: lab_ipv6_connection
+  check_mode: false
+  changed_when: false
+
+- name: Read its IPv6 setting
+  ansible.builtin.command:
+    argv: [nmcli, --get-values, ipv6.method, connection, show, "{{ lab_ipv6_connection.stdout }}"]
+  register: lab_ipv6_method
+  check_mode: false
+  changed_when: false
+
+- name: Change it
+  when: lab_ipv6_method.stdout != lab_ipv6_wanted
+  vars:
+    lab_ipv6_wanted: "{{ 'disabled' if lab_ipv6_disable | bool else 'auto' }}"
+  block:
+    - name: Save IPv6 as {{ lab_ipv6_wanted }}
+      ansible.builtin.command:
+        argv: [nmcli, connection, modify, "{{ lab_ipv6_connection.stdout }}", ipv6.method, "{{ lab_ipv6_wanted }}"]
+      changed_when: true
+
+    - name: Apply it to the running network card
+      ansible.builtin.command:
+        argv: [nmcli, device, reapply, "{{ (lab_ipv6_route.stdout | from_json | first).dev }}"]
+      changed_when: true
+
+- name: Read the network card's IPv6 addresses
+  ansible.builtin.command:
+    argv: [ip, -json, -6, address, show, dev, "{{ (lab_ipv6_route.stdout | from_json | first).dev }}"]
+  register: lab_ipv6_addresses
+  check_mode: false
+  changed_when: false
+  # An address takes a few seconds to appear when IPv6 is turned back on.
+  until: ansible_check_mode or (lab_ipv6_found | length == 0) == (lab_ipv6_disable | bool)
+  retries: 10
+  delay: 2
+  failed_when: false
+  vars:
+    lab_ipv6_found: >-
+      {{ lab_ipv6_addresses.stdout | default('[]', true) | from_json
+         | map(attribute='addr_info', default=[]) | flatten }}
+
+- name: Note the result
+  ansible.builtin.set_fact:
+    lab_ipv6_is_off: >-
+      {{ lab_ipv6_addresses.stdout | default('[]', true) | from_json
+         | map(attribute='addr_info', default=[]) | flatten | length == 0 }}
+
+- name: Check that it took effect
+  ansible.builtin.assert:
+    that: lab_ipv6_is_off | bool == lab_ipv6_disable | bool
+    fail_msg: "IPv6 is still {{ 'off' if lab_ipv6_is_off | bool else 'on' }} on {{ inventory_hostname }}."
+    quiet: true
+  when: not ansible_check_mode

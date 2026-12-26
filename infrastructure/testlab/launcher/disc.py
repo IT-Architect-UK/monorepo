@@ -36,6 +36,7 @@ def render_kickstart(settings: Settings, public_keys: list[str]) -> str:
         "GATEWAY": ipaddress.ip_address(settings.get("lab_resource_gateway")),
         "DNS": ",".join(str(ipaddress.ip_address(server)) for server in settings.get("lab_upstream_dns")),
         "HOSTNAME": node["fqdn"],
+        "IPV6_METHOD": "disabled" if settings.get("lab_disable_ipv6") else "auto",
         "ADMIN_USER": user,
         "SSH_KEYS": "\n".join(f'sshkey --username={user} "{key}"' for key in public_keys),
     })

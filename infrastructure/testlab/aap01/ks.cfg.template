@@ -65,6 +65,9 @@ echo '${ADMIN_USER} ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/${ADMIN_USER}
 chmod 0440 /etc/sudoers.d/${ADMIN_USER}
 # Key-only SSH.
 printf 'PasswordAuthentication no\nPermitRootLogin no\n' > /etc/ssh/sshd_config.d/10-testlab.conf
+# IPv6 on the network card, from lab_disable_ipv6. The network command's own
+# --noipv6 is not enough: RHEL 9 then leaves IPv6 to the kernel, which keeps it on.
+sed -i '/^\[ipv6\]/,/^\[/ s/^method=.*/method=${IPV6_METHOD}/' /etc/NetworkManager/system-connections/*.nmconnection
 chown -R ${ADMIN_USER}:${ADMIN_USER} /home/${ADMIN_USER}/testlab-seed
 chmod 0700 /home/${ADMIN_USER}/testlab-seed/bootstrap-aap01.sh
 restorecon -R /home/${ADMIN_USER}

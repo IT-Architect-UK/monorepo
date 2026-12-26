@@ -1,0 +1,8 @@
+{# Short summary of an IPv6 run: what lab.sh prints at the end. #}
+IPv6: {{ 'off' if lab_disable_ipv6 | bool else 'on' }} wanted on every server   {{ now(fmt='%Y-%m-%d %H:%M') }}{{ '   (preview: nothing was changed)' if ansible_check_mode else '' }}
+
+{% for name in lab_ipv6_servers %}
+{%   set server = hostvars[name] %}
+{%   set state = 'IPv6 is ' ~ ('off' if server.lab_ipv6_is_off | bool else 'on') if server.lab_ipv6_is_off is defined else 'left alone' %}
+{{ '%-16s' | format(name) }} {{ '%-15s' | format(server.ansible_host) }} {{ state }}{{ ', put back: ' ~ server.lab_ipv6_put_back if server.lab_ipv6_put_back is defined else '' }}{{ ', would change' if ansible_check_mode and server.lab_ipv6_is_off | bool != lab_disable_ipv6 | bool else '' }}
+{% endfor %}

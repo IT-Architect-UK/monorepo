@@ -1,0 +1,20 @@
+---
+# Sets lab_ipv6_is_off: true when no network card has an IPv6 address. Windows
+# keeps ::1 for itself even when IPv6 is off.
+- name: Look for IPv6 addresses
+  ansible.windows.win_powershell:
+    script: |
+      $Ansible.Changed = $false
+      $cards = @(Get-NetAdapter -Physical | Where-Object Status -eq 'Up')
+      if (-not $cards) { throw 'No connected network card found.' }
+      @(Get-NetIPAddress -AddressFamily IPv6 -ErrorAction SilentlyContinue |
+          Where-Object InterfaceIndex -in $cards.ifIndex).Count
+  register: lab_ipv6_count
+  check_mode: false
+  until: lab_ipv6_count is succeeded
+  retries: 5
+  delay: 5
+
+- name: Note the result
+  ansible.builtin.set_fact:
+    lab_ipv6_is_off: "{{ lab_ipv6_count.output | first | int == 0 }}"

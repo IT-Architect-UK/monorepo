@@ -1,0 +1,24 @@
+---
+# The lab_ad health checks on this DC, once it answers. Fails if any fails.
+- name: Wait for Active Directory
+  ansible.builtin.include_role:
+    name: lab_ad
+    tasks_from: wait_ready
+
+- name: Run the health checks
+  ansible.builtin.include_role:
+    name: lab_ad
+    tasks_from: verify
+
+- name: Stop if one failed
+  ansible.builtin.assert:
+    that: lab_ipv6_failed | length == 0
+    fail_msg: "{{ inventory_hostname }}: {{ lab_ipv6_failed | join('; ') }}"
+    success_msg: "{{ inventory_hostname }} is healthy."
+  vars:
+    lab_ipv6_failed: >-
+      {%- set out = [] -%}
+      {%- for result in lab_ad_verify_results if not result.ok -%}
+      {%-   set _ = out.append(result.check ~ ': ' ~ result.detail) -%}
+      {%- endfor -%}
+      {{ out }}

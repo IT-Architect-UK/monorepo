@@ -57,7 +57,7 @@ server name, language and time zone, the Windows edition and product key.
 
 - Any other hypervisor: Hyper-V, Proxmox, VMware Workstation, or ESXi without vCenter
 - Any other firewall or router, or a network with no router of its own
-- One network for everything, IPv6, or servers with DHCP addresses
+- One network for everything, IPv6 (it is turned off on every server), or servers with DHCP addresses
 - An internet connection through a proxy, or none
 - A different Linux for the lab's servers, or an existing domain, WSUS or GitLab
 
@@ -210,6 +210,25 @@ idempotent: after a failure, fix the cause and run the same command again.
 | Automation platform | `aap` | Ansible Automation Platform on AAP01: web page, sign-in with lab accounts, teams and the first jobs: [docs/aap.md](docs/aap.md) | Built |
 | Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Planned |
 | Server builds | `servers` | CSV deployment with build layers 4 to 10 | Planned |
+
+## IPv6
+
+Every server is built with IPv6 off, set by `lab_disable_ipv6` in `lab.yml`. Servers
+built before that, or after you change the setting in `local.yml`, get it with:
+
+```bash
+~/monorepo/infrastructure/testlab/lab.sh ipv6     # add --check to only preview
+```
+
+It touches nothing else. The Linux servers are not interrupted. Windows reads the
+setting only when it starts, so the Windows servers that need it are restarted, one
+at a time, the DCs last. After each DC the Active Directory health checks run. A DC
+that fails them gets IPv6 back, and the run stops before the next DC. To undo it everywhere,
+set `lab_disable_ipv6: false` in `local.yml` and run it again.
+
+Microsoft [advises against](https://learn.microsoft.com/troubleshoot/windows-server/networking/configure-ipv6-in-windows)
+turning IPv6 off on Windows, because some components may need it. This lab does it
+anyway, checks what it relies on, and can go back.
 
 ## Destroy
 

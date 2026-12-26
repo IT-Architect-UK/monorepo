@@ -1,0 +1,43 @@
+---
+# =============================================================================
+# roles/lab_ipv6 — windows.yml: IPv6 through Windows' own setting
+# =============================================================================
+# DisabledComponents is the value Microsoft documents: 0xFF is off, 0 is the
+# Windows default. (0xFFFFFFFF, often seen in guides, slows every start down.)
+#   https://learn.microsoft.com/troubleshoot/windows-server/networking/configure-ipv6-in-windows
+#
+# Windows reads it only when it starts, so the server is restarted, but only
+# when the setting is not in effect yet. The IPv6 tick box in the network
+# card's properties does not follow this setting and stays ticked.
+# =============================================================================
+
+- name: Save the setting
+  ansible.windows.win_regedit:
+    path: HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters
+    name: DisabledComponents
+    data: "{{ 0xFF if lab_ipv6_disable | bool else 0 }}"
+    type: dword
+  register: lab_ipv6_setting
+
+- name: See whether IPv6 is on now
+  ansible.builtin.include_tasks: windows_state.yml
+
+- name: Restart {{ inventory_hostname }} so that Windows reads it
+  ansible.windows.win_reboot:
+    reboot_timeout: "{{ lab_ipv6_reboot_timeout }}"
+  when: lab_ipv6_setting is changed or lab_ipv6_is_off | bool != lab_ipv6_disable | bool
+  register: lab_ipv6_restart
+
+- name: Check that it took effect
+  when:
+    - lab_ipv6_restart is not skipped
+    - not ansible_check_mode
+  block:
+    - name: See whether IPv6 is on after the restart
+      ansible.builtin.include_tasks: windows_state.yml
+
+    - name: Stop if nothing changed
+      ansible.builtin.assert:
+        that: lab_ipv6_is_off | bool == lab_ipv6_disable | bool
+        fail_msg: "IPv6 is still {{ 'off' if lab_ipv6_is_off | bool else 'on' }} on {{ inventory_hostname }} after the restart."
+        quiet: true

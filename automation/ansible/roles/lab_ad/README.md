@@ -11,7 +11,7 @@ the stages run on different domain controllers in a fixed order.
 | `replica` | Other DCs | Points DNS at the first DC and promotes into the lab site with DNS |
 | `dns_client` | Every DC | DNS servers in the recommended order: partner DCs, itself, loopback |
 | `objects` | First DC | OUs, groups and service accounts from the CSV files in `infrastructure/testlab/data/`, GPO inheritance blocks, and `redircmp` |
-| `verify` | Every DC | dcdiag, replication, partners, SYSVOL and DNS checks, retried while a new DC settles; results go to the run summary |
+| `verify` | Every DC | dcdiag, replication, partners, LDAP over UDP, SYSVOL and DNS checks, retried while a new DC settles; results go to the run summary |
 
 Every stage is idempotent.
 

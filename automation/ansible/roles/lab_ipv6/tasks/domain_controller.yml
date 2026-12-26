@@ -1,0 +1,41 @@
+---
+# =============================================================================
+# roles/lab_ipv6 — domain_controller.yml: one DC, checked, or put back
+# =============================================================================
+# Microsoft warns that a DC can stop answering LDAP over UDP, which is how
+# computers find a DC, when IPv6 is off. So after the restart every AD health
+# check runs, that one included. If the DC fails them, IPv6 goes back to how it
+# was on this DC, and lab_ipv6_put_back holds the reason. Run it on one DC at a
+# time.
+# =============================================================================
+
+- name: See whether IPv6 is on before the change
+  ansible.builtin.include_tasks: windows_state.yml
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    lab_ipv6_was_off: "{{ lab_ipv6_is_off | bool }}"
+
+- name: Change {{ inventory_hostname }} and check it
+  block:
+    - name: Set IPv6
+      ansible.builtin.include_tasks: windows.yml
+
+    - name: Check that Active Directory is healthy
+      ansible.builtin.include_tasks: domain_controller_check.yml
+      # A preview restarts nothing, and the checks cannot run in one.
+      when: not ansible_check_mode
+
+  rescue:
+    # The playbook leaves the other DCs alone, and fails, when this is set.
+    - name: Remember why
+      ansible.builtin.set_fact:
+        lab_ipv6_put_back: "{{ ansible_failed_result.msg | default('the change failed') }}"
+
+    - name: Put IPv6 back as it was
+      ansible.builtin.include_tasks: windows.yml
+      vars:
+        lab_ipv6_disable: "{{ lab_ipv6_was_off }}"
+
+    - name: Check that Active Directory is healthy again
+      ansible.builtin.include_tasks: domain_controller_check.yml
