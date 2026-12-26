@@ -472,3 +472,25 @@ def test_an_untested_vsphere_or_a_small_host_is_said(tmp_path, monkeypatch, vers
         name="esxi", config=types.SimpleNamespace(product=types.SimpleNamespace(version=version)),
         summary=types.SimpleNamespace(hardware=types.SimpleNamespace(memorySize=memory * 1024 ** 3))))
     assert len(said) == notes
+
+
+# ── Who may sign in to AAP01 ────────────────────────────────────────────────
+
+def test_every_key_aap01_accepts_is_kept_for_the_next_one(tmp_path, monkeypatch, settings):
+    launcher = testlab.Launcher(tmp_path)
+    own, mine = launcher.node.public_key, "ssh-ed25519 AAAAmine my key"
+    monkeypatch.setattr(launcher.node, "need", lambda command, what:
+                        "lab_domain: lab.test" if "local.yml" in command else f"# a comment\n{mine}\n\n{own}\n")
+    launcher.fetch_settings()
+    saved = yaml.safe_load(launcher.settings.path.read_text())
+    assert saved["lab_control_node_ssh_public_keys"] == [mine, own]
+    assert sorted(launcher.ssh_keys()) == sorted([own, mine])
+
+
+def test_only_missing_keys_are_added_to_aap01(tmp_path, monkeypatch, settings):
+    aap01, sent = testlab.Launcher(tmp_path).node, []
+    monkeypatch.setattr(aap01, "need", lambda command, what, send=b"":
+                        sent.append(send) if ">>" in command else "ssh-ed25519 AAAAold laptop")
+    assert aap01.allow(["ssh-ed25519 AAAAold renamed", "ssh-ed25519 AAAAnew"]) == ["ssh-ed25519 AAAAnew"]
+    assert sent == [b"\nssh-ed25519 AAAAnew\n"]
+    assert aap01.allow(["ssh-ed25519 AAAAold"]) == [] and len(sent) == 1

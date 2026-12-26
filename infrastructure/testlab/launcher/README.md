@@ -98,6 +98,10 @@ only its admin user can read. It is never on the install disc or in a log.
    places as private.
 6. Gives the Red Hat registration back and deletes AAP01 and its install disc.
 
+The saved settings list every SSH key that AAP01 accepted, so the next one accepts them
+too. To add a key later, put it in `lab_control_node_ssh_public_keys` in this
+computer's `local.yml` and run `build` again.
+
 If a step before the last fails, AAP01 is kept. The next `build` puts the newest
 saved copy back before it builds GitLab, from either place, so it also works from
 another computer.

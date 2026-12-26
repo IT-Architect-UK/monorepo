@@ -213,13 +213,24 @@ class Node:
             extra.append("vault.yml")
         return extra
 
-    def save(self) -> tuple[Path, int]:
+    def allow(self, keys: list[str]) -> list[str]:
+        """Let these public keys sign in too. Returns the ones that could not before."""
+        known = self.need("cat ~/.ssh/authorized_keys", "read its SSH keys")
+        new = [key for key in keys if key.split()[1] not in known]
+        if new:
+            # Starts on a new line, in case the last one in the file has no line end.
+            self.need("cat >> ~/.ssh/authorized_keys", "add SSH keys", ("\n" + "\n".join(new) + "\n").encode())
+        return new
+
+    def save(self, settings: bytes) -> tuple[Path, int]:
         """Copy what only AAP01 has to this computer, and prove the copy is whole.
 
-        Returns the archive and how many team repositories are in it.
+        settings is the local.yml to keep in it: AAP01's own does not say which
+        SSH keys it lets in. Returns the archive and how many team repositories are in it.
         """
+        self.write("testlab-backups/local.yml", settings)
         remote = self.need(
-            f"umask 077 && mkdir -p {' '.join(KEPT)} && cp {LOCAL_YML} testlab-backups/local.yml && f=$(mktemp) "
+            f"umask 077 && mkdir -p {' '.join(KEPT)} && f=$(mktemp) "
             f"&& tar -czf $f {' '.join(KEPT)} && echo $f", "pack the saved files").splitlines()[-1]
         expected = self.need(f"sha256sum {remote}", "check the packed files").split()[0]
         folder = self.home / "saved"

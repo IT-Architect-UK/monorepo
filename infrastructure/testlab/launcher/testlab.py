@@ -218,10 +218,9 @@ class Launcher:
             if name not in self.settings.local:
                 self.settings.set(name, value)
         keys = self.node.need("cat ~/.ssh/authorized_keys", "read its SSH keys").splitlines()
-        own = self.node.public_key.split()[1]
-        others = [k.strip() for k in keys if k.startswith(("ssh-", "ecdsa-", "sk-")) and own not in k]
-        self.settings.set("lab_control_node_ssh_public_keys", others,
-                          "Your own SSH public keys, allowed to sign in to the control node.")
+        self.settings.set("lab_control_node_ssh_public_keys",
+                          [key.strip() for key in keys if key.startswith(("ssh-", "ecdsa-", "sk-"))],
+                          "SSH public keys that may sign in to the control node.")
 
     def find_node(self) -> object | None:
         """The control node's VM, if there is one. From then on every message calls it what vCenter does."""
@@ -366,6 +365,8 @@ class Launcher:
         else:
             self.node.connect_or_explain()
         self.prove_identity(vm)
+        if added := self.node.allow(self.ssh_keys()):
+            console.ok(f"SSH keys added from the settings: {len(added)}")
 
         if self.vcenter.mark(vm) == INSTALLING:
             self.restore_saved()
@@ -392,7 +393,7 @@ class Launcher:
                            f"\n# Company prefix at the start of every server name.\n{line}".encode())
 
     def create(self) -> object:
-        keys = [self.node.public_key, *(self.settings.get("lab_control_node_ssh_public_keys") or [])]
+        keys = self.ssh_keys()
         if any('"' in key or "\n" in key for key in keys):
             raise console.Stop("lab_control_node_ssh_public_keys must be plain OpenSSH public keys, without quotes.")
         path = f"{self.datastore_folder}/{self.node.name.lower()}-oemdrv.iso"
@@ -405,6 +406,11 @@ class Launcher:
         console.ok(f"{self.node.name} created and started: Red Hat Enterprise Linux installs by itself, "
                    "in about 15 minutes")
         return vm
+
+    def ssh_keys(self) -> list[str]:
+        """Every key that may sign in to AAP01: this computer's, and those in the settings. Each once."""
+        keys = [self.node.public_key, *(self.settings.get("lab_control_node_ssh_public_keys") or [])]
+        return list({key.split()[1]: key for key in keys}.values())
 
     def prove_identity(self, vm: object) -> None:
         """Stop unless the machine signed in to is this VM, and is a lab control node."""
@@ -533,7 +539,7 @@ class Launcher:
         """Two verified copies of what only AAP01 has. Anything less stops the destroy."""
         console.step(f"Saving what only {self.node.name} has")
         self.fetch_settings()
-        archive, repositories = self.node.save()
+        archive, repositories = self.node.save(self.settings.path.read_bytes())
         console.ok(f"{archive} ({repositories} team repositories)")
         store, folder = str(self.settings.get("lab_vcenter_datastore")), f"{self.datastore_folder}/saved"
         self.vcenter.upload(store, f"{folder}/{archive.name}", archive.read_bytes())
