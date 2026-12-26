@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# testlab-remove-aap.yml — take AAP off the control node
+# =============================================================================
+# The part that "destroy aap" and "destroy all" share; not run on its own.
+# Does nothing if AAP is not there. See roles/lab_aap/tasks/remove.yml.
+# =============================================================================
+
+- name: Find this server
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add it as a host of its own, as root
+      ansible.builtin.add_host:
+        name: "{{ lab_aap_hostname }}"
+        groups: [lab_aap_host]
+        ansible_connection: local
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+
+- name: Remove AAP
+  hosts: lab_aap_host
+  gather_facts: false
+
+  module_defaults:
+    group/community.vmware.vmware:
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+
+  tasks:
+    - name: AAP, its account and its disk
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: remove

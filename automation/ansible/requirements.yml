@@ -39,3 +39,9 @@ collections:
   - name: microsoft.ad
     # 1.11.0 added cs_template (the lab's certificate template).
     version: ">=1.11.0"
+  # Everything inside Ansible Automation Platform: sign-in, teams, roles, job
+  # templates (testlab-aap.yml). Red Hat's own collection, which it publishes
+  # for subscribers only, so it comes from its public source, fixed at one commit.
+  - name: https://github.com/ansible/ansible.platform.git
+    type: git
+    version: 541b256598a4bae049f638f1492624a5e2192da7

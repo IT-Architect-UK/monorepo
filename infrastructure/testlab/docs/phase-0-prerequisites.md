@@ -66,6 +66,7 @@ not change, so nothing else needs editing.
       ([source-files.md](source-files.md#2-the-seed-store)). It can stay empty
       until the binary repository step.
 
+- [ ] The Red Hat API token is in Bitwarden ([aap.md](aap.md#before-the-first-run)).
 - [ ] The OPNsense API user exists, and its key and secret are in Bitwarden
       ([network.md](network.md#one-time-setup-the-api-user)).
 

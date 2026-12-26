@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# jobs/sync-team-scripts.yml — copy the team scripts from GitLab now
+# =============================================================================
+# Runs as a job in Ansible Automation Platform ("Sync team scripts now"). The
+# binary repository server copies the scripts by itself every few minutes; this
+# starts the same copy at once, for someone who has just merged a change.
+#
+# AAP signs in as an account that may start that one service and nothing else.
+# Its inventory gives the server's SSH host key (roles/lab_aap).
+# =============================================================================
+
+- name: Know the server
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Save its SSH host key
+      ansible.builtin.copy:
+        content: |
+          {% for host in groups['binary_repository'] %}
+          {{ host }} {{ hostvars[host].lab_host_key }}
+          {% endfor %}
+        dest: /tmp/lab_known_hosts
+        mode: "0644"
+      changed_when: false
+
+- name: Sync the team scripts
+  hosts: binary_repository
+  gather_facts: false
+  tasks:
+    # Waits until the copy is done. raw, because the account's one sudo right
+    # is this exact command.
+    - name: Start the script sync
+      ansible.builtin.raw: sudo -n /usr/bin/systemctl start testlab-script-sync.service
+      register: start
+      changed_when: true
+      # The result below says what went wrong.
+      failed_when: false
+
+    - name: Read the result
+      ansible.builtin.slurp:
+        src: "{{ lab_script_sync_status }}"
+      register: status
+
+    - name: Result
+      ansible.builtin.assert:
+        that:
+          - start.rc == 0
+          - result.result == 'ok'
+        fail_msg: "{{ result.message if result.result != 'ok' else 'It did not start: ' ~ start.stdout ~ start.stderr }}"
+        success_msg: "{{ result.message }} ({{ result.finished }})"
+      vars:
+        result: "{{ status.content | b64decode | from_json }}"

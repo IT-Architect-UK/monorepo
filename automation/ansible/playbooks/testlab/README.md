@@ -13,9 +13,11 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | Playbook | What it does |
 |----------|--------------|
 | `testlab-create.yml` | Every phase in order (tagged by phase, idempotent). `lab.sh all` runs them one by one and ends with one summary |
-| `testlab-destroy.yml` | Removes the whole lab except the control node: saves the team repositories, gives back the Red Hat registrations, then removes lab VMs, templates, build media, folders and tag (never the ISO library) and every `LAB_` firewall object. `lab.sh destroy all` asks for the confirmation it needs; add `--check` to preview |
+| `testlab-destroy.yml` | Removes the whole lab except the control node: saves the team repositories, takes AAP off the control node, gives back the Red Hat registrations, then removes lab VMs, templates, build media, folders and tag (never the ISO library) and every `LAB_` firewall object. `lab.sh destroy all` asks for the confirmation it needs; add `--check` to preview |
 | `testlab-destroy-repositories.yml` | Undoes only the repositories phase (CA01, WSUS01, FILE01 and their objects in AD and on the DCs), keeping the DCs. Needs `-e confirm_destroy=testlab.private`; `lab.sh destroy repositories` asks for it |
 | `testlab-destroy-gitlab.yml` | Undoes only the gitlab phase (GITLAB01, RUNNER01 and their records), after saving the team repositories. `lab.sh destroy gitlab` asks for the confirmation it needs |
+| `testlab-destroy-aap.yml` | Undoes only the aap phase: Ansible Automation Platform, its account and its disk, but not the control node. `lab.sh destroy aap` asks for the confirmation it needs |
+| `testlab-remove-aap.yml` | Takes AAP off the control node; both destroys that touch it run it |
 | `testlab-save-scripts.yml` | Saves the team repositories to the control node; both destroys that touch GitLab run it first |
 | `testlab-names.yml` | Works out every server name and says what is wrong if one cannot be used. Changes nothing; `lab.sh names` shows the result |
 | `testlab-foundation.yml` | vCenter folders, the `testlab` tag, the build media folder |
@@ -24,6 +26,10 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `testlab-identity.yml` | The testlab.private forest: builds DC01 and DC02 from the ISO, then DNS, site, OUs, groups and service accounts, and health checks with a short summary |
 | `testlab-repositories.yml` | CA01 (enterprise root CA, LDAPS on the DCs), WSUS01 (WSUS over HTTPS and its client GPO) and FILE01 (RHEL 9 binary repository with the seed sync), then end-to-end tests and a short summary |
 | `testlab-gitlab.yml` | GITLAB01 (GitLab CE with AD sign-in, team repositories), RUNNER01 (copies this repository from GitHub) and FILE01's team script sync, then end-to-end tests and a short summary |
+| `testlab-aap.yml` | Ansible Automation Platform on AAP01: download, installation, sign-in with AD accounts, teams, permissions and job templates, then end-to-end tests and a short summary |
+
+The playbooks in `jobs/` are not run from here: they are the job templates in Ansible
+Automation Platform ([aap.md](../../../../infrastructure/testlab/docs/aap.md)).
 
 Server names come from the naming standard ([server-names.md](../../../../infrastructure/testlab/docs/server-names.md));
 this page uses their short names. `filter_plugins/lab_naming.py` works them out, and

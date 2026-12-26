@@ -101,7 +101,8 @@ every 15 minutes:
 
 Logs: `journalctl -u testlab-script-sync`. Last result:
 `/srv/repo/script-sync-status.json`. To copy now:
-`sudo systemctl start testlab-script-sync`.
+`sudo systemctl start testlab-script-sync`, or run **Sync team scripts now** in
+Ansible Automation Platform ([aap.md](aap.md)).
 
 ## Before the first run
 
@@ -162,4 +163,4 @@ along [GitLab's upgrade path](https://docs.gitlab.com/update/upgrade_paths/).
   commits in its history.
 - **The copy job's token** lasts a year at most (GitLab's own limit). Every run
   of the phase renews it, so run it at least once a year.
-- **Copying scripts onto servers** belongs to the AAP step.
+- **Copying scripts onto servers** belongs to the server builds phase.

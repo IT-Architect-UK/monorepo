@@ -25,6 +25,7 @@ what this program needs. All the work is here, so both behave the same.
 
 import argparse
 import os
+import re
 import socket
 import sys
 import time
@@ -41,7 +42,7 @@ import firewall
 from bitwarden import Bitwarden, fill_secret_ids, names_seen, sign_in
 from choices import Choices, accounts
 from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node, NotAllowed, repositories_saved, saved_date, settings_in
-from settings import COMPANY_PREFIX, Question, Settings, to_yaml
+from settings import Question, Settings, to_yaml
 from vcenter import INSTALLING, READY, Unreachable, VCenter
 
 SMALLEST_ISO = 1024 ** 3  # a smaller "DVD" is an upload that has not finished
@@ -365,6 +366,7 @@ class Launcher:
         else:
             self.node.connect_or_explain()
         self.prove_identity(vm)
+        self.grow_if_needed(vm)
         if added := self.node.allow(self.ssh_keys()):
             console.ok(f"SSH keys added from the settings: {len(added)}")
 
@@ -378,19 +380,41 @@ class Launcher:
             raise console.Stop(f"Setting up {self.node.name} did not finish. "
                                "Put right what it says above, then run the same command to carry on.")
         self.vcenter.set_mark(vm, READY)
-        self.pass_on_prefix()
+        self.pass_on_new_settings()
 
         self.follow("all")
         console.step("The whole lab is built")
         console.note(f"Sign in to {self.node.name}: ssh -i \"{self.node.key_file}\" {self.node.user}@{self.node.address}")
 
-    def pass_on_prefix(self) -> None:
-        """Give an AAP01 set up before the company prefix was a question the answer given here."""
-        line = f"{COMPANY_PREFIX}: {to_yaml(self.settings.get(COMPANY_PREFIX))}\n"
-        code, _ = self.node.run(f"grep -q '^{COMPANY_PREFIX}:' {LOCAL_YML}")
-        if code != 0:
-            self.node.need(f"cat >> {LOCAL_YML}", "save the company prefix",
-                           f"\n# Company prefix at the start of every server name.\n{line}".encode())
+    def grow_if_needed(self, vm: object) -> None:
+        """Give an AAP01 built when the lab needed less what lab.yml says now. It restarts once."""
+        cpu, memory_mb = (int(self.settings.get(f"lab_control_node_{part}")) for part in ("cpu", "memory_mb"))
+        if not self.vcenter.too_small(vm, cpu, memory_mb):
+            return
+        if self.is_running_lab():
+            raise console.Stop(f"{self.node.name} needs more memory, which takes a restart, but it is running a lab "
+                               "phase now. Use the watch command to see it, and run this again when it has finished.")
+        console.note(f"Giving {self.node.name} {cpu} virtual CPUs and {memory_mb // 1024} GB of memory. It restarts once.")
+        self.node.close()
+        self.vcenter.grow(vm, cpu, memory_mb)
+        self.node.wait(10)
+        console.ok(f"{self.node.name} has {cpu} virtual CPUs and {memory_mb // 1024} GB of memory")
+
+    def is_running_lab(self) -> bool:
+        """Is a lab.sh run going on there? The same test as lab.sh's own (run_active)."""
+        code, _ = self.node.run(
+            f"{{ read -r pid; read -r _; read -r log; }} < {RUN_FILE} && test ! -f \"$log.rc\" "
+            "&& grep -qF \"$log\" \"/proc/$pid/cmdline\"")
+        return code == 0
+
+    def pass_on_new_settings(self) -> None:
+        """Give an AAP01 set up before a question was added the answer given here."""
+        there = self.node.need(f"cat {LOCAL_YML}", "read local.yml")
+        for question in self.settings.questions():
+            if question.name in self.settings.local and not re.search(rf"^{question.name}:", there, re.MULTILINE):
+                line = f"{question.name}: {to_yaml(self.settings.local[question.name])}"
+                self.node.need(f"cat >> {LOCAL_YML}", f"save {question.name}",
+                               f"\n# {question.comment}\n{line}\n".encode())
 
     def create(self) -> object:
         keys = self.ssh_keys()

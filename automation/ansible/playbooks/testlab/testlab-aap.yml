@@ -1,0 +1,417 @@
+---
+# =============================================================================
+# testlab-aap.yml — Ansible Automation Platform on the control node
+# =============================================================================
+# Installs AAP on AAP01, the server this runs on, and sets it up: web page,
+# sign-in with lab accounts, teams, permissions and the first two jobs.
+#
+#   1. checks everything it depends on, before changing anything
+#   2. updates the directory (groups, accounts, DNS) on the first DC
+#   3. gives AAP a disk and a Linux account of its own on AAP01
+#   4. gets the setup bundle and the subscription manifest: from the binary
+#      repository, or else from Red Hat, and then keeps them on the seed store
+#   5. HTTPS certificate from the lab CA, then Red Hat's installer
+#   6. sign-in, teams, project, inventory, job templates and permissions
+#   7. tests all of it with temporary AD accounts and writes a short summary
+#
+# Every stage is idempotent: after a failure, fix the cause and run it again.
+# Usually run through infrastructure/testlab/lab.sh aap, or:
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-aap.yml
+#
+# Needs the identity, repositories and gitlab phases first. See
+# infrastructure/testlab/docs/aap.md.
+# =============================================================================
+
+- name: Check what this phase depends on
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+          - lab_bws_binary_repo_password_id
+
+  tasks:
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
+    # ── Who is who ────────────────────────────────────────────────────────────
+    - name: Pick out the servers this phase needs
+      ansible.builtin.set_fact:
+        lab_aap_server: "{{ lab_resource_servers | selectattr('role', 'equalto', 'aap') | first }}"
+        lab_aap_gitlab: "{{ lab_resource_servers | selectattr('role', 'equalto', 'gitlab') | first }}"
+        lab_aap_file: "{{ lab_resource_servers | selectattr('role', 'equalto', 'binary_repository') | first }}"
+        lab_aap_ca: "{{ lab_resource_servers | selectattr('role', 'equalto', 'certificate_authority') | first }}"
+        lab_aap_dcs: "{{ lab_resource_servers | selectattr('role', 'equalto', lab_ad_dc_role) | list }}"
+
+    # ── Pre-checks: nothing is changed until all of these pass ────────────────
+    - name: Read how much memory this server has
+      ansible.builtin.setup:
+        gather_subset: [hardware]
+        filter: [ansible_memtotal_mb]
+
+    # Linux reports a little less than vCenter gives.
+    - name: Check it is enough
+      ansible.builtin.assert:
+        that: ansible_facts.memtotal_mb >= lab_control_node_memory_mb * 0.9
+        fail_msg: >-
+          {{ lab_aap_server.hostname }} has {{ (ansible_facts.memtotal_mb / 1024) | round(1) }} GB of memory, and AAP needs
+          {{ (lab_control_node_memory_mb / 1024) | int }} GB. Run the launcher's build command from your own computer
+          (testlab.ps1 build or testlab.sh build): it adds the memory, then carries on here. Nothing has been changed.
+        quiet: true
+
+    - name: Check every team has its AD group
+      ansible.builtin.assert:
+        that: lab_aap_missing_groups | length == 0
+        fail_msg: >-
+          lab.yml names AD groups for AAP that are not in {{ lab_ad_groups_csv | basename }}:
+          {{ lab_aap_missing_groups | join(', ') }}. Nothing has been changed.
+        quiet: true
+      vars:
+        lab_aap_missing_groups: >-
+          {{ ([lab_aap_admins_group] + lab_aap_teams | map(attribute='ad_group') | list)
+             | difference(lookup('ansible.builtin.file', lab_ad_groups_csv) | community.general.from_csv | map(attribute='name') | list) }}
+
+    - name: Check the other servers answer
+      ansible.builtin.wait_for:
+        host: "{{ item.ip_address }}"
+        port: "{{ lab_windows_winrm_port if 'Windows' in item.os else 443 }}"
+        timeout: 10
+      loop: "{{ lab_aap_dcs + [lab_aap_ca, lab_aap_file, lab_aap_gitlab] }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      register: lab_aap_server_check
+      failed_when: false
+
+    - name: Stop if one of them is down
+      ansible.builtin.assert:
+        that: lab_aap_down | length == 0
+        fail_msg: >-
+          {{ lab_aap_down | join(', ') }} did not answer. Run the identity, repositories and gitlab
+          phases first, or start the server. Nothing has been changed.
+        quiet: true
+      vars:
+        lab_aap_down: >-
+          {{ lab_aap_server_check.results | rejectattr('state', 'defined') | map(attribute='item.hostname') | list }}
+
+    - name: Read the lab CA certificate this server trusts
+      ansible.builtin.slurp:
+        src: "{{ lab_pki_root_anchor }}"
+      register: lab_aap_root_ca
+      failed_when: false
+
+    - name: Stop if there is none
+      ansible.builtin.assert:
+        that: lab_aap_root_ca.content is defined
+        fail_msg: >-
+          There is no lab CA certificate at {{ lab_pki_root_anchor }}. Run the
+          repositories phase first. Nothing has been changed.
+        quiet: true
+
+    # ── This run's inventory ──────────────────────────────────────────────────
+    - name: Read the Administrator password once for the WinRM connections
+      ansible.builtin.set_fact:
+        lab_aap_windows_password: "{{ lab_template_admin_password }}"
+      no_log: true
+
+    - name: Add the first domain controller and the CA server
+      ansible.builtin.add_host:
+        name: "{{ item.0.hostname }}"
+        groups: "{{ item.1 }}"
+        ansible_host: "{{ item.0.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_aap_windows_password }}"
+        # Hosts added at run time have no inventory_dir, so pass the data folder on.
+        lab_data_dir: "{{ lab_data_dir }}"
+        # What the repositories phase learned when it made the CA.
+        lab_pki_root_pem: "{{ lab_aap_root_ca.content | b64decode }}"
+        lab_pki_ca_config: "{{ lab_aap_ca.hostname }}.{{ lab_domain }}\\{{ lab_pki_ca_common_name }}"
+      loop:
+        - ["{{ lab_aap_dcs[0] }}", [lab_dc_first]]
+        - ["{{ lab_aap_ca }}", [lab_certificate_authority]]
+      loop_control:
+        label: "{{ item.0.hostname }}"
+      no_log: true
+
+    - name: Add the Linux servers
+      ansible.builtin.add_host:
+        name: "{{ item.0.hostname }}"
+        groups: "{{ item.1 }}"
+        ansible_host: "{{ item.0.ip_address }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+        lab_aap_control_node_ip: "{{ lab_aap_server.ip_address }}"
+      loop:
+        - ["{{ lab_aap_file }}", [lab_binary_repository]]
+        - ["{{ lab_aap_gitlab }}", [lab_gitlab_host]]
+      loop_control:
+        label: "{{ item.0.hostname }}"
+
+    # The same machine as localhost, but as root and with the system's own
+    # Python, as the server roles expect.
+    - name: Add this server
+      ansible.builtin.add_host:
+        name: "{{ lab_aap_server.hostname }}"
+        groups: [lab_aap_host]
+        ansible_host: "{{ lab_aap_server.ip_address }}"
+        ansible_connection: local
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+
+- name: Update the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Groups and accounts from the CSV files
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: objects
+
+    - name: DNS records for every shared server, and AAP's address
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: site
+
+    - name: Account AAP looks people up with
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: ldap_account
+
+- name: Prepare AAP's disk, account and certificate request
+  hosts: lab_aap_host
+  gather_facts: false
+  vars: &aap_tls
+    lab_rhel_server_tls_names: ["{{ lab_aap_address }}", "{{ lab_aap_fqdn }}"]
+    lab_rhel_server_tls_dir: /etc/testlab/aap-tls
+
+  module_defaults:
+    group/vmware.vmware.vmware: *vcenter
+    group/community.vmware.vmware: *vcenter
+
+  tasks:
+    - name: Wait until this server finds AAP's address
+      ansible.builtin.command:
+        argv: [getent, hosts, "{{ item }}"]
+      loop: ["{{ lab_aap_fqdn }}", "{{ lab_aap_address }}"]
+      register: lab_aap_lookup
+      until: lab_aap_lookup.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Disk
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: disk
+
+    - name: Account
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: account
+
+    - name: Certificate request, if a new one is needed
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: tls_request
+
+- name: Get AAP's files
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Setup bundle and subscription manifest
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: files
+
+    - name: SSH key for the script sync job
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: sync_key
+
+- name: Prepare the binary repository server
+  hosts: lab_binary_repository
+  gather_facts: false
+  tasks:
+    - name: Keep the files that came from Red Hat
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: seed_add
+      vars:
+        lab_binary_repo_add: "{{ hostvars['localhost'].lab_aap_new_files }}"
+      when: lab_binary_repo_add | length > 0
+
+    - name: Account for the script sync job
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: sync_account
+      vars:
+        lab_aap_sync_public_key: "{{ hostvars['localhost'].lab_aap_sync_public_key }}"
+
+- name: Sign AAP's certificate
+  hosts: lab_certificate_authority
+  gather_facts: false
+  tasks:
+    - name: Sign the request
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: sign_csr
+      vars:
+        lab_pki_csr_pem: "{{ hostvars[groups['lab_aap_host'][0]].lab_rhel_server_csr_pem }}"
+      when: lab_pki_csr_pem | length > 0
+
+- name: Install AAP
+  hosts: lab_aap_host
+  gather_facts: false
+  vars: *aap_tls
+  tasks:
+    - name: Put the certificate in place
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: tls_install
+
+    - name: Ansible Automation Platform
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: install
+
+- name: Get a GitLab token for this run
+  hosts: lab_gitlab_host
+  gather_facts: false
+  tasks:
+    - name: Administrator token, for this run only
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: access
+      vars:
+        lab_gitlab_set_admin: false
+
+- name: Set up AAP
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+  tasks:
+    # A job's playbook must be in GitLab before AAP can offer it.
+    - name: Make sure GitLab has the newest lab code
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: test_copy
+
+    - name: Read-only token for the lab code
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: git_token
+
+    - name: Sign-in, teams, jobs and permissions
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: configure
+      vars:
+        lab_aap_ldap_servers: "{{ lab_aap_dcs | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}"
+        lab_aap_sync_host_key: "{{ hostvars[groups['lab_binary_repository'][0]].lab_aap_sync_host_key }}"
+
+# ── Tests ─────────────────────────────────────────────────────────────────────
+# From here on a failed test is noted, not fatal, so that every test runs and
+# what the tests made is always removed again. The last play decides.
+
+- name: Test the server
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+  tasks:
+    - name: Web page, subscription, code and health check
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: test_server
+
+- name: Make temporary accounts
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Create them in the directory
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: test_accounts
+      vars:
+        lab_aap_test_step: create
+
+- name: Test sign-in and permissions
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Sign in as each of them
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: test_people
+
+- name: Delete the temporary accounts
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Remove them from the directory
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: test_accounts
+      vars:
+        lab_aap_test_step: delete
+
+- name: Finish and write the summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token }}"
+    lab_aap_summary_file: "{{ lab_log_dir }}/aap-summary.txt"
+    lab_aap_added: "{{ hostvars[groups['lab_binary_repository'][0]].lab_binary_repo_added | default([]) }}"
+  tasks:
+    - name: Revoke this run's GitLab token
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: access_end
+
+    - name: Write {{ lab_aap_summary_file }}
+      ansible.builtin.template:
+        src: aap-summary.txt.j2
+        dest: "{{ lab_aap_summary_file }}"
+        mode: "0600"
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_aap_summary_file).splitlines() }}"
+
+    - name: Fail the run if any test failed
+      ansible.builtin.assert:
+        that: lab_aap_failures | int == 0
+        fail_msg: "{{ lab_aap_failures }} test(s) failed. See the summary above."
+        success_msg: Ansible Automation Platform passed every test.
+      vars:
+        lab_aap_failures: "{{ lab_aap_checks | map(attribute='ok') | map('bool') | reject | list | length }}"

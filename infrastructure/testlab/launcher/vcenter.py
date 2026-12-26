@@ -24,6 +24,7 @@ from settings import Settings
 # from INSTALLING to READY once the bootstrap has finished.
 MARK = "testlab.control-node"
 INSTALLING, READY = "installing", "ready"
+SHUTDOWN_SECONDS = 300
 # Next to it, the address the VM was given, for a computer that has no settings.
 ADDRESS = "testlab.control-node.address"
 
@@ -349,6 +350,27 @@ class VCenter:
     def power_on(self, vm: object) -> None:
         if vm.runtime.powerState != "poweredOn":
             self._wait(vm.PowerOnVM_Task())
+
+    @staticmethod
+    def too_small(vm: object, cpu: int, memory_mb: int) -> bool:
+        """Has this VM less than it should? More is fine: someone may have wanted that."""
+        return vm.config.hardware.numCPU < cpu or vm.config.hardware.memoryMB < memory_mb
+
+    def grow(self, vm: object, cpu: int, memory_mb: int) -> None:
+        """Shut a VM down cleanly, give it at least this much, and start it again."""
+        vm.ShutdownGuest()
+        give_up = time.monotonic() + SHUTDOWN_SECONDS
+        while vm.runtime.powerState != "poweredOff":
+            if time.monotonic() > give_up:
+                raise console.Stop(f"{vm.name} did not shut down, so its size was not changed. "
+                                   "Shut it down in the vSphere Client, then run the same command again.")
+            time.sleep(2)
+        hardware = vm.config.hardware
+        try:
+            self._wait(vm.ReconfigVM_Task(vim.vm.ConfigSpec(
+                numCPUs=max(cpu, hardware.numCPU), memoryMB=max(memory_mb, hardware.memoryMB))))
+        finally:
+            self.power_on(vm)
 
     # ── Deleting ────────────────────────────────────────────────────────────
 

@@ -138,6 +138,10 @@ lab_bws_gitlab_admin_password_id: 00000000-0000-0000-0000-000000000000
 # (Bitwarden: svc-gitlab)
 lab_bws_gitlab_ldap_password_id: 00000000-0000-0000-0000-000000000000
 
+# Red Hat API token that downloads Ansible Automation Platform (from access.redhat.com/management/api).
+# (Bitwarden: redhat-offline-token)
+lab_bws_redhat_token_id: 00000000-0000-0000-0000-000000000000
+
 # Optional: your personal admin account's password.
 # (Bitwarden: testlab-named-admin-password)
 lab_bws_named_admin_password_id: 00000000-0000-0000-0000-000000000000

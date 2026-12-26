@@ -1,0 +1,58 @@
+---
+# =============================================================================
+# roles/lab_aap — sync_account.yml: the account that may start the script sync
+# =============================================================================
+# Runs on the binary repository server. AAP signs in with a key that only
+# works from the control node, and sudo allows one command: starting the same
+# service the timer starts. lab_aap_sync_public_key empty removes the account.
+#
+# Sets lab_aap_sync_host_key, so AAP knows this server when it connects.
+# =============================================================================
+
+- name: Create the account
+  when: lab_aap_sync_public_key | length > 0
+  block:
+    - name: Account
+      ansible.builtin.user:
+        name: "{{ lab_aap_sync_user }}"
+        comment: Starts the script sync for Ansible Automation Platform
+        password_lock: true
+
+    - name: Key
+      ansible.posix.authorized_key:
+        user: "{{ lab_aap_sync_user }}"
+        key: "{{ lab_aap_sync_public_key }}"
+        key_options: 'restrict,from="{{ lab_aap_control_node_ip }}"'
+        exclusive: true
+
+    - name: Its one sudo right
+      ansible.builtin.copy:
+        content: "{{ lab_aap_sync_user }} ALL=(root) NOPASSWD: /usr/bin/systemctl start testlab-script-sync.service\n"
+        dest: /etc/sudoers.d/testlab-{{ lab_aap_sync_user }}
+        owner: root
+        group: root
+        mode: "0440"
+        validate: visudo -cf %s
+
+    - name: Read this server's SSH host key
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: lab_aap_sync_host_key_file
+
+    - name: Keep it for AAP
+      ansible.builtin.set_fact:
+        lab_aap_sync_host_key: "{{ (lab_aap_sync_host_key_file.content | b64decode).split()[:2] | join(' ') }}"
+
+- name: Remove the account
+  when: lab_aap_sync_public_key | length == 0
+  block:
+    - name: Its sudo right
+      ansible.builtin.file:
+        path: /etc/sudoers.d/testlab-{{ lab_aap_sync_user }}
+        state: absent
+
+    - name: Account
+      ansible.builtin.user:
+        name: "{{ lab_aap_sync_user }}"
+        state: absent
+        remove: true

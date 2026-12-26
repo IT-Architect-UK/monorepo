@@ -1,0 +1,86 @@
+---
+# =============================================================================
+# roles/lab_aap — install.yml: run Red Hat's installer, if anything changed
+# =============================================================================
+# Runs on the control node as its own host, once the files and the signed
+# certificate are there. Everything the installer reads goes into one folder;
+# while that is the same as last time and AAP answers, there is nothing to do.
+# =============================================================================
+
+- name: Copy the certificate and the manifest for the installer
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ lab_aap_config_dir }}/{{ item.dest }}"
+    remote_src: true
+    owner: "{{ lab_aap_user }}"
+    group: "{{ lab_aap_user }}"
+    mode: "0600"
+  loop:
+    - { src: "{{ lab_aap_tls_dir }}/{{ lab_aap_address }}.crt", dest: aap.crt }
+    - { src: "{{ lab_aap_tls_dir }}/{{ lab_aap_address }}.key", dest: aap.key }
+    - { src: "{{ lab_pki_root_anchor }}", dest: lab-ca.crt }
+    - { src: "{{ lab_aap_files_dir }}/{{ lab_aap_manifest }}", dest: manifest.zip }
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Write the installer's inventory
+  ansible.builtin.template:
+    src: inventory.ini.j2
+    dest: "{{ lab_aap_config_dir }}/inventory.ini"
+    owner: "{{ lab_aap_user }}"
+    group: "{{ lab_aap_user }}"
+    mode: "0600"
+  no_log: true
+
+# The manifest is not in it: a new one goes in through the API (configure.yml).
+- name: Work out what should be installed
+  ansible.builtin.shell:
+    cmd: "set -o pipefail; { echo {{ lab_aap_bundle_sha256 }}; cat inventory.ini aap.crt lab-ca.crt; } | sha256sum"
+    chdir: "{{ lab_aap_config_dir }}"
+    executable: /bin/bash
+  register: lab_aap_wanted
+  changed_when: false
+
+- name: Read what is
+  ansible.builtin.slurp:
+    src: "{{ lab_aap_marker }}"
+  register: lab_aap_installed
+  failed_when: false
+
+- name: Check that it answers
+  ansible.builtin.uri: &answers
+    url: "{{ lab_aap_url }}/api/controller/v2/ping/"
+    ca_path: "{{ lab_pki_root_anchor }}"
+  when: lab_aap_installed.content | default('') | b64decode == lab_aap_wanted.stdout
+  register: lab_aap_answers
+  # It may still be starting, if the server has just been restarted.
+  until: lab_aap_answers is succeeded
+  retries: 18
+  delay: 10
+  failed_when: false
+
+- name: Install Ansible Automation Platform
+  when: lab_aap_answers.status | default(0) != 200
+  block:
+    - name: Unpack the setup bundle
+      ansible.builtin.include_tasks: unpack.yml
+
+    - name: Run the installer (about 30 to 60 minutes)
+      ansible.builtin.include_tasks: installer.yml
+      vars:
+        lab_aap_installer_playbook: ansible.containerized_installer.install
+
+    - name: Note what is installed
+      ansible.builtin.copy:
+        content: "{{ lab_aap_wanted.stdout }}"
+        dest: "{{ lab_aap_marker }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+- name: Wait for it to answer
+  ansible.builtin.uri: *answers
+  register: lab_aap_up
+  until: lab_aap_up is succeeded
+  retries: "{{ lab_aap_start_retries }}"
+  delay: 10

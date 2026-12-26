@@ -19,6 +19,7 @@
 #   identity     testlab.private forest: DCs, OUs, groups, accounts (available)
 #   repositories CA01, WSUS01 and FILE01 (the binary repository)   (available)
 #   gitlab       GITLAB01, RUNNER01 and the team script sync       (available)
+#   aap          Ansible Automation Platform on AAP01              (available)
 #   templates    Windows Server 2025 golden templates              (planned)
 #   ...
 # =============================================================================
@@ -46,3 +47,7 @@
 - name: GitLab
   ansible.builtin.import_playbook: testlab-gitlab.yml
   tags: [gitlab]
+
+- name: Ansible Automation Platform
+  ansible.builtin.import_playbook: testlab-aap.yml
+  tags: [aap]

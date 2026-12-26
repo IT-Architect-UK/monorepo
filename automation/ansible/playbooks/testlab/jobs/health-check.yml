@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# jobs/health-check.yml — do the lab's servers and web pages answer?
+# =============================================================================
+# Runs as a job in Ansible Automation Platform ("Lab health check"), every
+# morning and whenever someone starts it. Tries everything before it fails, so
+# one look at the job shows all that is down. Changes nothing.
+#
+# The AAP inventory gives it lab_health_ports, lab_health_pages and lab_ca_pem
+# (roles/lab_aap).
+# =============================================================================
+
+- name: Lab health check
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Save the lab CA certificate
+      ansible.builtin.copy:
+        content: "{{ lab_ca_pem }}"
+        dest: /tmp/lab-ca.pem
+        mode: "0644"
+      changed_when: false
+
+    - name: Servers
+      ansible.builtin.wait_for:
+        host: "{{ item.host }}"
+        port: "{{ item.port }}"
+        timeout: 10
+      loop: "{{ lab_health_ports }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: servers
+      ignore_errors: true
+
+    - name: Web pages
+      ansible.builtin.uri:
+        url: "{{ item.url }}"
+        ca_path: /tmp/lab-ca.pem
+        status_code: "{{ item.status }}"
+        timeout: 20
+      loop: "{{ lab_health_pages }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: pages
+      ignore_errors: true
+
+    - name: Result
+      ansible.builtin.assert:
+        that: down | length == 0
+        fail_msg: "Not answering: {{ down | join(', ') }}"
+        success_msg: "All {{ lab_health_ports | length }} servers and {{ lab_health_pages | length }} web pages answer."
+      vars:
+        down: "{{ (servers.results + pages.results) | selectattr('failed') | map(attribute='item.name') | list }}"

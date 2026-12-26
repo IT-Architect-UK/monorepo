@@ -1,0 +1,25 @@
+---
+# =============================================================================
+# roles/lab_aap — git_token.yml: read-only GitLab token for the project
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set. GitLab shows a
+# token only once, so every run makes a new one and revokes the last. It can
+# read the lab code's group and nothing else, and does not expire.
+# Sets lab_aap_git_username and lab_aap_git_password.
+# =============================================================================
+
+- name: Make the token
+  lab_gitlab_credential:
+    url: "{{ lab_gitlab_url }}"
+    token: "{{ lab_gitlab_api_token }}"
+    kind: deploy_token
+    target: "{{ lab_gitlab_platform_group }}"
+    name: "{{ lab_aap_git_token_name }}"
+  register: lab_aap_git_token
+  no_log: true
+
+- name: Keep it for AAP
+  ansible.builtin.set_fact:
+    lab_aap_git_username: "{{ lab_aap_git_token.username }}"
+    lab_aap_git_password: "{{ lab_aap_git_token.secret }}"
+  no_log: true

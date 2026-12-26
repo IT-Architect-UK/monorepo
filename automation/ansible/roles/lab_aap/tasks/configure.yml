@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# roles/lab_aap — configure.yml: everything inside AAP
+# =============================================================================
+# Runs on the control node, against AAP's API as its local administrator. All
+# of it is written here and in lab.yml, so a rebuilt AAP is the same again.
+# Never deletes what people made in the web interface.
+# =============================================================================
+
+- name: Configure AAP
+  module_defaults:
+    group/ansible.platform.aap:
+      aap_hostname: "{{ lab_aap_url }}"
+      aap_username: "{{ lab_aap_admin_username }}"
+      aap_password: "{{ lab_aap_passwords.admin }}"
+      aap_validate_certs: true
+      # The system's list, which has the lab CA. The collection has its own.
+      aap_ca_bundle: /etc/pki/tls/certs/ca-bundle.crt
+      # Unpacking a project's first copy can take longer than the usual 10 seconds.
+      aap_request_timeout: 60
+  block:
+    - name: Subscription
+      ansible.builtin.include_tasks: configure_subscription.yml
+
+    - name: Sign-in, organization and teams
+      ansible.builtin.include_tasks: configure_access.yml
+
+    - name: Project, inventory and job templates
+      ansible.builtin.include_tasks: configure_content.yml
+
+    - name: Who may run what
+      ansible.builtin.include_tasks: configure_roles.yml

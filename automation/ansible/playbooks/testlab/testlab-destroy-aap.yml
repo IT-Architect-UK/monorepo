@@ -1,0 +1,176 @@
+---
+# =============================================================================
+# testlab-destroy-aap.yml — undo the aap phase only
+# =============================================================================
+# Takes Ansible Automation Platform off the control node, so the phase can be
+# run again from clean, and leaves the server itself and the rest of the lab
+# alone:
+#
+#   control node  AAP (with Red Hat's uninstaller), its Linux account, its
+#                 disk, its certificate and the passwords made up for it
+#   directory     svc-aap, AAP's address in DNS, and the test accounts if a run
+#                 left them behind. The AAP groups stay, like the others
+#   FILE01        the account that may start the script sync
+#   GitLab        the read-only token AAP copies the lab code with
+#
+# Job history goes too: it is only in AAP. The setup bundle and the manifest
+# stay on the seed store, so the next build does not download them again.
+#
+# Safe to run more than once, and on a phase that only got part of the way.
+#
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy aap
+# or
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy-aap.yml \
+#     -e confirm_destroy=testlab.private
+# =============================================================================
+
+- name: Check before anything is touched
+  hosts: localhost
+  gather_facts: false
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+
+  tasks:
+    - name: Require the lab domain as confirmation
+      ansible.builtin.assert:
+        that: (confirm_destroy | default('')) == lab_domain
+        fail_msg: >-
+          This removes Ansible Automation Platform from {{ lab_aap_hostname }}, with its job history.
+          Re-run with -e confirm_destroy={{ lab_domain }}.
+        quiet: true
+
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+- name: Take AAP off the control node
+  ansible.builtin.import_playbook: testlab-remove-aap.yml
+
+- name: Find the other servers it touched
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add the binary repository and GitLab servers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: ["{{ 'lab_gitlab_host' if item.role == 'gitlab' else 'lab_binary_repository' }}"]
+        ansible_host: "{{ item.ip_address }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: "{{ lab_resource_servers | selectattr('role', 'in', ['gitlab', 'binary_repository']) | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+    - name: Add the first domain controller
+      ansible.builtin.add_host:
+        name: "{{ lab_teardown_dc.hostname }}"
+        groups: [lab_dc_first]
+        ansible_host: "{{ lab_teardown_dc.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_template_admin_password }}"
+        lab_data_dir: "{{ lab_data_dir }}"
+      vars:
+        lab_teardown_dc: "{{ lab_resource_servers | selectattr('role', 'equalto', lab_ad_dc_role) | first }}"
+      no_log: true
+
+# Best effort from here on: a server that is already gone must not stop it.
+- name: Remove the script sync account
+  hosts: lab_binary_repository
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Account and its sudo right
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: sync_account
+      vars:
+        lab_aap_sync_public_key: ""
+
+- name: Get a GitLab token for this run
+  hosts: lab_gitlab_host
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Administrator token
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: access
+      vars:
+        lab_gitlab_set_admin: false
+
+- name: Revoke AAP's GitLab token
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_gitlab_api_token: "{{ hostvars[groups['lab_gitlab_host'][0]].lab_gitlab_token | default('') }}"
+  tasks:
+    - name: Revoke it, and this run's own
+      when: lab_gitlab_api_token | length > 0
+      block:
+        - name: AAP's token
+          ansible.builtin.include_role:
+            name: lab_aap
+            tasks_from: git_token_revoke
+
+        - name: This run's token
+          ansible.builtin.include_role:
+            name: lab_gitlab
+            tasks_from: access_end
+
+- name: Remove the phase's objects from the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Test accounts, if a run left them behind
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: test_accounts
+      vars:
+        lab_aap_test_step: delete
+
+    - name: Account AAP looked people up with
+      microsoft.ad.user:
+        identity: "{{ lab_aap_ldap_username }}"
+        state: absent
+
+    # The server itself stays, and so does its own record.
+    - name: AAP's address
+      ansible.windows.win_dns_record:
+        zone: "{{ lab_domain }}"
+        name: "{{ lab_aap_alias }}"
+        type: CNAME
+        state: absent
+
+- name: Summary
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Write {{ lab_log_dir }}/destroy-aap-summary.txt
+      ansible.builtin.copy:
+        dest: "{{ lab_log_dir }}/destroy-aap-summary.txt"
+        mode: "0600"
+        content: |
+          AAP phase removed   {{ now(fmt='%Y-%m-%d %H:%M') }}
+          {{ '%-13s' | format(lab_aap_hostname) }} {{ 'AAP, its account and its disk are gone' if hostvars[lab_aap_hostname].lab_aap_removed | bool else 'nothing left to remove' }}
+          The server itself and the rest of the lab are untouched.
+          Rebuild with: lab.sh aap
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_log_dir ~ '/destroy-aap-summary.txt').splitlines() }}"

@@ -1,0 +1,74 @@
+---
+# =============================================================================
+# roles/lab_aap — test_server.yml: web page, subscription, code and jobs
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set. Starts
+# lab_aap_checks, a list of { check, ok, detail }.
+# =============================================================================
+
+- name: Open the web page
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/"
+    ca_path: "{{ lab_pki_root_anchor }}"
+  register: lab_aap_test_page
+  failed_when: false
+
+- name: Read which releases run
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/controller/v2/ping/"
+  register: lab_aap_test_ping
+  failed_when: false
+
+- name: Read the project
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/controller/v2/projects/?name={{ lab_aap_project | urlencode }}"
+    url_username: "{{ lab_aap_admin_username }}"
+    url_password: "{{ lab_aap_passwords.admin }}"
+    force_basic_auth: true
+  register: lab_aap_test_project
+  failed_when: false
+
+- name: Read the newest commit in GitLab
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/api/v4/projects/{{ lab_gitlab_sync_project | replace('/', '%2F') }}/repository/branches/{{ lab_gitlab_source_branch }}"
+    headers: { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+  register: lab_aap_test_commit
+  failed_when: false
+  no_log: true
+
+- name: Run the lab health check
+  ansible.builtin.include_tasks: test_job.yml
+  vars:
+    lab_aap_test_template: "{{ (lab_aap_job_templates | selectattr('playbook', 'equalto', 'health-check.yml') | first).name }}"
+    lab_aap_test_username: "{{ lab_aap_admin_username }}"
+    lab_aap_test_secret: "{{ lab_aap_passwords.admin }}"
+
+- name: Keep the results for the summary
+  ansible.builtin.set_fact:
+    lab_aap_checks:
+      - check: web page
+        ok: "{{ lab_aap_test_page.status == 200 }}"
+        detail: "{{ lab_aap_url }} answers with the lab CA's certificate{{ '' if lab_aap_test_page.status == 200 else ': NO, ' ~ lab_aap_test_page.msg }}"
+      - check: automation controller
+        ok: "{{ lab_aap_test_ping.status == 200 }}"
+        detail: "{{ 'version ' ~ lab_aap_test_ping.json.version if lab_aap_test_ping.status == 200 else lab_aap_test_ping.msg }}"
+      - check: subscription
+        ok: "{{ lab_aap_license.valid_key | default(false) and lab_aap_license.instance_count | default(0) | int > 0 }}"
+        detail: >-
+          {{ lab_aap_license.subscription_name | default('none') }}, {{ lab_aap_license.instance_count | default(0) }}
+          machines, until {{ lab_aap_manifest_info.ends }}
+      - check: lab code
+        ok: "{{ lab_aap_revision | length > 0 and lab_aap_revision == lab_aap_gitlab_revision }}"
+        detail: "AAP has {{ lab_aap_revision[:7] or 'nothing' }}, GitLab has {{ lab_aap_gitlab_revision[:7] or 'nothing' }}"
+      - check: lab health check
+        ok: "{{ lab_aap_test_job_state == 'successful' }}"
+        detail: "the job ended as: {{ lab_aap_test_job_state }}{{ '' if lab_aap_test_job_state == 'successful' else ' (see it at ' ~ lab_aap_url ~ ')' }}"
+  vars:
+    lab_aap_license: "{{ lab_aap_config.json.license_info | default({}, true) }}"
+    lab_aap_revision: "{{ ((lab_aap_test_project.json | default({}, true)).results | default([]) | first | default({})).scm_revision | default('') }}"
+    lab_aap_gitlab_revision: "{{ ((lab_aap_test_commit.json | default({}, true)).commit | default({})).id | default('') }}"
+
+- name: Make a password for the temporary test accounts
+  ansible.builtin.set_fact:
+    lab_aap_test_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=30, chars=['ascii_letters', 'digits']) }}Aa1"
+  no_log: true

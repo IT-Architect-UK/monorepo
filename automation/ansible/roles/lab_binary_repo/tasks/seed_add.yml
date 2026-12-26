@@ -1,0 +1,62 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — seed_add.yml: keep files the lab downloaded itself
+# =============================================================================
+# Runs on the binary repository server. lab_binary_repo_add is a list of
+# { file, path }: a file on the control node, and its place below the seed
+# root. The seed store is outside the lab, so a rebuilt lab finds them there.
+#
+# Leaves lab_binary_repo_added, a list of { path, kept, message }. A seed
+# account that may only read is not an error: the files are just not kept.
+# =============================================================================
+
+- name: Install the current scripts
+  ansible.builtin.include_tasks: seed_scripts.yml
+
+- name: Make a folder to hand the files over in
+  ansible.builtin.file:
+    path: "{{ lab_binary_repo_incoming_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Copy them from the control node
+  ansible.builtin.copy:
+    src: "{{ item.file }}"
+    dest: "{{ lab_binary_repo_incoming_dir }}/{{ item.path | basename }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ lab_binary_repo_add }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+
+- name: Put them on the seed store and sync
+  ansible.builtin.command:
+    argv:
+      - /usr/local/sbin/testlab-seed-add
+      - "{{ lab_binary_repo_incoming_dir }}/{{ item.path | basename }}"
+      - "{{ item.path }}"
+  loop: "{{ lab_binary_repo_add }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  register: lab_binary_repo_add_run
+  changed_when: lab_binary_repo_add_run.rc == 0 and (lab_binary_repo_add_run.stdout_lines | last | from_json).kept
+  failed_when: false
+
+- name: Keep the result
+  ansible.builtin.set_fact:
+    lab_binary_repo_added: >-
+      {%- set done = [] -%}
+      {%- for one in lab_binary_repo_add_run.results -%}
+      {%-   set answer = (one.stdout_lines | last | from_json) if one.rc | default(1) == 0 and one.stdout_lines
+                         else {'kept': false, 'message': one.stderr_lines | default(['did not run'], true) | last} -%}
+      {%-   set _ = done.append({'path': one.item.path} | combine(answer)) -%}
+      {%- endfor -%}
+      {{ done }}
+
+- name: Remove the handover folder
+  ansible.builtin.file:
+    path: "{{ lab_binary_repo_incoming_dir }}"
+    state: absent

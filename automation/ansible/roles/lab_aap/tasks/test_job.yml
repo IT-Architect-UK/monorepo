@@ -1,0 +1,50 @@
+---
+# =============================================================================
+# roles/lab_aap — test_job.yml: run a job template and wait for the job
+# =============================================================================
+# Starts lab_aap_test_template as lab_aap_test_username with the password in
+# lab_aap_test_secret. Sets lab_aap_test_job_state: how the job ended
+# (successful is good), or why it did not start.
+# =============================================================================
+
+- name: Find {{ lab_aap_test_template }}
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/controller/v2/job_templates/?name={{ lab_aap_test_template | urlencode }}"
+    url_username: "{{ lab_aap_test_username }}"
+    url_password: "{{ lab_aap_test_secret }}"
+    force_basic_auth: true
+  register: lab_aap_test_found
+  failed_when: false
+
+- name: Start it
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/controller/v2/job_templates/{{ lab_aap_test_found.json.results[0].id }}/launch/"
+    method: POST
+    url_username: "{{ lab_aap_test_username }}"
+    url_password: "{{ lab_aap_test_secret }}"
+    force_basic_auth: true
+    status_code: 201
+  when: (lab_aap_test_found.json | default({}, true)).results | default([]) | length > 0
+  register: lab_aap_test_launch
+  changed_when: false
+  failed_when: false
+
+- name: Wait until it has finished
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/controller/v2/jobs/{{ lab_aap_test_launch.json.id }}/"
+    url_username: "{{ lab_aap_test_username }}"
+    url_password: "{{ lab_aap_test_secret }}"
+    force_basic_auth: true
+  when: lab_aap_test_launch.status | default(0) == 201
+  register: lab_aap_test_job
+  until: (lab_aap_test_job.json | default({}, true)).finished | default(none, true) is not none
+  retries: 60
+  delay: 10
+  failed_when: false
+
+- name: Keep how it ended
+  ansible.builtin.set_fact:
+    lab_aap_test_job_state: >-
+      {{ (lab_aap_test_job.json | default({}, true)).status | default('unknown') if lab_aap_test_launch.status | default(0) == 201
+         else 'not started, HTTP ' ~ lab_aap_test_launch.status if lab_aap_test_launch.status is defined
+         else 'template not found' }}

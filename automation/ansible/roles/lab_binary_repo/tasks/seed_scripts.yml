@@ -1,0 +1,28 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — seed_scripts.yml: the scripts around the seed store
+# =============================================================================
+#   testlab-seed-sync      copies the seed store into the repository, checked
+#   testlab-seed-selftest  proves that a file from the seed store reaches builds
+#   testlab-seed-add       adds a file the lab downloaded itself (seed_add.yml)
+#
+# Run by the repositories phase, and again by a phase that adds files, so a
+# server built by an older copy of this code gets the current scripts.
+# =============================================================================
+
+- name: Install what they share
+  ansible.builtin.template:
+    src: testlab-seed-store.sh.j2
+    dest: /usr/local/lib/testlab-seed-store.sh
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the scripts
+  ansible.builtin.template:
+    src: "{{ item }}.sh.j2"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop: [testlab-seed-sync, testlab-seed-selftest, testlab-seed-add]

@@ -52,6 +52,10 @@ vault_lab_binary_repo_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_b
 # Account GitLab looks people up in the lab directory with (svc-gitlab).
 vault_lab_gitlab_ldap_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_gitlab_ldap_password_id, base_url=lab_bws_base_url) if lab_bws_gitlab_ldap_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
 
+# Red Hat API token that downloads Ansible Automation Platform. Not needed once
+# the binary repository has its files.
+vault_lab_redhat_offline_token: "{{ lookup('bitwarden.secrets.lookup', lab_bws_redhat_token_id, base_url=lab_bws_base_url) if lab_bws_redhat_token_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
+
 # Your personal admin account in the lab domain.
 vault_lab_named_admin_password: "{{ lookup('bitwarden.secrets.lookup', lab_bws_named_admin_password_id, base_url=lab_bws_base_url) if lab_bws_named_admin_password_id | default(lab_bws_unset_id) != lab_bws_unset_id else '' }}"
 

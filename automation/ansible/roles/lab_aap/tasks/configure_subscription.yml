@@ -1,0 +1,30 @@
+---
+# =============================================================================
+# roles/lab_aap — configure_subscription.yml: a valid subscription
+# =============================================================================
+# The installer puts the manifest in. A later run only does it again when the
+# subscription is no longer valid, or this run has fetched a new manifest.
+# =============================================================================
+
+- name: Read the subscription AAP has
+  ansible.builtin.uri: &subscription
+    url: "{{ lab_aap_url }}/api/controller/v2/config/"
+    url_username: "{{ lab_aap_admin_username }}"
+    url_password: "{{ lab_aap_passwords.admin }}"
+    force_basic_auth: true
+  register: lab_aap_config
+  until: lab_aap_config is succeeded
+  retries: 12
+  delay: 10
+
+- name: Put in the manifest
+  ansible.platform.license:
+    manifest: "{{ lab_aap_files_dir }}/{{ lab_aap_manifest }}"
+    force: true
+  when: >-
+    lab_aap_manifest_info is changed
+    or not (lab_aap_config.json.license_info | default({}, true)).valid_key | default(false)
+
+- name: Read it again for the summary
+  ansible.builtin.uri: *subscription
+  register: lab_aap_config

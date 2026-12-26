@@ -1,0 +1,62 @@
+---
+# =============================================================================
+# roles/lab_aap — account.yml: the account AAP runs under
+# =============================================================================
+# AAP's containers run as an ordinary user, away from the admin account that
+# holds the lab's Bitwarden token and vCenter access. Nobody can sign in as it.
+# =============================================================================
+
+- name: Install what AAP's installer needs
+  ansible.builtin.dnf:
+    name: [ansible-core, policycoreutils-python-utils, python3-libselinux, tar]
+    state: present
+  register: lab_aap_packages
+  until: lab_aap_packages is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
+
+# Without this, SELinux would not let the containers use files outside /home.
+- name: Treat {{ lab_aap_root }} as /home for SELinux
+  community.general.sefcontext:
+    target: "{{ lab_aap_root }}"
+    substitute: /home
+    state: present
+
+# What goes in it is labelled by whatever makes it.
+- name: Apply that to the folder itself
+  ansible.builtin.command:
+    argv: [restorecon, -v, "{{ lab_aap_root }}"]
+  register: lab_aap_relabel
+  changed_when: lab_aap_relabel.stdout | length > 0
+
+- name: Create the account
+  ansible.builtin.user:
+    name: "{{ lab_aap_user }}"
+    comment: Ansible Automation Platform
+    home: "{{ lab_aap_home }}"
+    shell: /bin/bash
+    password_lock: true
+  register: lab_aap_account
+
+- name: Create its folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ lab_aap_user }}"
+    group: "{{ lab_aap_user }}"
+    mode: "0700"
+  loop: ["{{ lab_aap_setup_dir }}", "{{ lab_aap_config_dir }}", "{{ lab_aap_home }}/tmp"]
+
+- name: Create the folder for downloaded files
+  ansible.builtin.file:
+    path: "{{ lab_aap_files_dir }}"
+    state: directory
+    owner: "{{ lab_rhel_admin_user }}"
+    group: "{{ lab_rhel_admin_user }}"
+    mode: "0700"
+
+# Its containers start with the server, not with a sign-in.
+- name: Keep its services running without a sign-in
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ lab_aap_user }}"]
+    creates: "/var/lib/systemd/linger/{{ lab_aap_user }}"

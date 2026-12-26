@@ -1,8 +1,12 @@
 # Secrets: Bitwarden Secrets Manager
 
 Every lab password is read from **Bitwarden Secrets Manager** at the moment a
-playbook needs it. No password is written to disk, committed to git or typed
+playbook needs it. None of them is written to disk, committed to git or typed
 into a playbook.
+
+The one exception is Ansible Automation Platform. The passwords inside it are made up by
+the lab, not chosen by you, and kept on AAP01 in a folder only the admin account can read
+([aap.md](aap.md)).
 
 ```
 Bitwarden Secrets Manager
@@ -56,6 +60,7 @@ values from the Bitwarden generator.
 | `repo-admin` | Local administrator `repo-admin` of the binary repository's web admin pages | Repositories step |
 | `gitlab-admin` | Local administrator `gitlab-admin` of GitLab | GitLab step |
 | `svc-gitlab` | Lab domain account `svc-gitlab`, which GitLab looks people up with | GitLab step |
+| `redhat-offline-token` | API token of your Red Hat account, which the lab uses to look after its subscriptions and to download Ansible Automation Platform ([aap.md](aap.md)) | AAP step |
 | `opnsense-api-key` | API key of the firewall API user `svc-testlab-fw` ([network.md](network.md)) | Network step |
 | `opnsense-api-secret` | The secret half of that API key | Network step |
 
@@ -74,6 +79,7 @@ lab_bws_binary_repo_password_id: ...
 lab_bws_binary_repo_admin_password_id: ...
 lab_bws_gitlab_admin_password_id: ...
 lab_bws_gitlab_ldap_password_id: ...
+lab_bws_redhat_token_id: ...
 lab_bws_opnsense_api_key_id: ...
 lab_bws_opnsense_api_secret_id: ...
 ```
@@ -112,8 +118,8 @@ put the token in `local.yml`, in a playbook or in git.
 The lookup caches its sign-in state in `~/.config/bitwarden-sm-ansible`.
 That folder is private to your account; delete it whenever you revoke a token.
 
-Later, AAP holds the token in a credential instead, so jobs never see it as
-plain text.
+Ansible Automation Platform runs on the same server under another account, which
+cannot read this file.
 
 ## 5. Check it works
 

@@ -1,0 +1,83 @@
+---
+# =============================================================================
+# roles/lab_aap — configure_access.yml: who gets in, and as what
+# =============================================================================
+# People sign in with their lab account. The rules below run at every sign-in,
+# in order: first whether the person gets in at all, then whether they are an
+# administrator, then their teams. Each rule also takes away what no longer
+# applies, so leaving an AD group counts from the next sign-in.
+# =============================================================================
+
+- name: Organization
+  ansible.platform.organization:
+    name: "{{ lab_aap_organization }}"
+    description: The lab's server build automation
+
+- name: Teams
+  ansible.platform.team:
+    name: "{{ item.name }}"
+    organization: "{{ lab_aap_organization }}"
+    description: "Members of {{ item.ad_group }} in the lab domain"
+  loop: "{{ lab_aap_teams }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Sign-in with lab accounts
+  ansible.platform.authenticator:
+    name: "{{ lab_aap_authenticator }}"
+    type: ansible_base.authentication.authenticator_plugins.ldap
+    enabled: true
+    create_objects: true
+    remove_users: true
+    # After the local accounts, so the break-glass account needs no domain controller.
+    order: 2
+    configuration:
+      SERVER_URI: "{{ lab_aap_ldap_servers | map('regex_replace', '^(.*)$', 'ldaps://\\1:636') | list }}"
+      BIND_DN: "CN={{ lab_aap_ldap_username }},OU=Service Accounts,OU=Domain Users,{{ lab_aap_domain_dn }}"
+      BIND_PASSWORD: "{{ lab_aap_passwords.ldap }}Aa1"
+      START_TLS: false
+      USER_SEARCH: ["OU=Domain Users,{{ lab_aap_domain_dn }}", SCOPE_SUBTREE, "(sAMAccountName=%(user)s)"]
+      GROUP_SEARCH: ["OU=Domain Groups,{{ lab_aap_domain_dn }}", SCOPE_SUBTREE, "(objectClass=group)"]
+      GROUP_TYPE: MemberDNGroupType
+      GROUP_TYPE_PARAMS: { name_attr: cn, member_attr: member }
+      USER_ATTR_MAP: { first_name: givenName, last_name: sn, email: mail }
+
+- name: Let in only members of the AAP groups
+  ansible.platform.authenticator_map:
+    name: "{{ lab_name }}: who gets in"
+    authenticator: "{{ lab_aap_authenticator }}"
+    map_type: allow
+    revoke: true
+    order: 0
+    triggers:
+      groups:
+        has_or: "{{ ([lab_aap_admins_group] + lab_aap_teams | map(attribute='ad_group') | list) | map('extract', lab_aap_group_dns) | list }}"
+
+- name: Make members of {{ lab_aap_admins_group }} administrators
+  ansible.platform.authenticator_map:
+    name: "{{ lab_name }}: administrators"
+    authenticator: "{{ lab_aap_authenticator }}"
+    map_type: is_superuser
+    revoke: true
+    order: 1
+    triggers:
+      groups:
+        has_or: ["{{ lab_aap_group_dns[lab_aap_admins_group] }}"]
+
+- name: Fill each team from its AD group
+  ansible.platform.authenticator_map:
+    name: "{{ lab_name }}: {{ item.name }}"
+    authenticator: "{{ lab_aap_authenticator }}"
+    map_type: team
+    organization: "{{ lab_aap_organization }}"
+    team: "{{ item.name }}"
+    role: Team Member
+    revoke: true
+    order: "{{ index + 2 }}"
+    triggers:
+      groups:
+        has_or: ["{{ lab_aap_group_dns[item.ad_group] }}"]
+  loop: "{{ lab_aap_teams }}"
+  loop_control:
+    index_var: index
+    label: "{{ item.name }}"

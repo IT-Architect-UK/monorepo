@@ -27,14 +27,14 @@ each item up, step by step: [docs/phase-0-prerequisites.md](docs/phase-0-prerequ
 |------|--------------------|
 | Hypervisor | VMware vCenter managing the ESXi host. All the VMs run on one host |
 | vCenter account | One that may make folders, tags and VMs anywhere in the datacenter. Only the Administrator role has been tested |
-| Capacity | 22 virtual CPUs, 68 GB of memory and 1,150 GB of disk for the eight servers. The disks are thin, so they start much smaller: a new lab needs 500 GB free on one datastore. The phases still marked as planned below will add to this |
+| Capacity | 22 virtual CPUs, 72 GB of memory and 1,300 GB of disk for the eight servers. The disks are thin, so they start much smaller: a new lab needs 500 GB free on one datastore. The phases still marked as planned below will add to this |
 | Firewall | OPNsense, as the router of both networks, with the firewall API of version 26. The lab adds rules of its own, all named `LAB_`, and never touches yours |
 | Networks | Two IPv4 networks, each with its own VLAN and port group. Each is a /24, /16 or /8, and they do not overlap |
 | Addresses | Ten free in a row on each network, outside any DHCP range. Every server has a fixed address |
 | Time | The router answers NTP on the shared servers' network, as OPNsense does unless you turn it off |
 | Domain | A new Active Directory domain. It never joins or changes one that you have |
 | Passwords | Bitwarden Secrets Manager (the free plan is enough) |
-| Linux | The RHEL 9 DVD, and a Red Hat subscription with an activation key for four servers |
+| Linux | The RHEL 9 DVD, and a Red Hat subscription with an activation key for four servers. The subscription must include Ansible Automation Platform |
 | Windows | Windows Server 2025 volume licence media. Without a key of your own, Windows runs unactivated |
 | Seed store | A file server outside the lab, such as a NAS, that the lab may read |
 | Internet | The lab reaches Red Hat, GitHub, GitLab, PyPI, Ansible Galaxy, Docker Hub, Bitwarden and Microsoft Update directly, with no proxy |
@@ -83,7 +83,7 @@ missing at once.
 |----------------------------------|----------------------|
 | vCenter sign-in, ESXi host, port groups, free disk space | That each port group's VLAN reaches the router |
 | Both ISO files are there | That the ISO files hold the right edition |
-| Every Bitwarden secret can be read | That the Red Hat activation key works |
+| Every Bitwarden secret can be read | That the Red Hat activation key and API token work |
 | No VM in vCenter uses the addresses you give | Other machines on those addresses |
 | OPNsense's API user and rule settings, if your computer can reach it | The seed store's sign-in, before the first server that uses it |
 | A note if vSphere is a version nobody has tested, or the host is short of memory | Internet access from the lab |
@@ -190,7 +190,7 @@ Only one run at a time can be started.
 Or every phase:
 
 ```bash
-~/monorepo/infrastructure/testlab/lab.sh all     # about three hours
+~/monorepo/infrastructure/testlab/lab.sh all     # about four and a half hours
 ```
 
 It runs every phase in the order below, stops at the first that fails, and ends
@@ -207,7 +207,7 @@ idempotent: after a failure, fix the cause and run the same command again.
 | Identity | `identity` | testlab.private forest: DC01 and DC02, DNS, OUs, groups, service accounts: [docs/identity.md](docs/identity.md) | Built |
 | Repositories | `repositories` | CA01 (lab certificate authority, LDAPS), WSUS01 and FILE01 (binary repository): [docs/repositories.md](docs/repositories.md) | Built |
 | GitLab | `gitlab` | GITLAB01 and RUNNER01: a copy of this repository, the team script repositories, and their sync to FILE01: [docs/gitlab.md](docs/gitlab.md) | Built |
-| Automation platform | `aap` | Ansible Automation Platform on AAP01 | Planned |
+| Automation platform | `aap` | Ansible Automation Platform on AAP01: web page, sign-in with lab accounts, teams and the first jobs: [docs/aap.md](docs/aap.md) | Built |
 | Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Planned |
 | Server builds | `servers` | CSV deployment with build layers 4 to 10 | Planned |
 
@@ -221,7 +221,8 @@ It asks for the lab's domain name first. To see what it would delete without
 changing anything, add `--check`.
 
 To undo one phase and keep the rest, for example to rebuild step 4 without
-touching the DCs: `lab.sh destroy repositories` or `lab.sh destroy gitlab`.
+touching the DCs: `lab.sh destroy repositories`, `lab.sh destroy gitlab` or
+`lab.sh destroy aap`.
 
 The team script repositories exist only in the lab's GitLab, so a destroy first
 saves them to `~/testlab-backups/gitlab` on the control node, and stops if it
@@ -231,8 +232,9 @@ Destroy deletes only VMs and templates that are both inside the `TestLab`
 VM folder **and** tagged `testlab`, then the empty folders and the tag.
 Anything else in that folder is reported and left alone. The Linux servers give
 their Red Hat registrations back first, and every `LAB_` object is removed from
-the firewall last. The ISO library, the seed store and AAP01 (the control node,
-kept outside the folder) are never touched. A rebuild is `lab.sh destroy all`,
+the firewall last. The ISO library and the seed store are never touched. AAP01 (the
+control node, kept outside the folder) stays, and only loses Ansible Automation Platform
+with its disk. A rebuild is `lab.sh destroy all`,
 then `lab.sh all`.
 
 To remove AAP01 as well, run `testlab.ps1 destroy` or `testlab.sh destroy` on your

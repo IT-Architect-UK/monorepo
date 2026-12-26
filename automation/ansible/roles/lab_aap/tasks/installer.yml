@@ -1,0 +1,62 @@
+---
+# =============================================================================
+# roles/lab_aap — installer.yml: run one of the installer's playbooks
+# =============================================================================
+# Runs lab_aap_installer_playbook as the AAP account, which gets sudo for that
+# long only: the installer needs it for packages and the firewall. Shows the
+# installer's own tasks as they run; its full output is in ~{{ lab_aap_user }}.
+# =============================================================================
+
+- name: Look up the account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ lab_aap_user }}"
+
+- name: Run {{ lab_aap_installer_playbook }}
+  block:
+    - name: Let the account use sudo
+      ansible.builtin.copy:
+        content: "{{ lab_aap_user }} ALL=(ALL) NOPASSWD: ALL\n"
+        dest: "{{ lab_aap_sudoers }}"
+        owner: root
+        group: root
+        mode: "0440"
+        validate: visudo -cf %s
+
+    - name: Run it
+      lab_live_command:
+        # The same surroundings as a sign-in: rootless Podman and the user's
+        # own systemd need them.
+        argv:
+          - runuser
+          - -u
+          - "{{ lab_aap_user }}"
+          - --
+          - env
+          - -i
+          - "HOME={{ lab_aap_home }}"
+          - "USER={{ lab_aap_user }}"
+          - "LOGNAME={{ lab_aap_user }}"
+          - PATH=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin
+          - LANG=C.UTF-8
+          - "XDG_RUNTIME_DIR=/run/user/{{ lab_aap_uid }}"
+          - "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ lab_aap_uid }}/bus"
+          - "ANSIBLE_LOG_PATH={{ lab_aap_home }}/installer.log"
+          - ANSIBLE_NOCOLOR=1
+          - bash
+          - -c
+          - cd "$1" && exec ansible-playbook -i "$2" "$3"
+          - installer
+          - "{{ lab_aap_bundle_dir }}"
+          - "{{ lab_aap_config_dir }}/inventory.ini"
+          - "{{ lab_aap_installer_playbook }}"
+        show: ^TASK
+        stall_minutes: 30
+      vars:
+        lab_aap_uid: "{{ ansible_facts.getent_passwd[lab_aap_user][1] }}"
+
+  always:
+    - name: Take sudo away again
+      ansible.builtin.file:
+        path: "{{ lab_aap_sudoers }}"
+        state: absent

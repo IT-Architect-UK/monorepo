@@ -1,0 +1,61 @@
+# =============================================================================
+# inventory.ini — what Ansible Automation Platform's installer builds
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_aap). Every component on
+# this one server, which Red Hat calls the growth topology.
+#
+# Holds passwords: readable by {{ lab_aap_user }} only.
+# =============================================================================
+
+{% for group in ['automationgateway', 'automationcontroller', 'automationhub', 'automationeda', 'automationmetrics', 'database'] %}
+[{{ group }}]
+{{ lab_aap_fqdn }} ansible_connection=local
+
+{% endfor %}
+[all:vars]
+# Everything comes from the bundle: nothing is downloaded.
+bundle_install=true
+bundle_dir={{ lab_aap_bundle_dir }}/bundle
+# Unpacking the images takes several GB, more than /tmp should have to hold.
+images_tmp_dir={{ lab_aap_home }}/tmp
+redis_mode=standalone
+# The lab CA: AAP trusts it for the domain controllers and GitLab.
+custom_ca_cert={{ lab_aap_config_dir }}/lab-ca.crt
+
+# Database
+postgresql_admin_username=postgres
+postgresql_admin_password={{ lab_aap_passwords.postgresql }}
+
+# Platform gateway: the web page, sign-in and permissions
+gateway_admin_user={{ lab_aap_admin_username }}
+gateway_admin_password={{ lab_aap_passwords.admin }}
+gateway_pg_host={{ lab_aap_fqdn }}
+gateway_pg_password={{ lab_aap_passwords.gateway }}
+gateway_main_url={{ lab_aap_url }}
+gateway_tls_cert={{ lab_aap_config_dir }}/aap.crt
+gateway_tls_key={{ lab_aap_config_dir }}/aap.key
+
+# Automation controller: projects, templates and jobs
+controller_admin_password={{ lab_aap_passwords.controller_admin }}
+controller_pg_host={{ lab_aap_fqdn }}
+controller_pg_password={{ lab_aap_passwords.controller }}
+controller_license_file={{ lab_aap_config_dir }}/manifest.zip
+controller_percent_memory_capacity={{ lab_aap_job_memory_percent }}
+
+# Automation hub: collections and execution environments
+hub_admin_password={{ lab_aap_passwords.hub_admin }}
+hub_pg_host={{ lab_aap_fqdn }}
+hub_pg_password={{ lab_aap_passwords.hub }}
+# Loading Red Hat's collections would add most of an hour, for nothing yet.
+hub_seed_collections=false
+
+# Event-Driven Ansible
+eda_admin_password={{ lab_aap_passwords.eda_admin }}
+eda_pg_host={{ lab_aap_fqdn }}
+eda_pg_password={{ lab_aap_passwords.eda }}
+
+# Automation metrics
+automationmetrics_pg_host={{ lab_aap_fqdn }}
+automationmetrics_pg_password={{ lab_aap_passwords.metrics }}
+automationmetrics_controller_read_pg_host={{ lab_aap_fqdn }}
+automationmetrics_controller_read_pg_password={{ lab_aap_passwords.metrics_read }}

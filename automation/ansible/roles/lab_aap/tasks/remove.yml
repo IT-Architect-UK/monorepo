@@ -1,0 +1,140 @@
+---
+# =============================================================================
+# roles/lab_aap — remove.yml: take AAP off the control node
+# =============================================================================
+# Runs on the control node as its own host. Red Hat's uninstaller goes first,
+# because it also takes back what it changed outside the disk (firewall
+# ports). After that everything AAP had is on its disk, which is deleted, or
+# belongs to its account, which goes too. Safe to run again, and on an
+# installation that only got part of the way.
+#
+# Sets lab_aap_removed: what was there, for the summary.
+# =============================================================================
+
+- name: Look at what is there
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      getent passwd {{ lab_aap_user }} > /dev/null && echo account
+      test -f {{ lab_aap_config_dir | quote }}/inventory.ini && test -f {{ lab_aap_bundle_dir | quote }}/.unpacked && echo installer
+      lsblk --noheadings --list --output NAME | grep -qx {{ (lab_aap_vg ~ '-' ~ lab_aap_lv) | quote }} && echo disk
+      true
+    executable: /bin/bash
+  register: lab_aap_there
+  changed_when: false
+  check_mode: false
+
+# Whatever it cannot undo goes with the disk below.
+- name: Run Red Hat's uninstaller
+  when: "'installer' in lab_aap_there.stdout_lines"
+  block:
+    - name: Uninstall
+      ansible.builtin.include_tasks: installer.yml
+      vars:
+        lab_aap_installer_playbook: ansible.containerized_installer.uninstall
+  rescue:
+    - name: Say so
+      ansible.builtin.debug:
+        msg: Red Hat's uninstaller failed. The account and the disk are removed all the same.
+
+- name: Remove the account
+  when: "'account' in lab_aap_there.stdout_lines"
+  block:
+    - name: Stop everything that runs as it
+      ansible.builtin.shell:
+        cmd: |
+          loginctl disable-linger {{ lab_aap_user }}
+          loginctl terminate-user {{ lab_aap_user }}
+          for try in 1 2 3 4 5 6 7 8 9 10; do
+            pgrep -u {{ lab_aap_user }} > /dev/null || exit 0
+            sleep 3
+          done
+          pkill -KILL -u {{ lab_aap_user }}
+          sleep 2
+      changed_when: true
+      failed_when: false
+
+    # Its home goes with the disk.
+    - name: Delete it
+      ansible.builtin.user:
+        name: "{{ lab_aap_user }}"
+        state: absent
+        force: true
+
+- name: Unmount the disk
+  ansible.posix.mount:
+    path: "{{ lab_aap_root }}"
+    state: absent
+
+- name: Take the disk out of use
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      disk=$(pvs --noheadings --options pv_name --select vg_name={{ lab_aap_vg }} | tr -d ' ')
+      vgremove --force --yes {{ lab_aap_vg }}
+      pvremove --yes "$disk"
+      echo 1 > "/sys/block/${disk##*/}/device/delete"
+    executable: /bin/bash
+  when: "'disk' in lab_aap_there.stdout_lines"
+  changed_when: true
+
+- name: Find this machine in vCenter
+  ansible.builtin.include_tasks: this_vm.yml
+
+# Never a disk that something still uses.
+- name: Look at the disks that are left
+  ansible.builtin.command:
+    cmd: lsblk --json --output HCTL,FSTYPE,TYPE,NAME
+  register: lab_aap_disks_left
+  changed_when: false
+  check_mode: false
+
+- name: Delete it
+  delegate_to: localhost
+  become: false
+  community.vmware.vmware_guest_disk:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    uuid: "{{ lab_aap_vm.hw_product_uuid }}"
+    disk:
+      - controller_type: paravirtual
+        controller_number: 0
+        unit_number: 1
+        state: absent
+        destroy: true
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    lab_aap_in_use: >-
+      {{ (lab_aap_disks_left.stdout | from_json).blockdevices | rejectattr('hctl', 'none')
+         | selectattr('hctl', 'match', '^\d+:\d+:1:\d+$')
+         | selectattr('children', 'defined') | list | length > 0 }}
+  when: not lab_aap_in_use | bool
+  register: lab_aap_disk_deleted
+
+- name: Undo the SELinux rule
+  community.general.sefcontext:
+    target: "{{ lab_aap_root }}"
+    substitute: /home
+    state: absent
+  # The packages it needs came with the installation.
+  when: "'account' in lab_aap_there.stdout_lines"
+
+- name: Delete the certificate and what is left of the mount point
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: ["{{ lab_aap_tls_dir }}", "{{ lab_aap_sudoers }}", "{{ lab_aap_root }}"]
+
+- name: Delete the passwords it was installed with
+  delegate_to: localhost
+  become: false
+  ansible.builtin.file:
+    path: "{{ lab_aap_secret_dir }}"
+    state: absent
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+
+- name: Keep the result for the summary
+  ansible.builtin.set_fact:
+    lab_aap_removed: "{{ 'installer' in lab_aap_there.stdout_lines or lab_aap_disk_deleted is changed }}"

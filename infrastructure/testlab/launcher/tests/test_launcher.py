@@ -4,6 +4,8 @@ import http.server
 import io
 import ipaddress
 import json
+import os
+import subprocess
 import sys
 import threading
 import types
@@ -76,7 +78,7 @@ def test_a_used_file_is_asked_only_what_has_no_default(settings, monkeypatch):
 
 def test_secret_ids_are_found_by_name(settings):
     names = ["vc-testlab-svc@vsphere.local", "svc-testlab-seed", "testlab-admin-password", "svc-ansible", "repo-admin",
-             "testlab-dsrm-password", "gitlab-admin", "svc-gitlab", "opnsense-api-key", "opnsense-api-secret"]
+             "testlab-dsrm-password", "gitlab-admin", "svc-gitlab", "redhat-offline-token", "opnsense-api-key", "opnsense-api-secret"]
     ids = {name: str(uuid.uuid4()) for name in names}
     bitwarden.fill_secret_ids(settings, ids)
     assert settings.get("lab_bws_vcenter_password_id") == ids["vc-testlab-svc@vsphere.local"]
@@ -494,3 +496,84 @@ def test_only_missing_keys_are_added_to_aap01(tmp_path, monkeypatch, settings):
     assert aap01.allow(["ssh-ed25519 AAAAold renamed", "ssh-ed25519 AAAAnew"]) == ["ssh-ed25519 AAAAnew"]
     assert sent == [b"\nssh-ed25519 AAAAnew\n"]
     assert aap01.allow(["ssh-ed25519 AAAAold"]) == [] and len(sent) == 1
+
+
+# ── An AAP01 built by an earlier version ────────────────────────────────────
+
+class SmallVM:
+    """A running VM that keeps what is done to it."""
+
+    def __init__(self, cpu, memory_mb, stubborn=False):
+        self.name, self.done, self.stubborn = "AAP01", [], stubborn
+        self.config = types.SimpleNamespace(hardware=types.SimpleNamespace(numCPU=cpu, memoryMB=memory_mb))
+        self.runtime = types.SimpleNamespace(powerState="poweredOn")
+
+    def ShutdownGuest(self):
+        self.done.append("shut down")
+        if not self.stubborn:
+            self.runtime.powerState = "poweredOff"
+
+    def ReconfigVM_Task(self, spec):
+        self.done.append((spec.numCPUs, spec.memoryMB))
+        return types.SimpleNamespace(info=types.SimpleNamespace(state="success", result=None))
+
+    def PowerOnVM_Task(self):
+        self.done.append("power on")
+        return types.SimpleNamespace(info=types.SimpleNamespace(state="success", result=None))
+
+
+def growing(tmp_path, monkeypatch, running=False):
+    launcher = testlab.Launcher(tmp_path)
+    launcher.vcenter = VCenter.__new__(VCenter)
+    monkeypatch.setattr(launcher, "is_running_lab", lambda: running)
+    monkeypatch.setattr(launcher.node, "wait", lambda _: None)
+    return launcher
+
+
+def test_a_small_aap01_grows_and_a_big_one_is_left_alone(tmp_path, monkeypatch, settings):
+    launcher = growing(tmp_path, monkeypatch)
+    small, mixed, big = SmallVM(4, 16384), SmallVM(8, 16384), SmallVM(4, 32768)
+    for vm in (small, mixed, big):
+        launcher.grow_if_needed(vm)
+    assert small.done == ["shut down", (4, 20480), "power on"]
+    assert mixed.done == ["shut down", (8, 20480), "power on"]  # what it has more of, it keeps
+    assert big.done == []
+
+
+def test_an_aap01_that_is_busy_or_will_not_shut_down_is_not_changed(tmp_path, monkeypatch, settings):
+    vm = SmallVM(4, 16384)
+    with pytest.raises(console.Stop, match="running a lab phase"):
+        growing(tmp_path, monkeypatch, running=True).grow_if_needed(vm)
+    assert vm.done == []
+    monkeypatch.setattr("vcenter.SHUTDOWN_SECONDS", -1)
+    vm = SmallVM(4, 16384, stubborn=True)
+    with pytest.raises(console.Stop, match="did not shut down"):
+        growing(tmp_path, monkeypatch).grow_if_needed(vm)
+    assert vm.done == ["shut down"]
+
+
+@pytest.mark.skipif(not Path("/proc/self/cmdline").exists(), reason="reads /proc, as AAP01 does")
+def test_a_run_on_aap01_is_recognised_until_it_ends(tmp_path, monkeypatch, settings):
+    launcher, home, log = testlab.Launcher(tmp_path), tmp_path / "home", tmp_path / "gitlab-1.log"
+    monkeypatch.setattr(launcher.node, "run", lambda command: (
+        subprocess.run(["bash", "-c", command], cwd=home, capture_output=True, check=False).returncode, ""))
+    run_file = home / node.RUN_FILE
+    run_file.parent.mkdir(parents=True)
+    assert not launcher.is_running_lab()  # nothing was ever run
+    run_file.write_text(f"{os.getpid()}\ngitlab\n{log}\n12:00\n")
+    assert not launcher.is_running_lab()  # its number is another program's now
+    with subprocess.Popen(["bash", "-c", "sleep 60; :", str(log)]) as run:
+        run_file.write_text(f"{run.pid}\ngitlab\n{log}\n12:00\n")
+        assert launcher.is_running_lab()
+        Path(f"{log}.rc").write_text("0")
+        assert not launcher.is_running_lab()
+        run.kill()
+
+
+def test_aap01_gets_the_settings_that_came_after_it(tmp_path, monkeypatch, settings):
+    launcher, sent = testlab.Launcher(tmp_path), []
+    launcher.settings.set("lab_bws_redhat_token_id", str(uuid.UUID(int=7)))
+    there = "\n".join(line for line in launcher.settings.path.read_text().splitlines() if "redhat_token" not in line)
+    monkeypatch.setattr(launcher.node, "need", lambda command, what, send=b"": sent.append(send) if ">>" in command else there)
+    launcher.pass_on_new_settings()
+    assert len(sent) == 1 and f"\nlab_bws_redhat_token_id: {uuid.UUID(int=7)}\n".encode() in sent[0]

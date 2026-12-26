@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# roles/lab_aap — this_vm.yml: which VM in vCenter is this machine?
+# =============================================================================
+# Sets lab_aap_vm. Found by name, proved by hardware ID, so a VM that happens
+# to have the same name is never changed.
+# =============================================================================
+
+- name: Read this machine's hardware ID
+  ansible.builtin.slurp:
+    src: /sys/class/dmi/id/product_uuid
+  register: lab_aap_hardware_id
+
+- name: Look up its VM
+  delegate_to: localhost
+  become: false
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    name: "{{ lab_aap_hostname }}"
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  register: lab_aap_vm_found
+
+# The first three groups can be in either byte order, the last two never are.
+- name: Stop if it is another machine
+  ansible.builtin.assert:
+    that: >-
+      (lab_aap_hardware_id.content | b64decode | trim | lower).split('-')[3:]
+      == (lab_aap_vm_found.instance.hw_product_uuid | lower).split('-')[3:]
+    fail_msg: >-
+      The VM called {{ lab_aap_hostname }} in vCenter is not the machine this runs on.
+      Nothing has been changed.
+    quiet: true
+
+- name: Keep it
+  ansible.builtin.set_fact:
+    lab_aap_vm: "{{ lab_aap_vm_found.instance }}"

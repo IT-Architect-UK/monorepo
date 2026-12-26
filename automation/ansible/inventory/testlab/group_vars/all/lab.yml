@@ -560,7 +560,7 @@ lab_ad_named_admin_username: ""
 lab_ad_named_admin_password: "{{ vault_lab_named_admin_password }}"
 
 # Groups the personal admin account joins.
-lab_ad_named_admin_groups: [Domain Admins, RBAG-AD-Admins, RBAG-SVR-Admin, GG-Repo-Admins]
+lab_ad_named_admin_groups: [Domain Admins, RBAG-AD-Admins, RBAG-SVR-Admin, GG-Repo-Admins, GG-AAP-Admins]
 
 # OU for the personal admin account, relative to the domain.
 lab_ad_named_admin_ou: OU=Privileged Users,OU=Domain Users
@@ -645,8 +645,10 @@ lab_rhel_timezone: Europe/London
 # vCPUs.
 lab_control_node_cpu: 4
 
-# Memory in MB. Ansible Automation Platform needs 16 GB.
-lab_control_node_memory_mb: 16384
+# Memory in MB. Ansible Automation Platform needs at least 16 GB, and Red Hat
+# recommends 20. The launcher's build command gives an AAP01 with less the
+# difference.
+lab_control_node_memory_mb: 20480
 
 # Disk, in GB.
 lab_control_node_disk_gb: 120
@@ -922,3 +924,100 @@ lab_gitlab_min_free_gb: 200
 
 # vCenter folder for these servers (the same as the DCs).
 lab_gitlab_vcenter_folder: "{{ lab_vcenter_folder }}/Resources"
+
+# ── Ansible Automation Platform (aap phase) ───────────────────────────────────
+# Installed on the control node, AAP01 (role aap), under an account and on a
+# disk of its own. People sign in with their lab account, and what they may do
+# follows from their AD groups. See infrastructure/testlab/docs/aap.md.
+
+# Host name of its server.
+lab_aap_hostname: >-
+  {{ lab_resource_servers | selectattr('role', 'equalto', 'aap') | map(attribute='hostname') | first }}
+
+# Its DNS name inside the lab.
+lab_aap_fqdn: "{{ lab_aap_hostname | lower }}.{{ lab_domain }}"
+
+# Its friendly name in the lab's DNS, for the same reason as GitLab's.
+lab_aap_alias: aap
+
+# The address people use.
+lab_aap_address: "{{ lab_aap_alias }}.{{ lab_domain }}"
+
+# Its web address.
+lab_aap_url: "https://{{ lab_aap_address }}"
+
+# Disk it lives on, in GB, added to AAP01 by the phase and thin like the others.
+lab_aap_data_disk_gb: 150
+
+# Red Hat's setup bundle: the installer with every container image, so nothing
+# else is downloaded. To upgrade, change both values and re-run the phase:
+#   https://access.redhat.com/downloads/content/480
+lab_aap_bundle: ansible-automation-platform-containerized-setup-bundle-2.7-1.1-x86_64.tar.gz
+
+# Its SHA-256, from the same page.
+lab_aap_bundle_sha256: 12343d643503d61fb0353f9af167a8f6cf0e6e53a5f7b206c1900fb4f9610863
+
+# The subscription that goes with it, as a manifest file. The lab makes one of
+# this name in the Red Hat account, or uses the one that is there.
+lab_aap_manifest_name: "{{ lab_name }}-aap"
+
+# Exact name of the subscription to put in it. Empty picks one that includes
+# Ansible Automation Platform.
+lab_aap_subscription: ""
+
+# Folder below the seed root where both files are kept, so that a rebuild does
+# not download them again.
+lab_aap_packages_path: packages/redhat/aap
+
+# Red Hat API token, from the secret store. It acts as the person who made it,
+# so it stays on the control node, and AAP itself never gets it.
+lab_redhat_offline_token: "{{ vault_lab_redhat_offline_token }}"
+
+# Local administrator: the break-glass account. The lab makes up its password
+# and keeps it in lab_aap_secret_dir.
+lab_aap_admin_username: aap-admin
+
+# Lab account AAP looks people up in the directory with (read only). The lab
+# makes it, with a password nobody has to know.
+lab_aap_ldap_username: svc-aap
+
+# Where the control node keeps the passwords it made up: yours only.
+lab_aap_secret_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.config/testlab/aap"
+
+# Organization that owns the lab's projects, inventories and templates.
+lab_aap_organization: Server Build
+
+# AD group whose members administer all of AAP.
+lab_aap_admins_group: GG-AAP-Admins
+
+# Teams, each filled from one AD group at every sign-in. role is what the team
+# may do in the whole organization; one without a role may only run the job
+# templates that name it. Nobody outside these groups can sign in.
+lab_aap_teams:
+  - { name: Build Developers, ad_group: GG-AAP-Developers, role: Organization Admin }
+  - { name: Build Viewers, ad_group: GG-AAP-Viewers, role: Organization Audit }
+  - { name: Wintel Experts, ad_group: GG-SME-Wintel, role: "" }
+  - { name: Linux Experts, ad_group: GG-SME-Linux, role: "" }
+  - { name: Application Experts, ad_group: GG-SME-Apps, role: "" }
+
+# The role that lets a team run one job template.
+lab_aap_execute_role: JobTemplate Execute
+
+# Job templates. playbook is a file in playbooks/testlab/jobs, run_by the teams
+# that may run it besides the administrators and developers, and daily_at an
+# optional time to run it every day.
+lab_aap_job_templates:
+  - name: Lab health check
+    description: Do the lab's servers and web pages answer?
+    playbook: health-check.yml
+    run_by: []
+    daily_at: "06:00"
+  - name: Sync team scripts now
+    description: Copies the team scripts from GitLab to the binary repository without waiting for the timer
+    playbook: sync-team-scripts.yml
+    run_by: [Wintel Experts, Linux Experts, Application Experts]
+    daily_at: ""
+
+# Account on the binary repository server that the second job signs in with. It
+# can start the script sync and nothing else.
+lab_aap_sync_user: aap-sync

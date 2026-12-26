@@ -1,0 +1,18 @@
+---
+# =============================================================================
+# roles/lab_aap — unpack.yml: unpack the setup bundle
+# =============================================================================
+# The bundle holds one folder named after itself, which is only complete once
+# its .unpacked file is there. An older release's folder is removed.
+# =============================================================================
+
+- name: Unpack it
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      rm -rf {{ lab_aap_setup_dir | quote }}/*
+      mkdir {{ lab_aap_bundle_dir | quote }}
+      tar -xzf {{ (lab_aap_files_dir ~ '/' ~ lab_aap_bundle) | quote }} -C {{ lab_aap_bundle_dir | quote }} --strip-components=1 --no-same-owner
+      chown -R {{ lab_aap_user }}: {{ lab_aap_bundle_dir | quote }}
+      touch {{ lab_aap_bundle_dir | quote }}/.unpacked
+    creates: "{{ lab_aap_bundle_dir }}/.unpacked"

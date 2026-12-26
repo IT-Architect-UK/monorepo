@@ -18,7 +18,7 @@ powershell -ExecutionPolicy Bypass -File .\infrastructure\testlab\testlab.ps1 bu
 
 | Command | What it does |
 |---------|--------------|
-| `build` | Asks for any setting it does not have, checks what the lab needs, builds AAP01, sets it up and runs `lab.sh all` on it. About 20 minutes for AAP01, then about three hours |
+| `build` | Asks for any setting it does not have, checks what the lab needs, builds AAP01, sets it up and runs `lab.sh all` on it. About 20 minutes for AAP01, then about four and a half hours |
 | `check` | Only the settings and the checks. Changes nothing in vCenter |
 | `watch` | Shows the run going on AAP01, or the last one's summary |
 | `destroy` | Removes the whole lab, saves what only AAP01 has, then deletes AAP01 too |
@@ -26,6 +26,9 @@ powershell -ExecutionPolicy Bypass -File .\infrastructure\testlab\testlab.ps1 bu
 `build` is safe to run again: it carries on from wherever the last run got to.
 Once `lab.sh all` has started, it goes on by itself on AAP01. Close the window, or
 shut the computer down, and use `watch` later.
+
+An AAP01 with less memory or fewer processors than `lab.yml` now asks for is shut down,
+given the difference and started again, but never while it is running a lab phase.
 
 ## What has to exist first
 
@@ -117,7 +120,7 @@ An AAP01 whose set-up never finished holds nothing, so it is deleted without ste
 | `testlab.py` | The commands, step by step |
 | `settings.py` | `local.yml`: reading, asking, saving |
 | `bitwarden.py` | The access token, passwords and secret IDs |
-| `vcenter.py` | Looks in vCenter, and creates and deletes AAP01 |
+| `vcenter.py` | Looks in vCenter, and creates, enlarges and deletes AAP01 |
 | `choices.py` | What each setting can be: the lists from vCenter, and the suggestions |
 | `firewall.py` | Asks OPNsense, read-only, whether the lab can use it |
 | `disc.py` | The install disc, from [`../aap01`](../aap01/README.md) |

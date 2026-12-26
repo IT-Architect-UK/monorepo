@@ -1,0 +1,51 @@
+---
+# =============================================================================
+# roles/lab_aap — configure_roles.yml: what each team may do
+# =============================================================================
+# A team with a role has it in the whole organization. The others may run the
+# job templates that name them, and see nothing else.
+# =============================================================================
+
+- name: Read which roles this release has
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/gateway/v1/role_definitions/?page_size=200"
+    url_username: "{{ lab_aap_admin_username }}"
+    url_password: "{{ lab_aap_passwords.admin }}"
+    force_basic_auth: true
+  register: lab_aap_roles
+
+- name: Stop if one the lab uses is not among them
+  ansible.builtin.assert:
+    that: lab_aap_roles_missing | length == 0
+    fail_msg: >-
+      This release of AAP has no role called {{ lab_aap_roles_missing | join(' or ') }}. Set the right name in lab.yml
+      (lab_aap_teams, lab_aap_execute_role). It has: {{ lab_aap_roles.json.results | map(attribute='name') | sort | join(', ') }}
+    quiet: true
+  vars:
+    lab_aap_roles_missing: >-
+      {{ (lab_aap_teams | map(attribute='role') | select | list + [lab_aap_execute_role])
+         | difference(lab_aap_roles.json.results | map(attribute='name') | list) }}
+
+- name: Roles in the organization
+  ansible.platform.role_team_assignment:
+    role_definition: "{{ item.role }}"
+    team: "{{ item.name }}"
+    organization: "{{ lab_aap_organization }}"
+    assignment_objects:
+      - { name: "{{ lab_aap_organization }}", type: organizations }
+  loop: "{{ lab_aap_teams | selectattr('role') | list }}"
+  loop_control:
+    label: "{{ item.name }}: {{ item.role }}"
+
+- name: Job templates each team may run
+  ansible.platform.role_team_assignment:
+    role_definition: "{{ lab_aap_execute_role }}"
+    team: "{{ item.0.name }}"
+    organization: "{{ lab_aap_organization }}"
+    assignment_objects:
+      - { name: "{{ item.1.name }}", type: awx.jobtemplate, organization: "{{ lab_aap_organization }}" }
+    # Also takes away what lab.yml no longer gives.
+    state: "{{ 'present' if item.0.name in item.1.run_by else 'absent' }}"
+  loop: "{{ lab_aap_teams | product(lab_aap_job_templates) | list }}"
+  loop_control:
+    label: "{{ item.0.name }}: {{ item.1.name }}"

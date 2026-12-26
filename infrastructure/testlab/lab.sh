@@ -53,8 +53,8 @@ LOG_DIR="$HOME/testlab-logs"
 STATE_DIR="$HOME/.cache/testlab"
 RUN_FILE="$STATE_DIR/current-run"
 UNSET_ID="00000000-0000-0000-0000-000000000000"
-PHASES="foundation sources network identity repositories gitlab"   # in build order
-DESTROYABLE="repositories gitlab"
+PHASES="foundation sources network identity repositories gitlab aap"   # in build order
+DESTROYABLE="repositories gitlab aap"
 PHASE_MARK="######## Phase"   # starts each phase in the log of "all"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
@@ -216,6 +216,10 @@ phase_settings() {
         "password of gitlab-admin, GitLab's local administrator"
       need_secret_id lab_bws_gitlab_ldap_password_id svc-gitlab \
         "password of svc-gitlab, which GitLab looks people up in the lab domain with"
+      ;;
+    aap)
+      need_secret_id lab_bws_redhat_token_id redhat-offline-token \
+        "Red Hat API token from access.redhat.com/management/api, which downloads Ansible Automation Platform"
       ;;
   esac
 }

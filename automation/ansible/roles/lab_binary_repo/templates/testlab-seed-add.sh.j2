@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# =============================================================================
+# testlab-seed-add — keep a file the lab downloaded, so a rebuild finds it
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_binary_repo).
+#
+#   testlab-seed-add <local file> <path below the seed root>
+#
+# Puts the file on the seed store, gives it its line in {{ lab_seed_manifest }}
+# and syncs, after which builds can download it. A file of the same name is
+# replaced; every other file and line stays as it is. Prints one line of JSON:
+#
+#   {"kept": true or false, "message": ...}
+#
+# The seed account may be read only. Then nothing changes, kept is false and
+# the message says why: the caller still has the file.
+# =============================================================================
+set -euo pipefail
+
+FILE="$1"
+SEED_PATH="$2"
+
+# shellcheck disable=SC1091  # written by Ansible
+source /usr/local/lib/testlab-seed-store.sh
+
+answer() {
+  python3 -c 'import json, sys; print(json.dumps({"kept": sys.argv[1] == "yes", "message": sys.argv[2]}))' "$1" "$2"
+  exit 0
+}
+
+# Take our line out of a manifest, whatever its line endings and form.
+without_line() { grep -vE "^[0-9a-fA-F]{64} [ *](\./)?${SEED_PATH//./\\.}"$'\r'"?$" "$1" || true; }
+
+[[ "$SEED_PROTOCOL" != https ]] || answer no "the seed store is read only over https"
+
+pause_timer
+trap 'rm -rf "$work"; systemctl start testlab-seed-sync.timer' EXIT
+
+# Each folder on the way, as one that exists is an error for smb.
+folder=""
+IFS=/ read -r -a parts <<< "$(dirname "$SEED_PATH")"
+for part in "${parts[@]}"; do
+  folder="${folder:+$folder/}$part"
+  seed mkdir "$folder" > /dev/null 2>&1 || true
+done
+
+# Under another name first: a transfer that breaks off leaves the old file as it was.
+if ! seed put "$FILE" "$SEED_PATH.new" >&2; then
+  seed rm "$SEED_PATH.new" > /dev/null 2>&1 || true
+  answer no "$SEED_USER may not write to the seed store, or it is full"
+fi
+
+# Without the present manifest, a new one would leave out every other file.
+if ! seed get "$SEED_MANIFEST" "$work/manifest" 2> "$work/error"; then
+  if [[ -f "$DATA/$SEED_MANIFEST" ]]; then
+    seed rm "$SEED_PATH.new" > /dev/null 2>&1 || true
+    answer no "could not read $SEED_MANIFEST: $(tail -n 1 "$work/error")"
+  fi
+  : > "$work/manifest"
+fi
+without_line "$work/manifest" > "$work/new"
+[[ ! -s "$work/new" || "$(tail -c 1 "$work/new" | od -An -c | tr -d ' ')" == '\n' ]] || echo >> "$work/new"
+printf '%s  %s\n' "$(sha256sum "$FILE" | cut -d' ' -f1)" "$SEED_PATH" >> "$work/new"
+seed rm "$SEED_PATH" > /dev/null 2>&1 || true
+if ! seed mv "$SEED_PATH.new" "$SEED_PATH" >&2 || ! seed put "$work/new" "$SEED_MANIFEST" >&2; then
+  # A file without its line would stop every sync.
+  seed rm "$SEED_PATH.new" > /dev/null 2>&1 || true
+  seed rm "$SEED_PATH" > /dev/null 2>&1 || true
+  answer no "could not update $SEED_MANIFEST"
+fi
+
+read -r result message < <(sync_now)
+[[ "$result" == ok ]] || answer no "it is on the seed store, but the sync failed: $message"
+answer yes "on the seed store as $SEED_PATH"

@@ -1,0 +1,18 @@
+{# Short summary of an aap run: what lab.sh prints at the end. #}
+AAP phase: Ansible Automation Platform   {{ now(fmt='%Y-%m-%d %H:%M') }}
+{{ lab_aap_server.hostname }} {{ lab_aap_server.ip_address }}
+{% for result in lab_aap_checks %}
+  {{ 'PASS' if result.ok | bool else 'FAIL' }}  {{ '%-22s' | format(result.check) }} {{ result.detail | trim }}
+{% endfor %}
+
+{% for file in lab_aap_added %}
+{%   if file.kept %}
+Kept for the next build: {{ file.path }}
+{%   else %}
+NOT kept, so the next build downloads it again: {{ file.path }} ({{ file.message }})
+{%   endif %}
+{% endfor %}
+Web page: {{ lab_aap_url }} (sign in with a lab account from one of the AAP or SME groups)
+Local administrator, for emergencies: {{ lab_aap_admin_username }}, password in {{ lab_aap_secret_dir }}/admin on this server
+{% set failed = lab_aap_checks | map(attribute='ok') | map('bool') | reject | list | length %}
+Result: {{ 'all tests passed' if failed == 0 else failed ~ ' test(s) failed' }}

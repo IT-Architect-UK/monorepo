@@ -1,0 +1,25 @@
+---
+# =============================================================================
+# roles/lab_aap — ldap_account.yml: the account AAP reads the directory with
+# =============================================================================
+# Runs on the first domain controller. The password is made up by the lab and
+# never typed by anyone, so the account is made here, not with the ones in
+# ad-users.csv, whose passwords are in the secret store.
+# =============================================================================
+
+- name: Create {{ lab_aap_ldap_username }}
+  microsoft.ad.user:
+    name: "{{ lab_aap_ldap_username }}"
+    sam_account_name: "{{ lab_aap_ldap_username }}"
+    upn: "{{ lab_aap_ldap_username }}@{{ lab_domain }}"
+    path: "OU=Service Accounts,OU=Domain Users,{{ lab_aap_domain_dn }}"
+    description: "Ansible Automation Platform: looks up people and groups in the directory at sign-in"
+    # The ending meets the domain's rule of three kinds of characters.
+    password: "{{ lab_aap_passwords.ldap }}Aa1"
+    update_password: when_changed
+    enabled: true
+    password_never_expires: true
+    user_cannot_change_password: true
+    groups:
+      add: [SVR-Deny-Interactive-Logon]
+    state: present

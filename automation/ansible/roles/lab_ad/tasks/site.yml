@@ -81,7 +81,7 @@
 
 # Friendly names for the sites people open: these stay the same whatever the
 # servers are called.
-- name: Add the aliases for GitLab and the binary repository
+- name: Add the aliases for GitLab, the binary repository and AAP
   ansible.windows.win_dns_record:
     zone: "{{ lab_domain }}"
     name: "{{ item.alias }}"
@@ -91,6 +91,7 @@
   loop:
     - { alias: "{{ lab_gitlab_alias }}", server: "{{ lab_gitlab_hostname }}" }
     - { alias: "{{ lab_binary_repo_alias }}", server: "{{ lab_binary_repo_hostname }}" }
+    - { alias: "{{ lab_aap_alias }}", server: "{{ lab_aap_hostname }}" }
   loop_control:
     label: "{{ item.alias }}"
 

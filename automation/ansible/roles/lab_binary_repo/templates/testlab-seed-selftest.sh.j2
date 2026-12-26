@@ -24,11 +24,8 @@
 # =============================================================================
 set -euo pipefail
 
-# shellcheck disable=SC1091  # written by Ansible, root only
-source {{ lab_binary_repo_seed_env }}
-DATA={{ lab_binary_repo_data_dir }}
-STATUS={{ lab_binary_repo_seed_status }}
-KNOWN_HOSTS={{ lab_binary_repo_seed_known_hosts }}
+# shellcheck disable=SC1091  # written by Ansible
+source /usr/local/lib/testlab-seed-store.sh
 STATE=/var/lib/testlab-seed-sync
 TEST_REL={{ lab_binary_repo_selftest_path }}
 TEST_DIR="${TEST_REL%/*}"
@@ -39,79 +36,9 @@ WRITTEN="$STATE/selftest-manifest.written"
 CREATED="$STATE/selftest-manifest.created"
 
 mkdir -p "$STATE"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 
 json() {
   python3 -c 'import json, sys; print(json.dumps(dict(zip(["mode", "path", "sha256", "message"], sys.argv[1:]))))' "$@"
-}
-
-# ── The seed store: one small command at a time ─────────────────────────────
-# Same sign-in as testlab-seed-sync. Each function returns non-zero on failure.
-lftp_do() {
-  local ssh="ssh -a -x -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN_HOSTS"
-  local login="-u '$SEED_USER'"
-  if [[ "$SEED_AUTH" == ssh_key ]]; then
-    ssh+=" -o BatchMode=yes -o IdentitiesOnly=yes -i $SEED_KEY_FILE"
-    login="-u '$SEED_USER,'"
-  else
-    ssh+=" -o BatchMode=no"
-    login="--env-password $login"
-    export LFTP_PASSWORD="$SEED_PASSWORD"
-  fi
-  lftp -c "
-    set net:max-retries 2; set net:timeout 30; set xfer:log false; set cmd:fail-exit yes
-    set sftp:connect-program '$ssh'
-    open $login -p '$SEED_PORT' 'sftp://$SEED_HOST'
-    cd '$SEED_ROOT'
-    $1
-  "
-}
-
-smb_do() {
-  local path="${SEED_ROOT#/}" share folder out
-  share="${path%%/*}"
-  folder=""; [[ "$path" == */* ]] && folder="${path#*/}"
-  {
-    echo "username = $SEED_USER"
-    echo "password = $SEED_PASSWORD"
-    [[ -z "$SEED_DOMAIN" ]] || echo "domain = $SEED_DOMAIN"
-  } > "$work/smb.auth"
-  chmod 0600 "$work/smb.auth"
-  local args=("//$SEED_HOST/$share" -p "$SEED_PORT" -A "$work/smb.auth" -m SMB3)
-  [[ -z "$folder" ]] || args+=(-D "$folder")
-  # smbclient can exit 0 after a failed command, so look for NT_STATUS too.
-  out="$(smbclient "${args[@]}" -c "$1" 2>&1)" || { echo "$out" >&2; return 1; }
-  if grep -q NT_STATUS_ <<<"$out"; then echo "$out" >&2; return 1; fi
-}
-
-# get <remote> <local>, put <local> <remote>, rm <remote>, mkdir and rmdir <remote>
-seed() {
-  local op="$1"; shift
-  case "$SEED_PROTOCOL:$op" in
-    sftp:get)   rm -f "$2"; lftp_do "get '$1' -o '$2'" ;;
-    sftp:put)   lftp_do "put '$1' -o '$2'" ;;
-    sftp:rm)    lftp_do "rm '$1'" ;;
-    sftp:mkdir) lftp_do "mkdir -f '$1'" ;;
-    sftp:rmdir) lftp_do "rmdir '$1'" ;;
-    smb:get)    rm -f "$2"; smb_do "get \"$1\" \"$2\"" ;;
-    smb:put)    smb_do "put \"$1\" \"$2\"" ;;
-    smb:rm)     smb_do "del \"$1\"" ;;
-    smb:mkdir)  smb_do "mkdir \"$1\"" ;;
-    smb:rmdir)  smb_do "rmdir \"$1\"" ;;
-    *) return 1 ;;
-  esac
-}
-
-# The hourly sync must not run between our steps.
-pause_timer() {
-  systemctl stop testlab-seed-sync.timer
-  while [[ "$(systemctl show -p ActiveState --value testlab-seed-sync.service)" == activating ]]; do sleep 2; done
-}
-
-sync_now() {
-  systemctl start testlab-seed-sync.service >&2 || true
-  python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); print(s["result"], s["message"])' "$STATUS"
 }
 
 # Lines that are ours: "<hash>  <TEST_REL>", any line ending, "*" or "./" forms.

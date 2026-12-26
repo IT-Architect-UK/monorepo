@@ -1,0 +1,110 @@
+---
+# =============================================================================
+# roles/lab_aap — defaults
+# =============================================================================
+# The version, addresses, teams and job templates are the lab_aap_* variables
+# in lab.yml. These are the installation's own details, which nothing else in
+# the lab needs to know.
+
+# Mount point of its disk; everything AAP keeps lives here.
+lab_aap_root: /srv/aap
+
+# LVM names on that disk.
+lab_aap_vg: vg_aap
+lab_aap_lv: lv_aap
+
+# Linux account that runs AAP's containers: no password, no SSH key, and sudo
+# only while the installer runs.
+lab_aap_user: aap
+lab_aap_home: "{{ lab_aap_root }}/aap"
+
+# The downloaded files. They belong to whoever runs the lab, not to AAP.
+lab_aap_files_dir: "{{ lab_aap_root }}/files"
+lab_aap_manifest: "{{ lab_aap_manifest_name }}-manifest.zip"
+
+# The unpacked setup bundle, one folder per release.
+lab_aap_setup_dir: "{{ lab_aap_root }}/setup"
+lab_aap_bundle_dir: "{{ lab_aap_setup_dir }}/{{ lab_aap_bundle | regex_replace('\\.tar\\.gz$', '') }}"
+
+# What the installer reads: its inventory, and copies of the certificates and
+# the manifest. Readable by the AAP account only.
+lab_aap_config_dir: "{{ lab_aap_root }}/config"
+
+# The HTTPS certificate and key as the lab CA signed them (root only).
+lab_aap_tls_dir: /etc/testlab/aap-tls
+
+# What was installed last, so a run that would change nothing skips the installer.
+lab_aap_marker: "{{ lab_aap_config_dir }}/installed"
+
+# sudo rights of the AAP account while the installer runs.
+lab_aap_sudoers: /etc/sudoers.d/testlab-aap-installer
+
+# Machines the subscription in the manifest should cover, and how many days
+# before it ends a run gets a new manifest.
+lab_aap_nodes: 16
+lab_aap_manifest_spare_days: 14
+
+# Share of the server's memory that running jobs may take.
+lab_aap_job_memory_percent: 0.5
+
+# How long to wait for AAP to answer, in tries of 10 seconds.
+lab_aap_start_retries: 60
+
+# Domain controllers to sign people in against (FQDNs).
+lab_aap_ldap_servers: []
+
+# Names of the things the phase makes inside AAP.
+lab_aap_authenticator: Lab domain
+lab_aap_project: Lab code
+lab_aap_inventory: Lab
+lab_aap_git_credential: GitLab (read only)
+lab_aap_sync_credential: Script sync
+
+# Where the job templates' playbooks are in the lab code.
+lab_aap_jobs_path: automation/ansible/playbooks/testlab/jobs
+
+# Name of the read-only GitLab token the project is copied with.
+lab_aap_git_token_name: aap
+
+# The lab CA certificate, as text.
+lab_aap_root_pem: "{{ lookup('ansible.builtin.file', lab_pki_root_anchor) }}"
+
+# Distinguished name of the lab domain, and of the AD groups by name.
+lab_aap_domain_dn: "DC={{ lab_domain | replace('.', ',DC=') }}"
+lab_aap_group_dns: >-
+  {%- set found = {} -%}
+  {%- for group in lookup('ansible.builtin.file', lab_ad_groups_csv) | community.general.from_csv -%}
+  {%-   set _ = found.update({group.name: ('CN=' ~ group.name ~ ',' ~ group.path ~ ',' ~ lab_aap_domain_dn) | lower}) -%}
+  {%- endfor -%}
+  {{ found }}
+
+# Temporary AD accounts of the permission tests, made and deleted by every run:
+# one that may run a single template, one that may only look, one in no group.
+lab_aap_test_accounts:
+  - { name: svc-aap-test-run, ad_group: GG-SME-Wintel }
+  - { name: svc-aap-test-view, ad_group: GG-AAP-Viewers }
+  - { name: svc-aap-test-none, ad_group: "" }
+
+# Passwords the lab makes up on the first run and keeps for the next ones.
+lab_aap_passwords: >-
+  {%- set found = {} -%}
+  {%- for name in ['admin', 'ldap', 'postgresql', 'gateway', 'controller_admin', 'controller', 'hub_admin', 'hub',
+                   'eda_admin', 'eda', 'metrics', 'metrics_read'] -%}
+  {%-   set _ = found.update({name: lookup('ansible.builtin.password', lab_aap_secret_dir ~ '/' ~ name,
+                                             length=32, chars=['ascii_letters', 'digits'])}) -%}
+  {%- endfor -%}
+  {{ found }}
+
+# What the lab health check looks at: a port on every server, and every web page.
+lab_aap_health_ports: >-
+  {%- set found = [] -%}
+  {%- for server in lab_resource_servers -%}
+  {%-   set _ = found.append({'name': server.hostname, 'host': server.hostname | lower ~ '.' ~ lab_domain,
+                              'port': lab_windows_winrm_port | int if 'Windows' in server.os else 22}) -%}
+  {%- endfor -%}
+  {{ found }}
+lab_aap_health_pages:
+  - { name: Ansible Automation Platform, url: "{{ lab_aap_url }}/api/controller/v2/ping/", status: 200 }
+  - { name: GitLab, url: "{{ lab_gitlab_url }}/users/sign_in", status: 200 }
+  # It asks for a sign-in, which shows that it works.
+  - { name: Binary repository, url: "{{ lab_binary_repo_url }}/", status: 401 }

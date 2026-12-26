@@ -15,6 +15,9 @@ lab_binary_repo_data_dir: "{{ lab_binary_repo_root }}/data"
 # Where each pull from the seed store lands before it is checked.
 lab_binary_repo_staging_dir: "{{ lab_binary_repo_root }}/staging"
 
+# Files on their way from the control node to the seed store (seed_add.yml).
+lab_binary_repo_incoming_dir: "{{ lab_binary_repo_root }}/incoming"
+
 # Team scripts, copied from GitLab. Outside the data folder on purpose: the
 # seed sync replaces everything in there.
 lab_binary_repo_scripts_dir: "{{ lab_binary_repo_root }}/scripts"

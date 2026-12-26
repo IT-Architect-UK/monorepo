@@ -1,0 +1,25 @@
+---
+# =============================================================================
+# roles/lab_aap — sync_key.yml: SSH key for the script sync job
+# =============================================================================
+# Runs on the control node as the admin user. Made once and kept with the
+# other secrets. Sets lab_aap_sync_public_key and lab_aap_sync_private_key.
+# =============================================================================
+
+- name: Make the folder for secrets
+  ansible.builtin.file:
+    path: "{{ lab_aap_secret_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Make the key
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "{{ lab_aap_sync_user }}", -f, "{{ lab_aap_secret_dir }}/sync-key"]
+    creates: "{{ lab_aap_secret_dir }}/sync-key"
+
+- name: Read it
+  ansible.builtin.set_fact:
+    lab_aap_sync_public_key: "{{ lookup('ansible.builtin.file', lab_aap_secret_dir ~ '/sync-key.pub') }}"
+    # A key file must end with a new line.
+    lab_aap_sync_private_key: "{{ lookup('ansible.builtin.file', lab_aap_secret_dir ~ '/sync-key') }}\n"
+  no_log: true

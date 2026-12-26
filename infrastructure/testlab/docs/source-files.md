@@ -115,8 +115,12 @@ testlab-seed/
   branding/                          Wallpaper, lock screen image, logon banner text
   packages/
     <vendor>/<product>/<version>/    Installers for the package catalogue
+    redhat/aap/                      Ansible Automation Platform and its subscription manifest
   checksums.sha256                   One line per file: "<sha256>  <relative/path>"
 ```
+
+You fill all of it except `redhat/aap`, which the aap phase fills by itself if the seed
+account may write ([aap.md](aap.md)).
 
 Team scripts are not part of the seed store: they come from the lab's GitLab
 ([gitlab.md](gitlab.md)). A `scripts` folder with files in it stops the sync.
@@ -148,7 +152,7 @@ infrastructure/testlab/scripts/new-seed-manifest.sh /mnt/testlab-seed
 | Who | Access | Why |
 |-----|--------|-----|
 | You (or a lab admins group) | Read/write | To add and replace files |
-| `svc-testlab-seed` | **Read only** is enough, one protocol only | Used by the binary repository to pull files in. With write access, each run also writes and removes one test file ([repositories.md](repositories.md)) |
+| `svc-testlab-seed` | **Read only** is enough, one protocol only | Used by the binary repository to pull files in. With write access, each run also writes and removes one test file ([repositories.md](repositories.md)), and the aap phase keeps its two downloads there |
 | Everyone else | None | |
 
 On a Synology NAS with SFTP (the default), for example:

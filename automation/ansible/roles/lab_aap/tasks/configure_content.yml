@@ -1,0 +1,103 @@
+---
+# =============================================================================
+# roles/lab_aap — configure_content.yml: project, inventory, job templates
+# =============================================================================
+# The project is the copy of the lab code in the lab's GitLab, read with a
+# token that can do nothing else. Job templates run its playbooks as they are
+# in Git at that moment: nothing is edited inside AAP.
+# =============================================================================
+
+- name: Credential for GitLab
+  ansible.platform.controller_credential:
+    name: "{{ lab_aap_git_credential }}"
+    description: Read-only token for the {{ lab_gitlab_platform_group }} group
+    organization: "{{ lab_aap_organization }}"
+    credential_type: Source Control
+    inputs:
+      username: "{{ lab_aap_git_username }}"
+      password: "{{ lab_aap_git_password }}"
+  register: lab_aap_git_credential_made
+  # The organization reaches the controller a moment after the gateway has it.
+  until: lab_aap_git_credential_made is succeeded
+  retries: 12
+  delay: 10
+
+- name: Project with the lab code
+  ansible.platform.controller_project:
+    name: "{{ lab_aap_project }}"
+    description: The lab's code, copied from GitHub to GitLab every {{ lab_gitlab_sync_minutes }} minutes
+    organization: "{{ lab_aap_organization }}"
+    scm_type: git
+    scm_url: "{{ lab_gitlab_url }}/{{ lab_gitlab_sync_project }}.git"
+    scm_branch: "{{ lab_gitlab_source_branch }}"
+    credential: "{{ lab_aap_git_credential }}"
+    # Every job runs the newest code.
+    scm_update_on_launch: true
+    scm_clean: true
+    update_project: true
+    wait: true
+
+- name: Inventory
+  ansible.platform.inventory:
+    name: "{{ lab_aap_inventory }}"
+    description: The lab's shared servers, as far as jobs need them
+    organization: "{{ lab_aap_organization }}"
+    variables:
+      # The jobs run in containers that do not know the lab CA.
+      lab_ca_pem: "{{ lab_aap_root_pem }}"
+      lab_health_ports: "{{ lab_aap_health_ports }}"
+      lab_health_pages: "{{ lab_aap_health_pages }}"
+      lab_script_sync_status: "{{ lab_binary_repo_root }}/script-sync-status.json"
+
+- name: Binary repository server
+  ansible.platform.host:
+    name: "{{ lab_binary_repo_fqdn }}"
+    inventory: "{{ lab_aap_inventory }}"
+    variables:
+      # Its SSH host key is known, and any other is refused.
+      lab_host_key: "{{ lab_aap_sync_host_key }}"
+      ansible_host_key_checking: true
+      ansible_ssh_common_args: -o UserKnownHostsFile=/tmp/lab_known_hosts
+
+- name: Its group
+  ansible.platform.group:
+    name: binary_repository
+    inventory: "{{ lab_aap_inventory }}"
+    hosts: ["{{ lab_binary_repo_fqdn }}"]
+
+- name: Credential for the script sync
+  ansible.platform.controller_credential:
+    name: "{{ lab_aap_sync_credential }}"
+    description: Can start the script sync on the binary repository server, and nothing else
+    organization: "{{ lab_aap_organization }}"
+    credential_type: Machine
+    inputs:
+      username: "{{ lab_aap_sync_user }}"
+      ssh_key_data: "{{ lab_aap_sync_private_key }}"
+
+- name: Job templates
+  ansible.platform.job_template:
+    name: "{{ item.name }}"
+    description: "{{ item.description }}"
+    organization: "{{ lab_aap_organization }}"
+    job_type: run
+    project: "{{ lab_aap_project }}"
+    playbook: "{{ lab_aap_jobs_path }}/{{ item.playbook }}"
+    inventory: "{{ lab_aap_inventory }}"
+    credentials: "{{ [lab_aap_sync_credential] if item.playbook == 'sync-team-scripts.yml' else [] }}"
+  loop: "{{ lab_aap_job_templates }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Daily schedules
+  ansible.platform.schedule:
+    name: "{{ item.name }}: every day"
+    unified_job_template: "{{ item.name }}"
+    rrule: >-
+      DTSTART;TZID={{ lab_rhel_timezone }}:20260101T{{ item.daily_at | default('00:00', true) | replace(':', '') }}00
+      RRULE:FREQ=DAILY;INTERVAL=1
+    enabled: true
+    state: "{{ 'present' if item.daily_at else 'absent' }}"
+  loop: "{{ lab_aap_job_templates }}"
+  loop_control:
+    label: "{{ item.name }}"

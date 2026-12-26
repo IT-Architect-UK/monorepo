@@ -25,6 +25,9 @@ lab_rhel_server_data_lv: lv_data
 # Where the data disk is mounted.
 lab_rhel_server_data_mount: ""
 
+# How it is mounted. Nothing the lab keeps there needs device files or setuid.
+lab_rhel_server_data_mount_options: defaults,nodev,nosuid
+
 # HTTPS certificate: names in it (the first is the common name).
 lab_rhel_server_tls_names: []
 

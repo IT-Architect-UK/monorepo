@@ -6,6 +6,8 @@
 # (testlab-save-scripts.yml), and stops if that fails. Then deletes only what
 # the lab automation created:
 #
+#   - Ansible Automation Platform on the control node, with its account and
+#     disk. The control node itself stays.
 #   - The Red Hat registrations of the lab's Linux servers.
 #   - VMs and templates that are inside the TestLab VM folder AND carry the
 #     testlab tag. Anything in the folder without the tag is reported and left
@@ -53,6 +55,10 @@
 # The team repositories exist only in the lab's GitLab: no copy, no destroy.
 - name: Save the team scripts
   ansible.builtin.import_playbook: testlab-save-scripts.yml
+
+# The control node stays, but AAP on it is useless without the lab.
+- name: Take AAP off the control node
+  ansible.builtin.import_playbook: testlab-remove-aap.yml
 
 # The activation key allows a limited number of systems, and a rebuilt server
 # registers as a new one. Best effort: a server that is gone or half built must
@@ -322,6 +328,7 @@
           Whole lab removed   {{ now(fmt='%Y-%m-%d %H:%M') }}
           Team scripts: {{ lab_gitlab_saved | default('nothing new to save: no GitLab with team repositories was in use'
                            if not lab_gitlab_skip_save | default(false) | bool else 'NOT saved (lab_gitlab_skip_save)') }}
+          AAP:          {{ 'taken off the control node' if hostvars[lab_aap_hostname].lab_aap_removed | default(false) | bool else 'was not installed' }}
           VMs deleted:  {{ lab_destroy_owned | default([]) | map(attribute='guest_name') | sort | join(', ') or 'none (already gone)' }}
           Red Hat:      {% for host in groups['lab_destroy_linux'] | default([]) %}{{ host }} {{ 'unregistered' if (hostvars[host].lab_destroy_unregister | default({})).rc | default(1) == 0 else 'not reached or not registered' }}{{ '' if loop.last else ', ' }}{% endfor +%}
           vCenter:      {{ 'the ' ~ lab_vcenter_folder ~ ' folders and the tag are gone' if lab_destroy_kept | length == 0

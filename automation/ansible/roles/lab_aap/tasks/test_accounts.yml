@@ -1,0 +1,37 @@
+---
+# =============================================================================
+# roles/lab_aap — test_accounts.yml: temporary AD accounts for the tests
+# =============================================================================
+# Runs on the first domain controller. lab_aap_test_step is create or delete.
+# A failure to create is not fatal: the sign-in tests report it.
+# =============================================================================
+
+- name: Create the accounts
+  microsoft.ad.user:
+    name: "{{ item.name }}"
+    sam_account_name: "{{ item.name }}"
+    upn: "{{ item.name }}@{{ lab_domain }}"
+    path: "OU=Service Accounts,OU=Domain Users,{{ lab_aap_domain_dn }}"
+    description: Temporary account of the aap phase's permission tests
+    password: "{{ hostvars['localhost'].lab_aap_test_password }}"
+    update_password: always
+    enabled: true
+    groups:
+      add: "{{ [item.ad_group] | select | list }}"
+    state: present
+  loop: "{{ lab_aap_test_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: lab_aap_test_step == 'create'
+  changed_when: false
+  failed_when: false
+
+- name: Delete the accounts
+  microsoft.ad.user:
+    identity: "{{ item.name }}"
+    state: absent
+  loop: "{{ lab_aap_test_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: lab_aap_test_step == 'delete'
+  changed_when: false

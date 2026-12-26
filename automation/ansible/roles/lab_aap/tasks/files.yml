@@ -1,0 +1,93 @@
+---
+# =============================================================================
+# roles/lab_aap — files.yml: the setup bundle and the subscription manifest
+# =============================================================================
+# Runs on the control node as the admin user. Looks in the binary repository
+# first. What it does not have comes from Red Hat with the API token; roles/
+# lab_binary_repo tasks_from: seed_add then keeps that for the next build.
+#
+# Sets lab_aap_new_files, the ones the binary repository lacks, as
+# { file, path }, and leaves lab_aap_manifest_info (subscription, ends, nodes).
+# =============================================================================
+
+- name: Ask the binary repository which files it has
+  ansible.builtin.uri:
+    url: "{{ lab_binary_repo_url }}/{{ lab_aap_packages_path }}/{{ item }}"
+    method: HEAD
+    url_username: "{{ lab_binary_repo_username }}"
+    url_password: "{{ lab_binary_repo_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  loop: ["{{ lab_aap_bundle }}", "{{ lab_aap_manifest }}"]
+  register: lab_aap_kept_files
+  until: lab_aap_kept_files is succeeded
+  retries: 3
+  delay: 10
+
+- name: Look for a manifest from an earlier run
+  ansible.builtin.stat:
+    path: "{{ lab_aap_files_dir }}/{{ lab_aap_manifest }}"
+  register: lab_aap_manifest_here
+
+- name: Download them from the binary repository
+  ansible.builtin.get_url:
+    url: "{{ lab_binary_repo_url }}/{{ lab_aap_packages_path }}/{{ item.name }}"
+    dest: "{{ lab_aap_files_dir }}/{{ item.name }}"
+    checksum: "{{ item.checksum }}"
+    url_username: "{{ lab_binary_repo_username }}"
+    url_password: "{{ lab_binary_repo_password }}"
+    force_basic_auth: true
+    tmp_dest: "{{ lab_aap_files_dir }}"
+    timeout: 300
+    mode: "0600"
+  loop:
+    - name: "{{ lab_aap_bundle }}"
+      checksum: "sha256:{{ lab_aap_bundle_sha256 }}"
+      wanted: "{{ lab_aap_kept_files.results[0].status == 200 }}"
+    # The repository has already checked this one against the seed store's list.
+    - name: "{{ lab_aap_manifest }}"
+      checksum: ""
+      wanted: "{{ lab_aap_kept_files.results[1].status == 200 and not lab_aap_manifest_here.stat.exists }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: item.wanted
+  register: lab_aap_from_repository
+  until: lab_aap_from_repository is succeeded
+  retries: 2
+  delay: 10
+  # Damaged or out of date there: Red Hat has it too.
+  failed_when: false
+
+- name: Get the setup bundle from Red Hat if it is not here (3.7 GB)
+  lab_redhat_bundle:
+    dest: "{{ lab_aap_files_dir }}/{{ lab_aap_bundle }}"
+    sha256: "{{ lab_aap_bundle_sha256 }}"
+    offline_token: "{{ lab_redhat_offline_token }}"
+  register: lab_aap_bundle_got
+  until: lab_aap_bundle_got is succeeded or not lab_aap_bundle_got.retry | default(false)
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
+
+- name: Get a subscription manifest from Red Hat if there is no good one here
+  lab_redhat_manifest:
+    dest: "{{ lab_aap_files_dir }}/{{ lab_aap_manifest }}"
+    name: "{{ lab_aap_manifest_name }}"
+    subscription: "{{ lab_aap_subscription }}"
+    nodes: "{{ lab_aap_nodes }}"
+    spare_days: "{{ lab_aap_manifest_spare_days }}"
+    offline_token: "{{ lab_redhat_offline_token }}"
+  register: lab_aap_manifest_info
+  until: lab_aap_manifest_info is succeeded or not lab_aap_manifest_info.retry | default(false)
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
+
+- name: Note which files are new to the binary repository
+  ansible.builtin.set_fact:
+    lab_aap_new_files: >-
+      {%- set new = [] -%}
+      {%- for name, got in [(lab_aap_bundle, lab_aap_bundle_got), (lab_aap_manifest, lab_aap_manifest_info)] -%}
+      {%-   if got is changed or lab_aap_kept_files.results[loop.index0].status == 404 -%}
+      {%-     set _ = new.append({'file': lab_aap_files_dir ~ '/' ~ name, 'path': lab_aap_packages_path ~ '/' ~ name}) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ new }}

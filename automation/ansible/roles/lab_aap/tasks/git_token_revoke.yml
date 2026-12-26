@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# roles/lab_aap — git_token_revoke.yml: revoke the project's GitLab token
+# =============================================================================
+# Runs on the control node, with lab_gitlab_api_token set.
+# =============================================================================
+
+- name: List the group's tokens
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/api/v4/groups/{{ lab_gitlab_platform_group }}/deploy_tokens"
+    headers: { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+  register: lab_aap_git_tokens
+  failed_when: false
+  no_log: true
+
+- name: Revoke AAP's
+  ansible.builtin.uri:
+    url: "{{ lab_gitlab_url }}/api/v4/groups/{{ lab_gitlab_platform_group }}/deploy_tokens/{{ item }}"
+    method: DELETE
+    headers: { PRIVATE-TOKEN: "{{ lab_gitlab_api_token }}" }
+    status_code: [204, 404]
+  loop: >-
+    {{ lab_aap_git_tokens.json | default([], true) | selectattr('name', 'equalto', lab_aap_git_token_name)
+       | map(attribute='id') | list }}
+  changed_when: true
+  no_log: true

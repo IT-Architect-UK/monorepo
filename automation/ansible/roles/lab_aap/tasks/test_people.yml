@@ -1,0 +1,95 @@
+---
+# =============================================================================
+# roles/lab_aap — test_people.yml: does each AD group get what it should?
+# =============================================================================
+# Runs on the control node. Signs in with the three temporary AD accounts:
+# one may see and run only its team's templates, one may see everything and
+# run nothing, and one is in no AAP group and must be refused. Adds to
+# lab_aap_checks, then removes the accounts from AAP.
+# =============================================================================
+
+- name: See which job templates each account can see
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/controller/v2/job_templates/?page_size=200"
+    url_username: "{{ item.name }}"
+    url_password: "{{ lab_aap_test_password }}"
+    force_basic_auth: true
+  loop: "{{ lab_aap_test_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: lab_aap_test_seen
+  # A new account can take a while to reach the other domain controller.
+  until: lab_aap_test_seen is succeeded or not item.ad_group
+  retries: 12
+  delay: 10
+  failed_when: false
+
+- name: Try to run a template as the account that may only look
+  ansible.builtin.include_tasks: test_job.yml
+  vars:
+    lab_aap_test_template: "{{ lab_aap_job_templates[0].name }}"
+    lab_aap_test_username: "{{ lab_aap_test_accounts[1].name }}"
+    lab_aap_test_secret: "{{ lab_aap_test_password }}"
+
+- name: Keep that result
+  ansible.builtin.set_fact:
+    lab_aap_test_viewer_run: "{{ lab_aap_test_job_state }}"
+
+- name: Run the script sync as the account that may
+  ansible.builtin.include_tasks: test_job.yml
+  vars:
+    lab_aap_test_template: "{{ (lab_aap_job_templates | selectattr('playbook', 'equalto', 'sync-team-scripts.yml') | first).name }}"
+    lab_aap_test_username: "{{ lab_aap_test_accounts[0].name }}"
+    lab_aap_test_secret: "{{ lab_aap_test_password }}"
+
+- name: Keep the results for the summary
+  ansible.builtin.set_fact:
+    lab_aap_checks: >-
+      {{ lab_aap_checks + [
+        {'check': 'expert sees', 'ok': lab_aap_test_statuses[0] == 200 and lab_aap_test_names[0] == lab_aap_test_wanted,
+         'detail': 'only its own: ' ~ lab_aap_test_names[0] | join(', ') if lab_aap_test_names[0] == lab_aap_test_wanted
+                   else 'HTTP ' ~ lab_aap_test_statuses[0] ~ ', it sees: ' ~ (lab_aap_test_names[0] | join(', ') or 'nothing')},
+        {'check': 'expert runs', 'ok': lab_aap_test_job_state == 'successful',
+         'detail': 'the script sync ended as: ' ~ lab_aap_test_job_state},
+        {'check': 'viewer sees', 'ok': lab_aap_test_statuses[1] == 200 and lab_aap_test_names[1] == lab_aap_test_all,
+         'detail': 'every lab template' if lab_aap_test_names[1] == lab_aap_test_all
+                   else 'HTTP ' ~ lab_aap_test_statuses[1] ~ ', it sees: ' ~ (lab_aap_test_names[1] | join(', ') or 'nothing')},
+        {'check': 'viewer runs nothing', 'ok': lab_aap_test_viewer_run == 'not started, HTTP 403',
+         'detail': 'refused' if lab_aap_test_viewer_run == 'not started, HTTP 403' else 'its job: ' ~ lab_aap_test_viewer_run},
+        {'check': 'others stay out', 'ok': lab_aap_test_statuses[0] == 200 and lab_aap_test_statuses[2] in [401, 403],
+         'detail': 'an account in no AAP group got HTTP ' ~ lab_aap_test_statuses[2]}] }}
+  vars:
+    lab_aap_test_statuses: "{{ lab_aap_test_seen.results | map(attribute='status') | list }}"
+    lab_aap_test_names: >-
+      {%- set found = [] -%}
+      {%- for seen in lab_aap_test_seen.results -%}
+      {%-   set _ = found.append((seen.json | default({}, true)).results | default([]) | map(attribute='name') | sort) -%}
+      {%- endfor -%}
+      {{ found }}
+    lab_aap_test_team: "{{ (lab_aap_teams | selectattr('ad_group', 'equalto', lab_aap_test_accounts[0].ad_group) | first).name }}"
+    lab_aap_test_wanted: "{{ lab_aap_job_templates | selectattr('run_by', 'contains', lab_aap_test_team) | map(attribute='name') | sort }}"
+    lab_aap_test_all: "{{ lab_aap_job_templates | map(attribute='name') | sort }}"
+
+- name: Find the temporary accounts in AAP
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/gateway/v1/users/?username={{ item.name }}"
+    url_username: "{{ lab_aap_admin_username }}"
+    url_password: "{{ lab_aap_passwords.admin }}"
+    force_basic_auth: true
+  loop: "{{ lab_aap_test_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: lab_aap_test_users
+  failed_when: false
+
+- name: Remove them
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/gateway/v1/users/{{ item }}/"
+    method: DELETE
+    url_username: "{{ lab_aap_admin_username }}"
+    url_password: "{{ lab_aap_passwords.admin }}"
+    force_basic_auth: true
+    status_code: 204
+  loop: "{{ lab_aap_test_users.results | map(attribute='json.results', default=[]) | flatten | map(attribute='id') | list }}"
+  changed_when: false
+  failed_when: false

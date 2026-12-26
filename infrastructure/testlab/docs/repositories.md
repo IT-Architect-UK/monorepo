@@ -136,6 +136,12 @@ intact (the `seed file test` line of the summary), with
 - if it may not, it downloads the smallest file the manifest already lists;
   with an empty share there is nothing to download, which still passes.
 
+**Adding files.** When a later phase downloads something worth keeping, such as
+[Ansible Automation Platform](aap.md), it hands it to `testlab-seed-add` on FILE01. That
+uploads each file under a temporary name, renames it once it is complete, updates its line
+in `checksums.sha256` and syncs. A read-only seed account is no error: the file is then just
+not kept.
+
 ## Before the first run
 
 Only you can do these. `lab.sh` asks for the three secret IDs and the NAS

@@ -324,7 +324,7 @@ class Settings:
         with SERVERS_CSV.open(encoding="utf-8", newline="") as rows:
             for row in csv.DictReader(rows):
                 if row["role"] == "aap":
-                    kind, data = "lab_control_node", 0
+                    kind, data = "lab_control_node", self.get("lab_aap_data_disk_gb")
                     disk = self.get("lab_control_node_disk_gb")
                 else:
                     kind = f"lab_{'windows' if lab_naming.server_type(row['os']) == 'windows' else 'rhel'}"

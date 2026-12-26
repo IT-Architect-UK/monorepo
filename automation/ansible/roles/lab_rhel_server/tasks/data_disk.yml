@@ -4,7 +4,7 @@
 # =============================================================================
 # The kickstart leaves the data disk blank. It becomes one LVM volume, so it
 # can be grown later by enlarging the disk in vCenter and running pvresize and
-# lvextend. Uses lab_rhel_server_data_* (device, vg, lv, mount).
+# lvextend. Uses lab_rhel_server_data_* (device, vg, lv, mount, mount_options).
 # =============================================================================
 
 # Disk names (sda, sdb) follow the order the kernel finds the disks, which can
@@ -71,7 +71,7 @@
     path: "{{ lab_rhel_server_data_mount }}"
     src: "/dev/{{ lab_rhel_server_data_vg }}/{{ lab_rhel_server_data_lv }}"
     fstype: xfs
-    opts: defaults,nodev,nosuid
+    opts: "{{ lab_rhel_server_data_mount_options }}"
     state: mounted
 
 # A new file system has no SELinux label yet. Only the folder itself: what

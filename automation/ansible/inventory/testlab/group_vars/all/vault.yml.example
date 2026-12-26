@@ -47,3 +47,7 @@ vault_lab_gitlab_ldap_password: ""
 
 # Optional: your personal admin account. Empty creates it disabled.
 vault_lab_named_admin_password: ""
+
+# Red Hat API token that downloads Ansible Automation Platform. Empty if the
+# binary repository already has its files.
+vault_lab_redhat_offline_token: ""
