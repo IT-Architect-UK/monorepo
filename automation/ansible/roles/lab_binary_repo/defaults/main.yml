@@ -4,10 +4,8 @@
 # =============================================================================
 # What the repository serves, who may read it and where it pulls from are the
 # lab_binary_repo_* and lab_seed_* variables in lab.yml. These are the server's
-# own paths and ports, which nothing outside FILE01 needs to know.
-
-# Mount point of the data disk; everything the repository keeps lives here.
-lab_binary_repo_root: /srv/repo
+# own paths and ports below lab_binary_repo_root (lab.yml), which nothing
+# outside FILE01 needs to know.
 
 # Files served to builds: a checked copy of the seed store.
 lab_binary_repo_data_dir: "{{ lab_binary_repo_root }}/data"
@@ -30,9 +28,6 @@ lab_binary_repo_script_tokens: /etc/testlab/script-sync.tokens
 
 # Which repository goes in which folder.
 lab_binary_repo_script_list: /etc/testlab/script-sync.list
-
-# Result of the last script sync, as JSON, for the run summary.
-lab_binary_repo_script_status: "{{ lab_binary_repo_root }}/script-sync-status.json"
 
 # Build evidence (written by later steps; admins can read it).
 lab_binary_repo_evidence_dir: "{{ lab_binary_repo_root }}/evidence"

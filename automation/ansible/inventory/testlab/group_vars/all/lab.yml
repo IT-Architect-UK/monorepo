@@ -401,11 +401,18 @@ lab_binary_repo_admins_group: GG-Repo-Admins
 # by SCSI address (names like /dev/sdb can change between boots); or a path.
 lab_binary_repo_data_device: auto
 
+# Where that disk is mounted; everything the repository keeps lives here.
+lab_binary_repo_root: /srv/repo
+
 # Minutes between pulls from the seed store.
 lab_binary_repo_sync_minutes: 60
 
 # Minutes between pulls of the team scripts from GitLab.
 lab_binary_repo_script_sync_minutes: 15
+
+# Result of the last script sync, as JSON. The run summary reads it, and so
+# does the AAP job that starts the sync.
+lab_binary_repo_script_status: "{{ lab_binary_repo_root }}/script-sync-status.json"
 
 # Installers for the package catalogue.
 lab_binary_repo_packages_path: /packages

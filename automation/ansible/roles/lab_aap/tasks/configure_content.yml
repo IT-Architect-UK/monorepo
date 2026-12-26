@@ -47,7 +47,7 @@
       lab_ca_pem: "{{ lab_aap_root_pem }}"
       lab_health_ports: "{{ lab_aap_health_ports }}"
       lab_health_pages: "{{ lab_aap_health_pages }}"
-      lab_script_sync_status: "{{ lab_binary_repo_root }}/script-sync-status.json"
+      lab_script_sync_status: "{{ lab_binary_repo_script_status }}"
 
 - name: Binary repository server
   ansible.platform.host:
