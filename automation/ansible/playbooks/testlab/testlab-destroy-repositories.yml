@@ -7,6 +7,7 @@
 #
 #   vCenter       CA01, WSUS01 and FILE01 (only if inside the lab folder AND
 #                 tagged), and their answer-file and kickstart discs
+#   Red Hat       FILE01's registration
 #   directory     their computer accounts and DNS records (A and PTR), the
 #                 WSUS client GPO, the CA's objects in AD (AIA, CDP,
 #                 Certification Authorities, Enrollment Services, KRA, NTAuth),
@@ -26,7 +27,7 @@
 #     -e confirm_destroy=testlab.private
 # =============================================================================
 
-- name: Remove the repositories servers from vCenter
+- name: Check before anything is touched
   hosts: localhost
   gather_facts: false
 
@@ -43,13 +44,6 @@
       vars:
         lab_preflight_required_secret_ids:
           - lab_bws_template_admin_password_id
-
-  handlers:
-    - name: Rebuild the control node's trust store
-      ansible.builtin.command:
-        cmd: update-ca-trust extract
-      become: true
-      changed_when: true
 
   tasks:
     - name: Require the lab domain as confirmation
@@ -79,6 +73,47 @@
       vars:
         lab_teardown_all: "{{ lab_resource_servers }}"
 
+    - name: Add the Linux servers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: [lab_teardown_linux]
+        ansible_host: "{{ item.ip_address }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+      loop: "{{ lab_teardown_servers | selectattr('os', 'search', 'RHEL') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+# Best effort: a server that is already gone must not stop the clean-up.
+- name: Give back the Red Hat registrations
+  hosts: lab_teardown_linux
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Unregister
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+        tasks_from: unregister
+
+- name: Remove the repositories servers from vCenter
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: *vcenter
+    group/community.vmware.vmware: *vcenter
+
+  handlers:
+    - name: Rebuild the control node's trust store
+      ansible.builtin.command:
+        cmd: update-ca-trust extract
+      become: true
+      changed_when: true
+
+  tasks:
     # ── vCenter ─────────────────────────────────────────────────────────────
     - name: List the VMs in the lab's resources folder
       community.vmware.vmware_vm_info:
@@ -115,6 +150,16 @@
       loop: "{{ lab_teardown_vms | default([]) }}"
       loop_control:
         label: "{{ item.guest_name }}"
+
+    - name: Remove Red Hat registrations they left behind
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+      vars:
+        # Not the name of a VM that was left alone because it lacks the lab tag.
+        lab_redhat_cleanup_names: >-
+          {{ lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='hostname')
+             | difference(lab_teardown_inventory.virtual_machines | default([])
+                          | difference(lab_teardown_vms | default([])) | map(attribute='guest_name')) }}
 
     - name: Delete their answer-file and kickstart discs
       community.vmware.vsphere_file:
@@ -318,6 +363,7 @@
         content: |
           Repositories phase removed   {{ now(fmt='%Y-%m-%d %H:%M') }}
           VMs deleted: {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}
+          Red Hat:     {{ lab_redhat_cleanup_result | default('leftovers not checked') }}
           Directory:   {{ (hostvars[groups['lab_dc_first'][0]].lab_teardown_directory.output | default([])) | join(', ') or 'nothing left to remove' }}
           PKI:         templates {{ (hostvars[groups['lab_dc_first'][0]].lab_teardown_template.results | default([]) | select('changed') | map(attribute='item.name') | join(', ')) or 'already gone' }}; group {{ lab_pki_web_enroll_group }} {{ 'removed' if hostvars[groups['lab_dc_first'][0]].lab_teardown_group is changed else 'already gone' }}; GPO {{ lab_pki_autoenrol_gpo_name }} {{ 'removed' if hostvars[groups['lab_dc_first'][0]].lab_teardown_autoenrol_gpo is changed else 'already gone' }}
           {% for dc in groups['lab_domain_controllers'] %}

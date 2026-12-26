@@ -224,6 +224,11 @@ To undo one phase and keep the rest, for example to rebuild step 4 without
 touching the DCs: `lab.sh destroy repositories`, `lab.sh destroy gitlab` or
 `lab.sh destroy aap`.
 
+Each destroy also removes its servers from your Red Hat account. To clear older
+leftovers, list them with `lab.sh destroy registrations --check`, then run it without
+`--check`. It keeps the registration of every current server, and never touches systems
+outside the lab's domain.
+
 The team script repositories exist only in the lab's GitLab, so a destroy first
 saves them to `~/testlab-backups/gitlab` on the control node, and stops if it
 cannot. The next GitLab starts from that copy.
@@ -231,7 +236,8 @@ cannot. The next GitLab starts from that copy.
 Destroy deletes only VMs and templates that are both inside the `TestLab`
 VM folder **and** tagged `testlab`, then the empty folders and the tag.
 Anything else in that folder is reported and left alone. The Linux servers give
-their Red Hat registrations back first, and every `LAB_` object is removed from
+their Red Hat registrations back first (any that cannot are removed through Red Hat's
+API, if you saved its token), and every `LAB_` object is removed from
 the firewall last. The ISO library and the seed store are never touched. AAP01 (the
 control node, kept outside the folder) stays, and only loses Ansible Automation Platform
 with its disk. A rebuild is `lab.sh destroy all`,

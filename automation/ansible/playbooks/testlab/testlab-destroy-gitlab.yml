@@ -117,11 +117,9 @@
   ignore_unreachable: true
   tasks:
     - name: Unregister
-      ansible.builtin.command:
-        cmd: subscription-manager unregister
-      register: lab_teardown_unregister
-      changed_when: lab_teardown_unregister.rc | default(1) == 0
-      failed_when: false
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+        tasks_from: unregister
 
 - name: Stop the script sync
   hosts: lab_binary_repository
@@ -177,6 +175,16 @@
       loop: "{{ lab_teardown_vms | default([]) }}"
       loop_control:
         label: "{{ item.guest_name }}"
+
+    - name: Remove Red Hat registrations they left behind
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+      vars:
+        # Not the name of a VM that was left alone because it lacks the lab tag.
+        lab_redhat_cleanup_names: >-
+          {{ lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='hostname')
+             | difference(lab_teardown_inventory.virtual_machines | default([])
+                          | difference(lab_teardown_vms | default([])) | map(attribute='guest_name')) }}
 
     - name: Delete their kickstart discs
       community.vmware.vsphere_file:
@@ -263,6 +271,7 @@
           Team scripts: {{ lab_gitlab_saved | default('not saved: no GitLab with team repositories was in use'
                            if not lab_gitlab_skip_save | default(false) | bool else 'NOT saved (lab_gitlab_skip_save)') }}
           VMs deleted:  {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}
+          Red Hat:      {{ lab_redhat_cleanup_result | default('leftovers not checked') }}
           Directory:    {{ (hostvars[groups['lab_dc_first'][0]].lab_teardown_directory.output | default([])) | join(', ') or 'nothing left to remove' }}
           The binary repository keeps the scripts it already copied. The rest of the lab is untouched.
           Rebuild with: lab.sh gitlab (it puts the saved scripts back)

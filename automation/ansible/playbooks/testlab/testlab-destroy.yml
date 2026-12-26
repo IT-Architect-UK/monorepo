@@ -8,7 +8,8 @@
 #
 #   - Ansible Automation Platform on the control node, with its account and
 #     disk. The control node itself stays.
-#   - The Red Hat registrations of the lab's Linux servers.
+#   - The Red Hat registrations of the lab's Linux servers, and any left behind
+#     under their names (roles/lab_redhat_cleanup).
 #   - VMs and templates that are inside the TestLab VM folder AND carry the
 #     testlab tag. Anything in the folder without the tag is reported and left
 #     alone, and the folders are then kept so it is not orphaned.
@@ -90,11 +91,9 @@
   ignore_unreachable: true
   tasks:
     - name: Unregister
-      ansible.builtin.command:
-        cmd: subscription-manager unregister
-      register: lab_destroy_unregister
-      changed_when: lab_destroy_unregister.rc | default(1) == 0
-      failed_when: false
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+        tasks_from: unregister
 
 - name: Destroy the test lab
   hosts: localhost
@@ -191,6 +190,14 @@
       loop: "{{ lab_destroy_owned | default([]) }}"
       loop_control:
         label: "{{ item.guest_name }}"
+
+    # Not the names of machines that were left alone.
+    - name: Remove Red Hat registrations they left behind
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+      vars:
+        lab_redhat_cleanup_names: >-
+          {{ lab_destroy_names | difference(lab_destroy_others | default([]) | map(attribute='guest_name') | map('lower')) }}
 
     - name: Delete generated build media from the datastore
       community.vmware.vsphere_file:
@@ -330,7 +337,7 @@
                            if not lab_gitlab_skip_save | default(false) | bool else 'NOT saved (lab_gitlab_skip_save)') }}
           AAP:          {{ 'taken off the control node' if hostvars[lab_aap_hostname].lab_aap_removed | default(false) | bool else 'was not installed' }}
           VMs deleted:  {{ lab_destroy_owned | default([]) | map(attribute='guest_name') | sort | join(', ') or 'none (already gone)' }}
-          Red Hat:      {% for host in groups['lab_destroy_linux'] | default([]) %}{{ host }} {{ 'unregistered' if (hostvars[host].lab_destroy_unregister | default({})).rc | default(1) == 0 else 'not reached or not registered' }}{{ '' if loop.last else ', ' }}{% endfor +%}
+          Red Hat:      {% for host in groups['lab_destroy_linux'] | default([]) %}{{ host }} {{ 'unregistered' if (hostvars[host].lab_redhat_cleanup_unregister | default({})).rc | default(1) == 0 else 'not reached or not registered' }}{{ '' if loop.last else ', ' }}{% endfor %}; {{ lab_redhat_cleanup_result | default('leftovers not checked') }}
           vCenter:      {{ 'the ' ~ lab_vcenter_folder ~ ' folders and the tag are gone' if lab_destroy_kept | length == 0
                            else 'KEPT the ' ~ lab_vcenter_folder ~ ' folders and the tag: not lab-owned: ' ~ lab_destroy_kept | join(', ') }}
           Firewall:     {{ lab_firewall_rules.delete | length }} rules, {{ lab_firewall_aliases.delete | length }} aliases and {{ lab_firewall_categories.delete | length }} rule groups removed

@@ -178,7 +178,7 @@ the folder; the result is also the `seed store` line of the summary.
 ```
 
 The first command removes only what this phase built: the CA01, WSUS01 and
-FILE01 VMs and their build discs; their computer accounts and DNS records;
+FILE01 VMs and their build discs; FILE01's Red Hat registration; their computer accounts and DNS records;
 the lab's certificate templates, `GG-PKI-Web-Servers`, the autoenrolment GPO and the user certificates the CA published in AD; the WSUS GPO; the CA's objects in AD and the certificates it issued to the
 DCs; and the control node's trust in the CA and FILE01's old SSH host key.
 DC01, DC02 and everything else stay. It asks you to type the lab domain

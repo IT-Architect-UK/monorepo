@@ -1,0 +1,46 @@
+---
+# =============================================================================
+# roles/lab_redhat_cleanup — main.yml: forget the servers just deleted
+# =============================================================================
+# Runs on the control node after a destroy has deleted its VMs. Removes every
+# registration still under lab_redhat_cleanup_names, so also those of servers
+# that were switched off or broken and could not unregister themselves.
+#
+# Earlier control nodes go too: they share this one's name, but not its ID.
+#
+# Best effort. Whatever goes wrong here only ends up in the summary, as
+# lab_redhat_cleanup_result: the servers are gone, and the next destroy or
+# "lab.sh destroy registrations" tries again.
+# =============================================================================
+
+- name: Read the control node's own registration
+  ansible.builtin.include_tasks: identity.yml
+
+- name: Remove the registrations of the deleted servers
+  lab_redhat_systems:
+    offline_token: "{{ lab_redhat_offline_token }}"
+    names: >-
+      {{ lab_redhat_cleanup_names | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list
+         + ([lab_redhat_cleanup_own_name] if lab_redhat_cleanup_id else []) }}
+    keep_ids: "{{ [lab_redhat_cleanup_id] if lab_redhat_cleanup_id else [] }}"
+  register: lab_redhat_cleanup_removal
+  when: lab_redhat_offline_token | length > 0
+  failed_when: false
+  vars:
+    lab_redhat_cleanup_own_name: >-
+      {{ (lab_resource_servers | selectattr('role', 'equalto', 'aap') | map(attribute='hostname') | first | lower)
+         ~ '.' ~ lab_domain }}
+
+- name: Put the outcome in words
+  ansible.builtin.set_fact:
+    lab_redhat_cleanup_result: >-
+      {%- set done = lab_redhat_cleanup_removal.removed | default([]) -%}
+      {%- set problem = lab_redhat_cleanup_removal.msg | default('') -%}
+      {%- if lab_redhat_cleanup_removal is skipped -%}
+      leftovers not checked (lab_bws_redhat_token_id is not set in local.yml)
+      {%- elif problem and not done -%}
+      leftovers not removed: {{ problem }}
+      {%- else -%}
+      {{ done | length }} leftover registration(s) {{ 'would be ' if ansible_check_mode else '' }}removed
+      {%- if problem %}, then stopped: {{ problem }}{% endif -%}
+      {%- endif -%}

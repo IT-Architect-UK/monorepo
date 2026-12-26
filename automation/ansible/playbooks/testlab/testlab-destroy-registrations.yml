@@ -1,0 +1,114 @@
+---
+# =============================================================================
+# testlab-destroy-registrations.yml — forget servers that no longer exist
+# =============================================================================
+# Removes unused systems from the Red Hat account: every registration named
+# <anything>.<lab domain> that is not the one a current lab server uses. No
+# server is changed, and systems outside the lab's domain are never touched.
+#
+# Each destroy already does this for the servers it deletes. This is for older
+# leftovers, such as those of servers that had other names.
+#
+# The registrations in use are recognised by their ID, read from each server.
+# If a server does not answer, everything under its name is kept. A machine you
+# made yourself in the lab's domain counts as unused: preview first.
+#
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy registrations --check
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy registrations
+# or
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy-registrations.yml \
+#     -e confirm_destroy=testlab.private
+# =============================================================================
+
+- name: Find the current servers
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_redhat_token_id
+  tasks:
+    - name: Require the lab domain as confirmation
+      ansible.builtin.assert:
+        that: (confirm_destroy | default('')) == lab_domain
+        fail_msg: >-
+          This removes unused registrations in {{ lab_domain }} from the Red Hat
+          account. Re-run with -e confirm_destroy={{ lab_domain }} (add --check to preview first).
+        quiet: true
+
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+      check_mode: false
+
+    - name: Add them to this run's inventory
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: [lab_registered]
+        ansible_host: "{{ item.ip_address }}"
+        # The control node is this machine.
+        ansible_connection: "{{ 'local' if item.role == 'aap' else 'ssh' }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_python_interpreter: "{{ ansible_playbook_python if item.role == 'aap' else '/usr/bin/python3' }}"
+      loop: "{{ lab_resource_servers | selectattr('os', 'search', 'RHEL') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+- name: Read which registrations are in use
+  hosts: lab_registered
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Read this server's registration
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+        tasks_from: identity
+
+- name: Remove the others
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_registrations_file: "{{ lab_log_dir }}/destroy-registrations-summary.txt"
+    lab_registrations_ids: >-
+      {{ groups['lab_registered'] | map('extract', hostvars, 'lab_redhat_cleanup_id')
+         | map('default', '', true) | list }}
+    # Servers whose registration could not be read.
+    lab_registrations_unknown: >-
+      {{ groups['lab_registered'] | zip(lab_registrations_ids) | rejectattr(1) | map(attribute=0) | list }}
+  tasks:
+    - name: Remove unused registrations in {{ lab_domain }}
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+        tasks_from: domain
+      vars:
+        lab_redhat_cleanup_keep_ids: "{{ lab_registrations_ids | select | list }}"
+        lab_redhat_cleanup_keep_names: "{{ lab_registrations_unknown }}"
+
+    # In check mode too: the list is what a preview is for.
+    - name: Write {{ lab_registrations_file }}
+      ansible.builtin.copy:
+        dest: "{{ lab_registrations_file }}"
+        mode: "0600"
+        content: |
+          Unused Red Hat registrations   {{ now(fmt='%Y-%m-%d %H:%M') }}
+          {{ 'PREVIEW, nothing was removed. Would remove' if ansible_check_mode else 'Removed' }}: {{ lab_redhat_cleanup_removal.removed | length }}
+          {% for item in lab_redhat_cleanup_removal.removed %}
+            {{ item.name }}   {{ item.id }}   last seen {{ item.last_seen }}
+          {% endfor %}
+          Kept: {{ lab_redhat_cleanup_removal.kept | length }}
+          {% for item in lab_redhat_cleanup_removal.kept %}
+            {{ item.name }}   {{ item.id }}   last seen {{ item.last_seen }}
+          {% endfor %}
+          {% if lab_registrations_unknown %}
+          Did not answer, so everything under their names was kept: {{ lab_registrations_unknown | join(', ') }}
+          {% endif %}
+      check_mode: false
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_registrations_file).splitlines() }}"

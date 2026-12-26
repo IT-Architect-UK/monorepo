@@ -10,6 +10,9 @@
 #   ~/monorepo/infrastructure/testlab/lab.sh network --check    # preview only
 #   ~/monorepo/infrastructure/testlab/lab.sh destroy repositories   # undo one phase
 #
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy registrations   # remove
+#                              # servers that no longer exist from Red Hat
+#
 #   ~/monorepo/infrastructure/testlab/lab.sh destroy all   # remove the whole lab
 #   ~/monorepo/infrastructure/testlab/lab.sh all           # build every phase, in order
 #
@@ -54,7 +57,7 @@ STATE_DIR="$HOME/.cache/testlab"
 RUN_FILE="$STATE_DIR/current-run"
 UNSET_ID="00000000-0000-0000-0000-000000000000"
 PHASES="foundation sources network identity repositories gitlab aap"   # in build order
-DESTROYABLE="repositories gitlab aap"
+DESTROYABLE="repositories gitlab aap registrations"   # registrations: unused ones at Red Hat, not a phase
 PHASE_MARK="######## Phase"   # starts each phase in the log of "all"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
@@ -370,7 +373,7 @@ if [[ "$1" == destroy ]]; then
   [[ " $DESTROYABLE all " == *" $1 "* ]] || { echo "No destroy for phase: $1"; usage; }
 fi
 PHASE="$1"; shift
-[[ " $PHASES all " == *" $PHASE "* ]] || { echo "Unknown phase: $PHASE"; usage; }
+[[ "$ACTION" == destroy || " $PHASES all " == *" $PHASE "* ]] || { echo "Unknown phase: $PHASE"; usage; }
 # Logs and the summary are named after what ran: "identity", "destroy-repositories".
 RUN_NAME="$PHASE"; [[ "$ACTION" == create ]] || RUN_NAME="destroy-$PHASE"
 [[ -f "$LOCAL_YML" ]] || die "No local.yml at $LOCAL_YML. See infrastructure/testlab/docs/phase-0-prerequisites.md."
@@ -408,6 +411,9 @@ else
   if [[ "$PHASE" == all ]]; then
     what="the WHOLE lab: every server except this one, and its firewall rules (the team scripts are saved first)"
     destroy_playbook=playbooks/testlab/testlab-destroy.yml
+  elif [[ "$PHASE" == registrations ]]; then
+    what="unused registrations from your Red Hat account (add --check to only list them)"
+    need_secret_id lab_bws_redhat_token_id redhat-offline-token "Red Hat API token"
   fi
   say "3/5  Confirm: destroy $PHASE"
   domain="$(local_value lab_domain)"

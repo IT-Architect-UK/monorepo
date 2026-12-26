@@ -583,8 +583,8 @@ class Launcher:
         if code == 0:
             console.ok("Red Hat registration given back")
         else:
-            console.warn(f"No Red Hat registration was given back. If console.redhat.com > Inventory still lists "
-                         f"{self.node.name}, delete it there.")
+            console.warn(f"{self.node.name} could not give its Red Hat registration back. The next lab removes it "
+                         "with its first destroy, or at once with: lab.sh destroy registrations")
 
 
 def reachable(host: object, port: int) -> bool:

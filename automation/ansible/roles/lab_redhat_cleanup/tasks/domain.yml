@@ -1,0 +1,18 @@
+---
+# =============================================================================
+# roles/lab_redhat_cleanup — domain.yml: forget every unused name in the domain
+# =============================================================================
+# Runs on the control node. Removes every registration in the lab's domain,
+# whatever the server was called, except lab_redhat_cleanup_keep_ids and
+# everything under lab_redhat_cleanup_keep_names. Unlike main.yml, it fails if
+# Red Hat refuses, because removing them is all it was asked to do.
+# =============================================================================
+
+- name: Remove the registrations that are not in use
+  lab_redhat_systems:
+    offline_token: "{{ lab_redhat_offline_token }}"
+    domain: "{{ lab_domain }}"
+    keep_ids: "{{ lab_redhat_cleanup_keep_ids }}"
+    keep_names: >-
+      {{ lab_redhat_cleanup_keep_names | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}
+  register: lab_redhat_cleanup_removal

@@ -1,0 +1,14 @@
+---
+# =============================================================================
+# roles/lab_redhat_cleanup — unregister.yml: give a registration back
+# =============================================================================
+# Runs on a Linux server that is about to be deleted. Best effort: a server that
+# is gone or half built must not stop the clean-up. main.yml catches the rest.
+# =============================================================================
+
+- name: Unregister
+  ansible.builtin.command:
+    cmd: subscription-manager unregister
+  register: lab_redhat_cleanup_unregister
+  changed_when: lab_redhat_cleanup_unregister.rc | default(1) == 0
+  failed_when: false

@@ -16,7 +16,7 @@
     name: testlab-script-sync.timer
     state: stopped
     enabled: false
-  when: lab_binary_repo_script_timer.stat.exists
+  when: lab_binary_repo_script_timer.stat.exists | default(false)
 
 - name: Delete the tokens
   ansible.builtin.file:

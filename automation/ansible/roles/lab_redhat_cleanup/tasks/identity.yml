@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# roles/lab_redhat_cleanup — identity.yml: which registration is this server?
+# =============================================================================
+# Sets lab_redhat_cleanup_id to the ID of this server's own registration, or to
+# "" if it could not be read. Changes nothing, so it also runs in check mode.
+# =============================================================================
+
+- name: Ask subscription-manager
+  ansible.builtin.command:
+    cmd: subscription-manager identity
+  become: true
+  register: lab_redhat_cleanup_identity
+  check_mode: false
+  changed_when: false
+  failed_when: false
+
+- name: Keep the ID
+  ansible.builtin.set_fact:
+    lab_redhat_cleanup_id: >-
+      {{ lab_redhat_cleanup_identity.stdout | default('')
+         | regex_search('[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}') | default('', true) | lower }}

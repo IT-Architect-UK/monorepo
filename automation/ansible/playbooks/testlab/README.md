@@ -18,6 +18,7 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `testlab-destroy-gitlab.yml` | Undoes only the gitlab phase (GITLAB01, RUNNER01 and their records), after saving the team repositories. `lab.sh destroy gitlab` asks for the confirmation it needs |
 | `testlab-destroy-aap.yml` | Undoes only the aap phase: Ansible Automation Platform, its account and its disk, but not the control node. `lab.sh destroy aap` asks for the confirmation it needs |
 | `testlab-remove-aap.yml` | Takes AAP off the control node; both destroys that touch it run it |
+| `testlab-destroy-registrations.yml` | Removes registrations of servers that no longer exist from the Red Hat account, keeping those in use. `lab.sh destroy registrations`; add `--check` to only list them |
 | `testlab-save-scripts.yml` | Saves the team repositories to the control node; both destroys that touch GitLab run it first |
 | `testlab-names.yml` | Works out every server name and says what is wrong if one cannot be used. Changes nothing; `lab.sh names` shows the result |
 | `testlab-foundation.yml` | vCenter folders, the `testlab` tag, the build media folder |

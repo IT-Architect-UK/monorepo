@@ -1,0 +1,8 @@
+---
+# Short names of the servers that were just deleted.
+lab_redhat_cleanup_names: []
+
+# For the domain entry point: IDs of the registrations in use, and short names
+# of the servers whose registration could not be read.
+lab_redhat_cleanup_keep_ids: []
+lab_redhat_cleanup_keep_names: []
