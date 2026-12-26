@@ -51,6 +51,8 @@
           - "{{ lab_aap_config_dir }}/inventory.ini"
           - "{{ lab_aap_installer_playbook }}"
         show: ^TASK
+        # Ansible's own ways to say that a task failed, or that it could not start.
+        errors: "^(fatal|failed): |ERROR"
         stall_minutes: 30
       vars:
         lab_aap_uid: "{{ ansible_facts.getent_passwd[lab_aap_user][1] }}"

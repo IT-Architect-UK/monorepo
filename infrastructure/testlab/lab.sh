@@ -286,6 +286,22 @@ follow_run() {
   show_summary
 }
 
+# A failed task is one long line that begins with everything the task was given.
+# Show only what it says went wrong, on lines of its own.
+reason_only() {
+  python3 -c '
+import json, sys
+for line in sys.stdin:
+    head, found, result = line.rstrip("\n").partition(" => ")
+    try:
+        told = json.loads(result) if found else {}
+    except ValueError:
+        told = {}
+    reasons = [str(told[key]).strip() for key in ("msg", "stderr") if told.get(key)] if isinstance(told, dict) else []
+    print(head, *dict.fromkeys(reasons), sep="\n") if reasons else print(line, end="")
+'
+}
+
 # The short result to share. Exits with the run's own exit code.
 show_summary() {
   local rc start summary="$LOG_DIR/$run_name-summary.txt"
@@ -307,7 +323,7 @@ show_summary() {
     echo "FAILED (exit code $rc). First failure:"
     # The task name line and the error, without the full dump.
     grep -n -m 1 -B 3 -A 6 -E '^(fatal|failed):|FAILED!|ERROR!' \
-      < <(sed "1,${start}s/.*//" "$run_log") | cut -c1-400 || true
+      < <(sed "1,${start}s/.*//" "$run_log") | reason_only | cut -c1-1500 || true
   fi
   echo
   echo "Full log: $run_log"

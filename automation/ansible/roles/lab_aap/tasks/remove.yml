@@ -111,6 +111,12 @@
   when: not lab_aap_in_use | bool
   register: lab_aap_disk_deleted
 
+# Before the domain controllers go, if the whole lab does.
+- name: Ask the DNS servers outside the lab again
+  ansible.builtin.include_tasks: dns.yml
+  vars:
+    lab_aap_use_dns: "{{ lab_upstream_dns }}"
+
 - name: Undo the SELinux rule
   community.general.sefcontext:
     target: "{{ lab_aap_root }}"

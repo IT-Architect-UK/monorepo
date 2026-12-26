@@ -40,6 +40,10 @@ It shares AAP01 with the command line lab, but is kept apart from it:
 AAP01 needs 20 GB of memory for this. One built by an earlier version has 16 GB:
 [the launcher's `build`](../launcher/README.md) shuts it down, adds the rest and carries on.
 
+From this phase on, AAP01 asks the domain controllers for names, and the DNS server
+outside the lab only when they do not answer. Some DNS servers add an IPv6 address of
+their own to every name (DNS64). AAP's gateway proxy would use it, and never get further.
+
 ### Who can sign in, and what they may do
 
 Everyone signs in with their lab user name and password. Their AD groups are read at

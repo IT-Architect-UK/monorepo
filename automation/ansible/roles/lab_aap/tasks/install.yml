@@ -65,6 +65,17 @@
     - name: Unpack the setup bundle
       ansible.builtin.include_tasks: unpack.yml
 
+    # Containers read the DNS settings when they start. The database and Redis
+    # keep running: the others need them.
+    - name: Restart what an earlier try left running
+      ansible.builtin.shell:
+        cmd: >-
+          runuser -u {{ lab_aap_user }} -- env XDG_RUNTIME_DIR=/run/user/$(id -u {{ lab_aap_user }})
+          systemctl --user try-restart 'automation-*.service'
+      changed_when: true
+      # One that does not start is for the installer to put right.
+      failed_when: false
+
     - name: Run the installer (about 30 to 60 minutes)
       ansible.builtin.include_tasks: installer.yml
       vars:

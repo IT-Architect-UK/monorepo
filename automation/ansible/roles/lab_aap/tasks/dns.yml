@@ -1,0 +1,33 @@
+---
+# =============================================================================
+# roles/lab_aap — dns.yml: which DNS servers the control node asks
+# =============================================================================
+# Sets them to lab_aap_use_dns. The control node is built before the domain
+# exists, so it starts with the DNS servers outside the lab. AAP needs the
+# domain controllers' answers: a DNS server outside the lab may add an IPv6
+# address of its own making to a lab name (DNS64), and AAP's gateway proxy uses
+# an IPv6 address whenever there is one, even if nothing can be reached with it.
+# =============================================================================
+
+- name: Read the network settings
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      device=$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)
+      connection=$(nmcli -g GENERAL.CONNECTION device show "$device")
+      echo "$device"
+      echo "$connection"
+      nmcli -g ipv4.dns connection show "$connection" | tr -s ' ,' ' '
+    executable: /bin/bash
+  register: lab_aap_network
+  changed_when: false
+  check_mode: false
+
+- name: Set the DNS servers to {{ lab_aap_use_dns | join(', ') }}
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      nmcli connection modify {{ lab_aap_network.stdout_lines[1] | quote }} ipv4.dns {{ lab_aap_use_dns | join(',') | quote }} ipv4.dns-options timeout:2
+      nmcli device reapply {{ lab_aap_network.stdout_lines[0] | quote }}
+  when: (lab_aap_network.stdout_lines[2] | default('')).split() != lab_aap_use_dns
+  changed_when: true

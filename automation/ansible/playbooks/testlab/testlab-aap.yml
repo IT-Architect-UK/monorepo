@@ -209,24 +209,53 @@
 - name: Prepare AAP's disk, account and certificate request
   hosts: lab_aap_host
   gather_facts: false
-  vars: &aap_tls
-    lab_rhel_server_tls_names: ["{{ lab_aap_address }}", "{{ lab_aap_fqdn }}"]
-    lab_rhel_server_tls_dir: /etc/testlab/aap-tls
+  vars:
+    <<: &aap_tls
+      lab_rhel_server_tls_names: ["{{ lab_aap_address }}", "{{ lab_aap_fqdn }}"]
+      lab_rhel_server_tls_dir: /etc/testlab/aap-tls
+    # The domain controllers, then the DNS servers outside the lab, which this
+    # server still needs when they are gone. Linux uses the first three.
+    lab_aap_dns_servers: >-
+      {{ (hostvars['localhost'].lab_aap_dcs | map(attribute='ip_address') | list + lab_upstream_dns)[:3] }}
+    lab_aap_only_address: "{{ hostvars['localhost'].lab_aap_server.ip_address }}"
 
   module_defaults:
     group/vmware.vmware.vmware: *vcenter
     group/community.vmware.vmware: *vcenter
 
   tasks:
-    - name: Wait until this server finds AAP's address
+    - name: Ask the domain controllers for names
+      ansible.builtin.include_role:
+        name: lab_aap
+        tasks_from: dns
+      vars:
+        lab_aap_use_dns: "{{ lab_aap_dns_servers }}"
+
+    - name: Wait until this server finds AAP's address, and no other
       ansible.builtin.command:
-        argv: [getent, hosts, "{{ item }}"]
+        argv: [getent, ahosts, "{{ item }}"]
       loop: ["{{ lab_aap_fqdn }}", "{{ lab_aap_address }}"]
       register: lab_aap_lookup
-      until: lab_aap_lookup.rc == 0
+      until: lab_aap_lookup.stdout_lines | map('split') | map('first') | unique == [lab_aap_only_address]
       retries: 30
       delay: 10
       changed_when: false
+      failed_when: false
+
+    # Its gateway proxy would use the other one, and the installer would only
+    # say so after an hour (see roles/lab_aap/tasks/dns.yml).
+    - name: Stop if there is another one
+      ansible.builtin.assert:
+        that: item.stdout_lines | map('split') | map('first') | unique == [lab_aap_only_address]
+        fail_msg: >-
+          {{ item.item }} should lead to {{ lab_aap_only_address }} and nothing else, but the DNS servers
+          ({{ lab_aap_dns_servers | join(', ') }}) say:
+          {{ item.stdout_lines | map('split') | map('first') | unique | join(', ') or 'no such name' }}.
+          AAP has not been installed.
+        quiet: true
+      loop: "{{ lab_aap_lookup.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
     - name: Disk
       ansible.builtin.include_role:

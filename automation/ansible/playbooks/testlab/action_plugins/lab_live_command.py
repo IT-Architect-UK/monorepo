@@ -21,6 +21,9 @@
 #   argv            the command, as a list (no shell)
 #   show            only show lines that match this regular expression, for a
 #                   command whose other output is noise or not for the screen
+#   errors          a regular expression for the line that says what went wrong,
+#                   for a command whose last line does not. The message then has
+#                   the last such line and what is around it
 #   stall_minutes   stop it when it has shown nothing new for this long, and
 #                   fail with stalled=true (default: lab_progress_stall_minutes)
 #
@@ -44,19 +47,25 @@ LOOK_SECONDS = 5       # between two looks at the output
 SHOW_SECONDS = 15      # at most one new line on screen per server in this time
 QUIET_SECONDS = 60     # with nothing new, say so this often
 RETURN_LINES = 400
+ERROR_LINES = (4, 12)  # how much to show before and after the line that matches "errors"
+ERROR_WIDTH = 1500     # and how much of each line
 
 # Its own session, so it outlives the connection that starts it and can be
 # stopped as a whole. The exit code appears in one step, once it has ended.
+# Only this folder is private: the command gets the usual umask, because what it
+# makes may have to be readable by others.
 START = r"""
+mask=$(umask)
 umask 077
 dir=$(mktemp -d /var/tmp/lab-live.XXXXXXXX) || exit 1
 : > "$dir/log"
 LC_ALL=C.UTF-8 setsid sh -c '
-  dir=$1; shift
+  dir=$1 mask=$2; shift 2
   echo $$ > "$dir/pid"
+  umask "$mask"
   "$@" > "$dir/log" 2>&1 < /dev/null
   echo $? > "$dir/rc.new"; mv "$dir/rc.new" "$dir/rc"
-' sh "$dir" {command} > /dev/null 2>&1 < /dev/null &
+' sh "$dir" "$mask" {command} > /dev/null 2>&1 < /dev/null &
 echo "DIR=$dir"
 """
 
@@ -87,6 +96,17 @@ def last_line(text, show=None):
     return lines[-1][:150] if lines else ''
 
 
+def what_went_wrong(output, errors=None):
+    """The part of the output that says why the command failed."""
+    lines = output.splitlines()
+    found = [number for number, line in enumerate(lines) if errors and re.search(errors, line)]
+    if not found:
+        return last_line(output)
+    before, after = ERROR_LINES
+    part = lines[max(0, found[-1] - before):found[-1] + after + 1]
+    return '\n' + '\n'.join(line[:ERROR_WIDTH] for line in part).strip()
+
+
 def duration(seconds):
     minutes, seconds = divmod(int(seconds), 60)
     return f'{minutes}m {seconds:02d}s'
@@ -95,7 +115,7 @@ def duration(seconds):
 class ActionModule(ActionBase):
 
     _supports_check_mode = True
-    _VALID_ARGS = frozenset(('argv', 'show', 'stall_minutes'))
+    _VALID_ARGS = frozenset(('argv', 'show', 'errors', 'stall_minutes'))
 
     def _sh(self, script):
         result = self._low_level_execute_command(script, executable='/bin/sh')
@@ -178,6 +198,6 @@ class ActionModule(ActionBase):
             except AnsibleConnectionFailure:
                 pass
         if rc > 0:
-            result['msg'] = f'exit code {rc}: {last_line(output)}'
+            result['msg'] = f'exit code {rc}: {what_went_wrong(output, self._task.args.get("errors"))}'
         return dict(result, cmd=argv, rc=rc, stalled=stalled, failed=rc != 0, changed=True,
                     stdout=output.rstrip('\n'), stdout_lines=output.splitlines())
