@@ -58,6 +58,9 @@ every sign-in, so a change counts from the next one:
 | `GG-SME-Linux` | Linux Experts | The same |
 | `GG-SME-Apps` | Application Experts | The same |
 
+AAP does not let a team hold the role of organization administrator, so each developer
+gets it personally at sign-in, and loses it at the next sign-in after leaving the group.
+
 Anyone else is refused. Your personal admin account from the identity phase is in
 `GG-AAP-Admins`.
 
@@ -112,13 +115,15 @@ A subscription manifest that ends within 14 days is replaced by the next run.
 
 ## What the run tests
 
-Each run makes three temporary AD accounts and deletes them again. The summary shows:
+Each run makes four temporary AD accounts and deletes them again. The summary shows:
 
 - the web page answers with the lab's certificate, and the subscription is valid
 - AAP has the same commit of the lab code as GitLab
 - the health check job succeeds
+- AAP accepted the role of every team; it lists all it refused, with its reasons
 - an expert sees only their own template and can run it; a viewer sees all and is refused
-  when running one; an account in none of the groups cannot sign in
+  when running one; a developer can change all of them; an account in none of the groups
+  cannot sign in
 
 ## Start again from clean
 

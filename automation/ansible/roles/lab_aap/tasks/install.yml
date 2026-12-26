@@ -54,7 +54,8 @@
   when: lab_aap_installed.content | default('') | b64decode == lab_aap_wanted.stdout
   register: lab_aap_answers
   # It may still be starting, if the server has just been restarted.
-  until: lab_aap_answers is succeeded
+  # Not "is succeeded": failed_when makes the first try count as one.
+  until: lab_aap_answers.status | default(0) == 200
   retries: 18
   delay: 10
   failed_when: false

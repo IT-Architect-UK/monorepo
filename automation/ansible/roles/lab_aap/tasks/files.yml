@@ -52,7 +52,8 @@
     label: "{{ item.name }}"
   when: item.wanted
   register: lab_aap_from_repository
-  until: lab_aap_from_repository is succeeded
+  # Not "is succeeded": failed_when makes the first try count as one.
+  until: lab_aap_from_repository.status_code | default(200) in [200, 304]
   retries: 2
   delay: 10
   # Damaged or out of date there: Red Hat has it too.

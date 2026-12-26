@@ -81,3 +81,30 @@
   loop_control:
     index_var: index
     label: "{{ item.name }}"
+
+# AAP lets no team hold these roles, so each member gets it at sign-in.
+- name: Give the members of a team the role that only people can have
+  ansible.platform.authenticator_map:
+    name: "{{ lab_name }}: {{ item.name }}, role"
+    authenticator: "{{ lab_aap_authenticator }}"
+    map_type: organization
+    organization: "{{ lab_aap_organization }}"
+    role: "{{ item.role }}"
+    revoke: true
+    order: "{{ lab_aap_teams | length + index + 2 }}"
+    triggers:
+      groups:
+        has_or: ["{{ lab_aap_group_dns[item.ad_group] }}"]
+  loop: "{{ lab_aap_teams | selectattr('role', 'in', lab_aap_personal_roles) | list }}"
+  loop_control:
+    index_var: index
+    label: "{{ item.name }}: {{ item.role }}"
+
+- name: Take that away from teams that have another role now
+  ansible.platform.authenticator_map:
+    name: "{{ lab_name }}: {{ item.name }}, role"
+    authenticator: "{{ lab_aap_authenticator }}"
+    state: absent
+  loop: "{{ lab_aap_teams | rejectattr('role', 'in', lab_aap_personal_roles) | list }}"
+  loop_control:
+    label: "{{ item.name }}"

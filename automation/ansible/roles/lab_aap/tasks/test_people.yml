@@ -2,10 +2,10 @@
 # =============================================================================
 # roles/lab_aap — test_people.yml: does each AD group get what it should?
 # =============================================================================
-# Runs on the control node. Signs in with the three temporary AD accounts:
+# Runs on the control node. Signs in with the four temporary AD accounts:
 # one may see and run only its team's templates, one may see everything and
-# run nothing, and one is in no AAP group and must be refused. Adds to
-# lab_aap_checks, then removes the accounts from AAP.
+# run nothing, one is a developer and may change everything, and one is in no
+# AAP group and must be refused. Adds to lab_aap_checks, then removes the accounts from AAP.
 # =============================================================================
 
 - name: See which job templates each account can see
@@ -19,7 +19,7 @@
     label: "{{ item.name }}"
   register: lab_aap_test_seen
   # A new account can take a while to reach the other domain controller.
-  until: lab_aap_test_seen is succeeded or not item.ad_group
+  until: lab_aap_test_seen.status | default(0) == 200 or not item.ad_group
   retries: 12
   delay: 10
   failed_when: false
@@ -57,7 +57,10 @@
         {'check': 'viewer runs nothing', 'ok': lab_aap_test_viewer_run == 'not started, HTTP 403',
          'detail': 'refused' if lab_aap_test_viewer_run == 'not started, HTTP 403' else 'its job: ' ~ lab_aap_test_viewer_run},
         {'check': 'others stay out', 'ok': lab_aap_test_statuses[0] == 200 and lab_aap_test_statuses[2] in [401, 403],
-         'detail': 'an account in no AAP group got HTTP ' ~ lab_aap_test_statuses[2]}] }}
+         'detail': 'an account in no AAP group got HTTP ' ~ lab_aap_test_statuses[2]},
+        {'check': 'developer manages', 'ok': lab_aap_test_statuses[3] == 200 and lab_aap_test_editable == lab_aap_test_all,
+         'detail': 'may change every lab template' if lab_aap_test_editable == lab_aap_test_all
+                   else 'HTTP ' ~ lab_aap_test_statuses[3] ~ ', it may change: ' ~ (lab_aap_test_editable | join(', ') or 'nothing')}] }}
   vars:
     lab_aap_test_statuses: "{{ lab_aap_test_seen.results | map(attribute='status') | list }}"
     lab_aap_test_names: >-
@@ -66,6 +69,10 @@
       {%-   set _ = found.append((seen.json | default({}, true)).results | default([]) | map(attribute='name') | sort) -%}
       {%- endfor -%}
       {{ found }}
+    lab_aap_test_editable: >-
+      {{ (lab_aap_test_seen.results[3].json | default({}, true)).results | default([])
+         | selectattr('summary_fields.user_capabilities.edit', 'defined') | selectattr('summary_fields.user_capabilities.edit')
+         | map(attribute='name') | sort }}
     lab_aap_test_team: "{{ (lab_aap_teams | selectattr('ad_group', 'equalto', lab_aap_test_accounts[0].ad_group) | first).name }}"
     lab_aap_test_wanted: "{{ lab_aap_job_templates | selectattr('run_by', 'contains', lab_aap_test_team) | map(attribute='name') | sort }}"
     lab_aap_test_all: "{{ lab_aap_job_templates | map(attribute='name') | sort }}"

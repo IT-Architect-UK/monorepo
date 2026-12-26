@@ -57,6 +57,9 @@
         detail: >-
           {{ lab_aap_license.subscription_name | default('none') }}, {{ lab_aap_license.instance_count | default(0) }}
           machines, until {{ lab_aap_manifest_info.ends }}
+      - check: permissions
+        ok: "{{ lab_aap_refused | length == 0 }}"
+        detail: "{{ 'AAP accepted every role' if lab_aap_refused | length == 0 else 'REFUSED: ' ~ lab_aap_refused | join('; ') }}"
       - check: lab code
         ok: "{{ lab_aap_revision | length > 0 and lab_aap_revision == lab_aap_gitlab_revision }}"
         detail: "AAP has {{ lab_aap_revision[:7] or 'nothing' }}, GitLab has {{ lab_aap_gitlab_revision[:7] or 'nothing' }}"
@@ -64,6 +67,15 @@
         ok: "{{ lab_aap_test_job_state == 'successful' }}"
         detail: "the job ended as: {{ lab_aap_test_job_state }}{{ '' if lab_aap_test_job_state == 'successful' else ' (see it at ' ~ lab_aap_url ~ ')' }}"
   vars:
+    lab_aap_refused: >-
+      {%- set found = [] -%}
+      {%- for result in lab_aap_team_roles.results | selectattr('failed') -%}
+      {%-   set _ = found.append(result.item.role ~ ' for ' ~ result.item.name ~ ': ' ~ result.msg.split() | join(' ')) -%}
+      {%- endfor -%}
+      {%- for result in lab_aap_template_roles.results | selectattr('failed') -%}
+      {%-   set _ = found.append(result.item.1.name ~ ' for ' ~ result.item.0.name ~ ': ' ~ result.msg.split() | join(' ')) -%}
+      {%- endfor -%}
+      {{ found }}
     lab_aap_license: "{{ lab_aap_config.json.license_info | default({}, true) }}"
     lab_aap_revision: "{{ ((lab_aap_test_project.json | default({}, true)).results | default([]) | first | default({})).scm_revision | default('') }}"
     lab_aap_gitlab_revision: "{{ ((lab_aap_test_commit.json | default({}, true)).commit | default({})).id | default('') }}"

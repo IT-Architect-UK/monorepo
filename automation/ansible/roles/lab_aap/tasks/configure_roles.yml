@@ -3,7 +3,11 @@
 # roles/lab_aap — configure_roles.yml: what each team may do
 # =============================================================================
 # A team with a role has it in the whole organization. The others may run the
-# job templates that name them, and see nothing else.
+# job templates that name them, and see nothing else. Roles that AAP gives only
+# to people are in configure_access.yml.
+#
+# A refused role does not stop the run: all are tried, and the summary lists
+# each one with AAP's reason (test_server.yml).
 # =============================================================================
 
 - name: Read which roles this release has
@@ -33,9 +37,11 @@
     organization: "{{ lab_aap_organization }}"
     assignment_objects:
       - { name: "{{ lab_aap_organization }}", type: organizations }
-  loop: "{{ lab_aap_teams | selectattr('role') | list }}"
+  loop: "{{ lab_aap_teams | selectattr('role') | rejectattr('role', 'in', lab_aap_personal_roles) | list }}"
   loop_control:
     label: "{{ item.name }}: {{ item.role }}"
+  register: lab_aap_team_roles
+  ignore_errors: true
 
 - name: Job templates each team may run
   ansible.platform.role_team_assignment:
@@ -49,3 +55,5 @@
   loop: "{{ lab_aap_teams | product(lab_aap_job_templates) | list }}"
   loop_control:
     label: "{{ item.0.name }}: {{ item.1.name }}"
+  register: lab_aap_template_roles
+  ignore_errors: true

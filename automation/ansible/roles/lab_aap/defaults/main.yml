@@ -79,11 +79,17 @@ lab_aap_group_dns: >-
   {{ found }}
 
 # Temporary AD accounts of the permission tests, made and deleted by every run:
-# one that may run a single template, one that may only look, one in no group.
+# one that may run a single template, one that may only look, one in no group,
+# and one developer.
 lab_aap_test_accounts:
   - { name: svc-aap-test-run, ad_group: GG-SME-Wintel }
   - { name: svc-aap-test-view, ad_group: GG-AAP-Viewers }
   - { name: svc-aap-test-none, ad_group: "" }
+  - { name: svc-aap-test-dev, ad_group: GG-AAP-Developers }
+
+# Roles that AAP gives only to people, never to a team. The members of a team
+# with one of these get it themselves, at every sign-in.
+lab_aap_personal_roles: [Organization Admin, Organization Member]
 
 # Passwords the lab makes up on the first run and keeps for the next ones.
 lab_aap_passwords: >-
