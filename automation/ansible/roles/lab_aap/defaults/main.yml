@@ -102,9 +102,10 @@ lab_aap_passwords: >-
   {{ found }}
 
 # What the lab health check looks at: a port on every server, and every web page.
+# Not the monitoring server, which is built after AAP and watches the rest.
 lab_aap_health_ports: >-
   {%- set found = [] -%}
-  {%- for server in lab_resource_servers -%}
+  {%- for server in lab_resource_servers | rejectattr('role', 'equalto', 'monitoring') -%}
   {%-   set _ = found.append({'name': server.hostname, 'host': server.hostname | lower ~ '.' ~ lab_domain,
                               'port': lab_windows_winrm_port | int if 'Windows' in server.os else 22}) -%}
   {%- endfor -%}

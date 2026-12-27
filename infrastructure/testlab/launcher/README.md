@@ -18,7 +18,7 @@ powershell -ExecutionPolicy Bypass -File .\infrastructure\testlab\testlab.ps1 bu
 
 | Command | What it does |
 |---------|--------------|
-| `build` | Asks for any setting it does not have, checks what the lab needs, builds AAP01, sets it up and runs `lab.sh all` on it. About 20 minutes for AAP01, then about four and a half hours. If the lab is already there, it carries on with a build that did not finish, or else asks which phase to run |
+| `build` | Asks for any setting it does not have, checks what the lab needs, builds AAP01, sets it up and runs `lab.sh all` on it. About 20 minutes for AAP01, then about five and a half hours. If the lab is already there, it carries on with a build that did not finish, or else asks which phase to run |
 | `build aap` | Runs only that phase, on a lab that is already there. Any phase of [`lab.sh`](../README.md#create) will do. If the phase needs a bigger AAP01, it is enlarged first |
 | `build all` | Goes over every phase of a lab that is already there, without asking: a full check |
 | `check` | Only the settings and the checks. Changes nothing in vCenter |

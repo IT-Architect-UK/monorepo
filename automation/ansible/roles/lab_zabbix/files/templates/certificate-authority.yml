@@ -1,0 +1,160 @@
+# =============================================================================
+# TestLab certificate authority by Zabbix agent 2 active
+# =============================================================================
+# The CA server's script (files/windows/certificate-authority.ps1) reads the CA's
+# certificate and its revocation list. Zabbix also fetches that list over the
+# network itself, as every other server has to.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 30b1e4ee5c624122a52073ad08da63cb
+      template: TestLab certificate authority by Zabbix agent 2 active
+      name: TestLab certificate authority by Zabbix agent 2 active
+      description: The lab CA's own certificate, and the list of certificates it has withdrawn.
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: f8dc26bc48a742f79584282497cb5349
+          name: 'Certificate authority: raw answer'
+          type: ZABBIX_ACTIVE
+          key: lab.certificateauthority
+          delay: 10m
+          history: 1d
+          value_type: TEXT
+          timeout: 60s
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: 726756dbc3234498867b3fbbff6e0d90
+              expression: 'nodata(/TestLab certificate authority by Zabbix agent 2 active/lab.certificateauthority,1h)=1'
+              name: 'Certificate authority: no answer from the check'
+              priority: AVERAGE
+              description: The check script on the server has not answered for an hour.
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 55540a9ee5124a24bd0a4a14517fd16f
+          name: CA certificate ends
+          type: DEPENDENT
+          key: lab.ca.expires
+          units: unixtime
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.ca_expires
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: lab.certificateauthority
+          tags:
+            - tag: component
+              value: certificates
+          triggers:
+            - uuid: 90c2f5db051841f0aaf11a6f543ac868
+              expression: 'last(/TestLab certificate authority by Zabbix agent 2 active/lab.ca.expires)-now()<{$LAB.CA.EXPIRES.WARN}'
+              name: 'Certificate authority: the CA certificate ends soon'
+              priority: HIGH
+              opdata: 'Ends: {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: notice
+        - uuid: 2281afc4da4f4ca3b76c06bac75a788d
+          name: Revocation list is good until
+          type: DEPENDENT
+          key: lab.ca.crl.expires
+          units: unixtime
+          description: Past this time, servers that check for withdrawn certificates refuse every lab certificate.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.crl_expires
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: lab.certificateauthority
+          tags:
+            - tag: component
+              value: certificates
+          triggers:
+            - uuid: 0d953c037fc34dbf838b342e94b99b60
+              expression: 'last(/TestLab certificate authority by Zabbix agent 2 active/lab.ca.crl.expires)-now()<{$LAB.CRL.EXPIRES.WARN}'
+              name: 'Certificate authority: the revocation list was not renewed'
+              priority: HIGH
+              opdata: 'Good until: {ITEM.LASTVALUE1}'
+              description: The CA makes a new list every week, about half a day before the old one ends.
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: c45b06468874476ba18cb8b80403e94e
+          name: What went wrong
+          type: DEPENDENT
+          key: lab.ca.message
+          value_type: TEXT
+          description: The error messages of the checks above. Empty when there are none.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.message
+          master_item:
+            key: lab.certificateauthority
+          tags:
+            - tag: component
+              value: certificates
+          triggers:
+            - uuid: 13380f3c472041f499111a4998fca5f2
+              expression: 'count(/TestLab certificate authority by Zabbix agent 2 active/lab.ca.message,#3,"ne","")=3'
+              name: 'Certificate authority: a check failed'
+              priority: AVERAGE
+              opdata: '{ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 68767f646fd145188a847fa1c269ea4c
+          name: Revocation list over the network
+          type: HTTP_AGENT
+          key: lab.ca.crl.status
+          delay: 5m
+          description: The answer Zabbix gets when it asks for the list. 200 is good, 0 is none at all.
+          url: '{$LAB.CRL.URL}'
+          status_codes: ''
+          retrieve_mode: HEADERS
+          timeout: 15s
+          preprocessing:
+            - type: CHECK_NOT_SUPPORTED
+              parameters:
+                - '-1'
+              error_handler: CUSTOM_VALUE
+              error_handler_params: 'HTTP/1.1 0'
+            - type: REGEX
+              parameters:
+                - '^HTTP/\S+ (\d+)'
+                - \1
+          tags:
+            - tag: component
+              value: web
+          triggers:
+            - uuid: 8c8703170c78406c8b56891f066ff58c
+              expression: 'count(/TestLab certificate authority by Zabbix agent 2 active/lab.ca.crl.status,#3,"ne","200")=3'
+              name: 'Certificate authority: the revocation list cannot be downloaded'
+              priority: HIGH
+              opdata: 'HTTP {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+      macros:
+        - macro: '{$LAB.CA.EXPIRES.WARN}'
+          value: 180d
+          description: How long before its end to say so. Every lab certificate ends with it.
+        - macro: '{$LAB.CRL.EXPIRES.WARN}'
+          value: 4h
+          description: Time left on the revocation list at which it should have been renewed.
+        - macro: '{$LAB.CRL.URL}'
+          description: Web address of the revocation list.

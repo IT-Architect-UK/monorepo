@@ -1,0 +1,167 @@
+# =============================================================================
+# TestLab WSUS by Zabbix agent 2 active
+# =============================================================================
+# The WSUS server's script (files/windows/wsus.ps1) asks WSUS how its last
+# synchronisation went and which servers have not reported or failed to install
+# an update.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 411de0cb942f4693b3526bea744fbb9f
+      template: TestLab WSUS by Zabbix agent 2 active
+      name: TestLab WSUS by Zabbix agent 2 active
+      description: Windows Server Update Services, its synchronisation and the servers that use it.
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 97ffb5895d05474ca4b3aa63cc5d0f90
+          name: 'WSUS: raw answer'
+          type: ZABBIX_ACTIVE
+          key: lab.wsus
+          delay: 15m
+          history: 1d
+          value_type: TEXT
+          timeout: 120s
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: ccb3ede662944286b81ac4634ce23b8e
+              expression: 'nodata(/TestLab WSUS by Zabbix agent 2 active/lab.wsus,1h)=1'
+              name: 'WSUS: no answer from the check'
+              priority: AVERAGE
+              description: The check script on the server has not answered for an hour.
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 91eb028f68d04bdfa7030c2314fe23a8
+          name: Last synchronisation
+          type: DEPENDENT
+          key: lab.wsus.sync.result
+          value_type: CHAR
+          description: How the last finished synchronisation with Microsoft ended.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.sync_result
+          master_item:
+            key: lab.wsus
+          tags:
+            - tag: component
+              value: updates
+          triggers:
+            - uuid: 6cd40fa5238943d3ab2b00193e444da4
+              expression: 'last(/TestLab WSUS by Zabbix agent 2 active/lab.wsus.sync.result)="Failed"'
+              name: 'WSUS: the last synchronisation failed'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 8c8788409c60446ca58e9cb21d911ebe
+          name: Last good synchronisation
+          type: DEPENDENT
+          key: lab.wsus.sync.good
+          units: unixtime
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.sync_good
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: lab.wsus
+          tags:
+            - tag: component
+              value: updates
+          triggers:
+            - uuid: b2db80bd9ee24d7988055a598b030189
+              expression: 'now()-last(/TestLab WSUS by Zabbix agent 2 active/lab.wsus.sync.good)>{$LAB.WSUS.SYNC.AGE.MAX}'
+              name: 'WSUS: no good synchronisation lately'
+              priority: AVERAGE
+              opdata: 'Last one: {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: b86392d8119d45c0848031f81c6b4fc4
+          name: Servers with a failed update
+          type: DEPENDENT
+          key: lab.wsus.failed
+          value_type: CHAR
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.failed
+          master_item:
+            key: lab.wsus
+          tags:
+            - tag: component
+              value: updates
+          triggers:
+            - uuid: 540a8443b3694c3e8e02e870d0e52f01
+              expression: 'last(/TestLab WSUS by Zabbix agent 2 active/lab.wsus.failed)<>""'
+              name: 'WSUS: an update failed to install'
+              event_name: 'WSUS: an update failed to install on {ITEM.LASTVALUE1}'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: notice
+        - uuid: 5881061a2bf24fc2ab78c7c0ff238607
+          name: Servers that stopped reporting
+          type: DEPENDENT
+          key: lab.wsus.silent
+          value_type: CHAR
+          description: Servers WSUS knows that have not reported for three days.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.silent
+          master_item:
+            key: lab.wsus
+          tags:
+            - tag: component
+              value: updates
+          triggers:
+            - uuid: b4414f617c914a3d814d1989df684629
+              expression: 'last(/TestLab WSUS by Zabbix agent 2 active/lab.wsus.silent)<>""'
+              name: 'WSUS: a server has stopped reporting'
+              event_name: 'WSUS: no report for three days from {ITEM.LASTVALUE1}'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: notice
+        - uuid: 4d3c77d1e081489db2f7c0761b6961c8
+          name: What went wrong
+          type: DEPENDENT
+          key: lab.wsus.message
+          value_type: TEXT
+          description: The error message when WSUS could not be asked. Empty when there is none.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.message
+          master_item:
+            key: lab.wsus
+          tags:
+            - tag: component
+              value: updates
+          triggers:
+            - uuid: e93beab5d0254a6090ac039e3ec06e77
+              expression: 'count(/TestLab WSUS by Zabbix agent 2 active/lab.wsus.message,#2,"ne","")=2'
+              name: 'WSUS: does not answer'
+              priority: HIGH
+              opdata: '{ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+      macros:
+        - macro: '{$LAB.WSUS.SYNC.AGE.MAX}'
+          value: 50h
+          description: It synchronises every day, so this is two missed ones.

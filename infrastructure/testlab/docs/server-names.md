@@ -7,7 +7,7 @@ No server name is typed anywhere in the lab. Each is worked out from a standard:
 | Company prefix | `lab_naming_prefix` | Yours, up to 4 characters | `ITA` | `ITA` |
 | Server type | `lab_naming_type_*` | `MW` Windows, `LX` Linux, `VA` appliance | `MW` | `LX` |
 | Environment | `lab_naming_environment_*` | `P` production, `N` non-production | `N` | `N` |
-| Role | `lab_naming_role_*` | `DC`, `AAP`, `GITLAB`, `RUNNER`, `WSUS`, `FILE`, `CA`, `VC` | `DC` | `AAP` |
+| Role | `lab_naming_role_*` | `DC`, `AAP`, `GITLAB`, `RUNNER`, `WSUS`, `FILE`, `CA`, `ZABBIX`, `VC` | `DC` | `AAP` |
 | Number | `lab_naming_number_digits` | From the server list, with 2 digits | `01` | `01` |
 
 To see every name without changing anything:

@@ -1,0 +1,77 @@
+# =============================================================================
+# nginx.conf — Zabbix's web pages on {{ inventory_hostname }}
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_zabbix). The whole
+# configuration of nginx, in place of the one that comes with it: that also
+# serves pages without HTTPS, and does not start on a server without IPv6.
+# =============================================================================
+
+user nginx;
+worker_processes auto;
+error_log /var/log/nginx/error.log;
+pid /run/nginx.pid;
+include /usr/share/nginx/modules/*.conf;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    access_log /var/log/nginx/access.log;
+    sendfile on;
+    keepalive_timeout 65;
+    types_hash_max_size 4096;
+
+    server {
+        listen 443 ssl;
+        server_name {{ lab_zabbix_address }} {{ lab_zabbix_fqdn }};
+        server_tokens off;
+
+        ssl_certificate {{ lab_zabbix_tls_dir }}/{{ lab_zabbix_address }}.crt;
+        ssl_certificate_key {{ lab_zabbix_tls_dir }}/{{ lab_zabbix_address }}.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+
+        root /usr/share/zabbix/ui;
+        index index.php;
+        client_max_body_size 5m;
+
+        location = /favicon.ico {
+            log_not_found off;
+        }
+
+        location / {
+            try_files $uri $uri/ =404;
+        }
+
+        location /assets {
+            access_log off;
+            expires 10d;
+        }
+
+        # Zabbix's own code and settings are nobody's business.
+        location ~ /\.ht {
+            deny all;
+        }
+        location ~ /(api\/|conf[^\.]|include|locale|vendor) {
+            deny all;
+            return 404;
+        }
+
+        location ~ [^/]\.php(/|$) {
+            fastcgi_pass unix:/run/php-fpm/zabbix.sock;
+            fastcgi_split_path_info ^(.+\.php)(/.+)$;
+            fastcgi_index index.php;
+            include fastcgi_params;
+            fastcgi_param DOCUMENT_ROOT $document_root;
+            fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+            fastcgi_param PATH_TRANSLATED $document_root$fastcgi_script_name;
+            fastcgi_read_timeout 180;
+            fastcgi_buffer_size 128k;
+            fastcgi_buffers 4 256k;
+            fastcgi_busy_buffers_size 256k;
+        }
+    }
+}

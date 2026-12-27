@@ -4,9 +4,9 @@ Every lab password is read from **Bitwarden Secrets Manager** at the moment a
 playbook needs it. None of them is written to disk, committed to git or typed
 into a playbook.
 
-The one exception is Ansible Automation Platform. The passwords inside it are made up by
-the lab, not chosen by you, and kept on AAP01 in a folder only the admin account can read
-([aap.md](aap.md)).
+There are two exceptions: Ansible Automation Platform ([aap.md](aap.md)) and Zabbix
+([monitoring.md](monitoring.md)). The passwords inside them are made up by the lab, not
+chosen by you, and kept on AAP01 in folders only the admin account can read.
 
 ```
 Bitwarden Secrets Manager

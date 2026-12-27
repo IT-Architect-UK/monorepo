@@ -6,6 +6,7 @@ server platform on VMware vSphere, end to end, with Ansible:
 - an Active Directory forest, `testlab.private` unless you choose another domain
 - Red Hat Ansible Automation Platform, GitLab CE, WSUS, a binary repository
   and the lab's own certificate authority
+- Zabbix, which watches all of them and shows what is up on one page
 - Windows Server 2025 golden templates built from the ISO
 - servers deployed from a CSV file and layered with domain join, CIS-based
   GPO hardening, branding, updates, packages and build verification tests
@@ -27,17 +28,17 @@ each item up, step by step: [docs/phase-0-prerequisites.md](docs/phase-0-prerequ
 |------|--------------------|
 | Hypervisor | VMware vCenter managing the ESXi host. All the VMs run on one host |
 | vCenter account | One that may make folders, tags and VMs anywhere in the datacenter. Only the Administrator role has been tested |
-| Capacity | 22 virtual CPUs, 72 GB of memory and 1,300 GB of disk for the eight servers. The disks are thin, so they start much smaller: a new lab needs 500 GB free on one datastore. The phases still marked as planned below will add to this |
+| Capacity | 24 virtual CPUs, 76 GB of memory and 1,380 GB of disk for the nine servers. The disks are thin, so they start much smaller: a new lab needs 500 GB free on one datastore. The phases still marked as planned below will add to this |
 | Firewall | OPNsense, as the router of both networks, with the firewall API of version 26. The lab adds rules of its own, all named `LAB_`, and never touches yours |
 | Networks | Two IPv4 networks, each with its own VLAN and port group. Each is a /24, /16 or /8, and they do not overlap |
 | Addresses | Ten free in a row on each network, outside any DHCP range. Every server has a fixed address |
 | Time | The router answers NTP on the shared servers' network, as OPNsense does unless you turn it off |
 | Domain | A new Active Directory domain. It never joins or changes one that you have |
 | Passwords | Bitwarden Secrets Manager (the free plan is enough) |
-| Linux | The RHEL 9 DVD, and a Red Hat subscription with an activation key for four servers. The subscription must include Ansible Automation Platform |
+| Linux | The RHEL 9 DVD, and a Red Hat subscription with an activation key for five servers. The subscription must include Ansible Automation Platform |
 | Windows | Windows Server 2025 volume licence media. Without a key of your own, Windows runs unactivated |
 | Seed store | A file server outside the lab, such as a NAS, that the lab may read |
-| Internet | The lab reaches Red Hat, GitHub, GitLab, PyPI, Ansible Galaxy, Docker Hub, Bitwarden and Microsoft Update directly, with no proxy |
+| Internet | The lab reaches Red Hat, GitHub, GitLab, PyPI, Ansible Galaxy, Docker Hub, Zabbix, Bitwarden and Microsoft Update directly, with no proxy |
 | Your computer | Windows, Linux or macOS, able to reach the internet, vCenter on port 443 and the control node on port 22 |
 
 One thing is done by hand, and only if you want to open the lab's servers by name
@@ -116,6 +117,7 @@ environment, role and number. The first run asks for your prefix:
 | AAP01 | ITALXNAAP01 |
 | GITLAB01, RUNNER01 | ITALXNGITLAB01, ITALXNRUNNER01 |
 | WSUS01, FILE01, CA01 | ITAMWNWSUS01, ITALXNFILE01, ITAMWNCA01 |
+| ZABBIX01 | ITALXNZABBIX01 |
 
 The documentation and the comments in the code use the short names, and the default
 addresses and domain, because the real ones are yours to choose. `lab.sh names` shows them. How to change any part:
@@ -129,7 +131,7 @@ place in `resource-servers.csv`. With the default answers:
 
 | VLAN | Subnet | Lab range | Holds |
 |------|--------|-----------|-------|
-| 8, resource | 192.168.8.0/24 | .190 to .199 | DC01, DC02, AAP01, GITLAB01, RUNNER01, WSUS01, FILE01, CA01 |
+| 8, resource | 192.168.8.0/24 | .190 to .199 | DC01, DC02, AAP01, GITLAB01, RUNNER01, WSUS01, FILE01, CA01, ZABBIX01 |
 | 9, servers | 192.168.9.0/24 | .190 to .199 | Servers deployed from templates, template builds |
 
 ## Create
@@ -190,7 +192,7 @@ Only one run at a time can be started.
 Or every phase:
 
 ```bash
-~/monorepo/infrastructure/testlab/lab.sh all     # about four and a half hours
+~/monorepo/infrastructure/testlab/lab.sh all     # about five and a half hours
 ```
 
 It runs every phase in the order below, stops at the first that fails, and ends
@@ -219,6 +221,7 @@ idempotent: running it again changes only what is not yet as it should be.
 | Repositories | `repositories` | CA01 (lab certificate authority, LDAPS), WSUS01 and FILE01 (binary repository): [docs/repositories.md](docs/repositories.md) | Built |
 | GitLab | `gitlab` | GITLAB01 and RUNNER01: a copy of this repository, the team script repositories, and their sync to FILE01: [docs/gitlab.md](docs/gitlab.md) | Built |
 | Automation platform | `aap` | Ansible Automation Platform on AAP01: web page, sign-in with lab accounts, teams and the first jobs: [docs/aap.md](docs/aap.md) | Built |
+| Monitoring | `monitoring` | ZABBIX01: Zabbix, an agent on every server, sign-in with lab accounts and one dashboard: [docs/monitoring.md](docs/monitoring.md) | Built |
 | Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Planned |
 | Server builds | `servers` | CSV deployment with build layers 4 to 10 | Planned |
 
@@ -251,8 +254,9 @@ It asks for the lab's domain name first. To see what it would delete without
 changing anything, add `--check`.
 
 To undo one phase and keep the rest, for example to rebuild step 4 without
-touching the DCs: `lab.sh destroy repositories`, `lab.sh destroy gitlab` or
-`lab.sh destroy aap`.
+touching the DCs: `lab.sh destroy repositories`, `lab.sh destroy gitlab`,
+`lab.sh destroy aap` or `lab.sh destroy monitoring`. A server that was built again
+needs a new monitoring agent: run `lab.sh monitoring` after its own phase.
 
 Each destroy also removes its servers from your Red Hat account. To clear older
 leftovers, list them with `lab.sh destroy registrations --check`, then run it without
@@ -269,8 +273,8 @@ Anything else in that folder is reported and left alone. The Linux servers give
 their Red Hat registrations back first (any that cannot are removed through Red Hat's
 API, if you saved its token), and every `LAB_` object is removed from
 the firewall last. The ISO library and the seed store are never touched. AAP01 (the
-control node, kept outside the folder) stays, and only loses Ansible Automation Platform
-with its disk. A rebuild is `lab.sh destroy all`,
+control node, kept outside the folder) stays, and only loses its monitoring agent and
+Ansible Automation Platform with its disk. A rebuild is `lab.sh destroy all`,
 then `lab.sh all`.
 
 To remove AAP01 as well, run `testlab.ps1 destroy` or `testlab.sh destroy` on your

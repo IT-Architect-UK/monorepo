@@ -39,6 +39,13 @@ collections:
   - name: microsoft.ad
     # 1.11.0 added cs_template (the lab's certificate template).
     version: ">=1.11.0"
+  # Monitoring (testlab-monitoring.yml). The Zabbix company's own collection has
+  # the Linux agent and the servers it watches; the community's has the Zabbix
+  # server and web pages, and sign-in.
+  - name: zabbix.zabbix
+    version: ">=1.6.0"
+  - name: community.zabbix
+    version: ">=4.4.1"
   # Everything inside Ansible Automation Platform: sign-in, teams, roles, job
   # templates (testlab-aap.yml). Red Hat's own collection, which it publishes
   # for subscribers only, so it comes from its public source, fixed at one commit.

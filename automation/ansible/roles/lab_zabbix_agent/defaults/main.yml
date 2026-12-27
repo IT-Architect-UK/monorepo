@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# roles/lab_zabbix_agent — defaults
+# =============================================================================
+# The monitoring server, its version and the agents' keys are the lab_zabbix_*
+# variables in lab.yml. These are the agents' own details.
+
+# Folder on the control node for the Windows installer it downloads.
+lab_zabbix_agent_download_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.cache/testlab/zabbix"
+
+# Where that installer comes from, for one exact version (such as 8.0.1).
+lab_zabbix_agent_msi: "zabbix_agent2-{{ lab_zabbix_agent_version }}-windows-amd64-openssl.msi"
+lab_zabbix_agent_msi_url: >-
+  https://cdn.zabbix.com/zabbix/binaries/stable/{{ lab_zabbix_version }}/{{ lab_zabbix_agent_version }}/{{ lab_zabbix_agent_msi }}
+
+# On Windows: where the installer puts the agent, and the lab's own folder for
+# its key, its log and the check scripts, which only administrators can open.
+lab_zabbix_agent_windows_dir: 'C:\Program Files\Zabbix Agent 2'
+lab_zabbix_agent_windows_data: 'C:\ProgramData\TestLab\Zabbix'
+
+# A name outside the lab that the domain controllers' DNS must be able to find.
+lab_zabbix_agent_outside_name: www.redhat.com
+
+# The check script of each Windows role, and what it is started with. Its
+# answer is the item lab.<role, without underscores> in roles/lab_zabbix's
+# templates.
+lab_zabbix_agent_scripts:
+  domain_controller:
+    script: domain-controller.ps1
+    arguments: "-Domain {{ lab_domain }} -OutsideName {{ lab_zabbix_agent_outside_name }}"
+  certificate_authority:
+    script: certificate-authority.ps1
+    arguments: "-CaName {{ lab_pki_ca_common_name }} -CrlUrl {{ lab_pki_crl_url }}"
+  wsus:
+    script: wsus.ps1
+    arguments: "-Name {{ inventory_hostname | lower }}.{{ lab_domain }} -Port {{ lab_wsus_https_port }}"

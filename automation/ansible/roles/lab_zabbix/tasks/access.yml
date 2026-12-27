@@ -1,0 +1,71 @@
+---
+# =============================================================================
+# roles/lab_zabbix — access.yml: sign-in with lab domain accounts
+# =============================================================================
+# People sign in with their lab account, over LDAPS. Their AD groups decide
+# what they get, at every sign-in: members of lab_zabbix_admins_group manage
+# Zabbix, members of lab_zabbix_viewer_groups see everything and change
+# nothing, and everyone else is refused. Uses the community.zabbix collection.
+# =============================================================================
+
+- name: Set up sign-in
+  vars:
+    ansible_connection: httpapi
+    ansible_network_os: community.zabbix.zabbix
+    # The server's other name: under the same one, Ansible would go on using the
+    # connection of the other collection, which speaks to Zabbix its own way.
+    ansible_host: "{{ lab_zabbix_fqdn }}"
+    ansible_user: "{{ lab_zabbix_connection.user }}"
+    ansible_httpapi_pass: "{{ lab_zabbix_connection.password }}"
+    ansible_httpapi_port: 443
+    ansible_httpapi_use_ssl: true
+    ansible_httpapi_validate_certs: true
+    ansible_zabbix_url_path: ""
+  block:
+    # A super administrator may see every server without being told so.
+    - name: Make a group for administrators
+      community.zabbix.zabbix_usergroup:
+        name: "{{ lab_zabbix_admins }}"
+        state: present
+
+    - name: Make a group for those who may look
+      community.zabbix.zabbix_usergroup:
+        name: "{{ lab_zabbix_viewers }}"
+        hostgroup_rights:
+          - { host_group: "{{ lab_zabbix_host_group }}", permission: read-only }
+        state: present
+
+    - name: Connect Zabbix to the domain controllers
+      community.zabbix.zabbix_user_directory:
+        name: "{{ lab_zabbix_directory }}"
+        idp_type: ldap
+        # All of them in one line: the next one is asked when one is down.
+        host: "{{ lab_zabbix_ldap_servers | map('regex_replace', '^', 'ldaps://') | join(' ') }}"
+        port: 636
+        base_dn: "{{ lab_zabbix_domain_dn }}"
+        bind_dn: "{{ lab_zabbix_service_username }}@{{ lab_domain }}"
+        bind_password: "{{ lab_zabbix_service_password }}"
+        search_attribute: sAMAccountName
+        provision_status: true
+        group_membership: memberOf
+        group_name: cn
+        user_username: givenName
+        user_lastname: sn
+        provision_groups: >-
+          {{ [{'name': lab_zabbix_admins_group, 'role': 'Super admin role', 'user_groups': [lab_zabbix_admins]}]
+             + lab_zabbix_viewer_groups | map('community.general.dict_kv', 'name')
+               | map('combine', {'role': 'User role', 'user_groups': [lab_zabbix_viewers]}) | list }}
+        state: present
+
+    # Someone whose groups are gone loses access at the next sign-in, and
+    # within the hour in any case.
+    - name: Make it the way to sign in
+      community.zabbix.zabbix_authentication:
+        authentication_type: ldap
+        ldap_auth_enabled: true
+        ldap_userdirectory: "{{ lab_zabbix_directory }}"
+        ldap_case_sensitive: false
+        ldap_jit_status: true
+        jit_provision_interval: 1h
+        disabled_usrgroup: Disabled
+        passwd_min_length: 12

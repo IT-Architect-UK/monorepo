@@ -9,6 +9,15 @@
 - name: List the teams
   ansible.builtin.include_tasks: projects.yml
 
+# The script runs as GitLab's own user, whoever starts it.
+- name: Create the folder for the time of the last copy from GitHub
+  ansible.builtin.file:
+    path: "{{ lab_gitlab_copy_status | dirname }}"
+    state: directory
+    owner: git
+    group: git
+    mode: "0755"
+
 - name: Create the settings folder
   ansible.builtin.file:
     path: /etc/testlab
@@ -17,14 +26,15 @@
     group: root
     mode: "0755"
 
-- name: Write which AD group gets which access
+- name: Write which AD group gets which access, and what to note for monitoring
   ansible.builtin.copy:
     dest: /etc/testlab/gitlab-members.json
     owner: root
     group: root
     mode: "0644"
     content: |
-      {{ {'groups': lab_gitlab_member_groups} | to_nice_json }}
+      {{ {'groups': lab_gitlab_member_groups, 'copy_project': lab_gitlab_job_project,
+          'copy_status': lab_gitlab_copy_status} | to_nice_json }}
   vars:
     lab_gitlab_member_groups: >-
       {%- set found = [{'ad_group': lab_gitlab_platform_ad_group, 'gitlab_group': lab_gitlab_platform_group,

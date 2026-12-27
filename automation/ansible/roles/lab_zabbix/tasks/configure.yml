@@ -1,0 +1,25 @@
+---
+# =============================================================================
+# roles/lab_zabbix — configure.yml: everything inside Zabbix
+# =============================================================================
+# Runs on the control node, through Zabbix's API. Everything here can be run
+# again: change a setting in lab.yml and re-run the phase.
+# =============================================================================
+
+- name: Local administrator, and a token for this run
+  ansible.builtin.include_tasks: sign_in.yml
+
+- name: Templates
+  ansible.builtin.include_tasks: templates.yml
+
+- name: Servers
+  ansible.builtin.include_tasks: hosts.yml
+
+- name: Sign-in with lab accounts
+  ansible.builtin.include_tasks: access.yml
+
+- name: General settings, and email
+  ansible.builtin.include_tasks: settings.yml
+
+- name: Dashboard
+  ansible.builtin.include_tasks: dashboard.yml

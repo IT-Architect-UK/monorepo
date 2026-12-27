@@ -1,0 +1,13 @@
+{# Short summary of a monitoring run: what lab.sh prints at the end. #}
+Monitoring phase: Zabbix {{ hostvars[lab_zabbix_server.hostname].lab_zabbix_installed_version.stdout }}   {{ now(fmt='%Y-%m-%d %H:%M') }}
+{{ lab_zabbix_server.hostname }} {{ lab_zabbix_server.ip_address }}
+{% for result in lab_zabbix_checks %}
+  {{ 'PASS' if result.ok | bool else 'FAIL' }}  {{ '%-16s' | format(result.check) }} {{ result.detail | trim }}
+{% endfor %}
+
+Web page: {{ lab_zabbix_url }} (sign in with a lab account)
+  {{ lab_zabbix_admins_group }} manages Zabbix; {{ lab_zabbix_viewer_groups | join(', ') }} may look
+Local administrator, for emergencies: {{ lab_zabbix_admin_username }}, password in {{ lab_zabbix_secret_dir }}/admin on this server
+Email: {{ 'problems go to ' ~ lab_zabbix_mail_to if lab_zabbix_mail_server | length > 0 else 'off (lab_zabbix_mail_server is empty)' }}
+{% set failed = lab_zabbix_checks | map(attribute='ok') | map('bool') | reject | list | length %}
+Result: {{ 'all tests passed' if failed == 0 else failed ~ ' test(s) failed' }}

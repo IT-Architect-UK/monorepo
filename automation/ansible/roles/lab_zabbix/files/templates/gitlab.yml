@@ -1,0 +1,130 @@
+# =============================================================================
+# TestLab GitLab by Zabbix agent 2 active
+# =============================================================================
+# The agent asks GitLab for its health report from the server itself, the only
+# place GitLab answers that without a change to its settings. The age of the last
+# copy from GitHub comes from a file that testlab-gitlab-members writes.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 85cde46623d74930bf33a28e9184da43
+      template: TestLab GitLab by Zabbix agent 2 active
+      name: TestLab GitLab by Zabbix agent 2 active
+      description: GitLab's own health report, its sign-in page, and the copy of the lab code from GitHub.
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 206a9d15d35d425289ac56148b76527c
+          name: Sign-in page over the network
+          type: HTTP_AGENT
+          key: lab.gitlab.status
+          delay: 2m
+          description: The answer Zabbix gets over the network. 200 is good, 0 is none at all.
+          url: '{$LAB.URL}/users/sign_in'
+          status_codes: ''
+          retrieve_mode: HEADERS
+          timeout: 15s
+          preprocessing:
+            - type: CHECK_NOT_SUPPORTED
+              parameters:
+                - '-1'
+              error_handler: CUSTOM_VALUE
+              error_handler_params: 'HTTP/1.1 0'
+            - type: REGEX
+              parameters:
+                - '^HTTP/\S+ (\d+)'
+                - \1
+          tags:
+            - tag: component
+              value: web
+          triggers:
+            - uuid: 4420ed53ef9c48d8a71a567616885a5f
+              expression: 'count(/TestLab GitLab by Zabbix agent 2 active/lab.gitlab.status,#3,"ne","200")=3'
+              name: 'GitLab: the sign-in page does not answer'
+              priority: HIGH
+              opdata: 'HTTP {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: ec2c5fdb96364429865138893f1db5bf
+          name: Parts that are not ready
+          type: ZABBIX_ACTIVE
+          key: 'web.page.get["http://127.0.0.1:8080/-/readiness?all=1"]'
+          delay: 2m
+          value_type: CHAR
+          description: The database, the job queue, the repository store and the rest. Empty when all of them are ready.
+          preprocessing:
+            - type: CHECK_NOT_SUPPORTED
+              parameters:
+                - '-1'
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '{}'
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var start = value.indexOf('{'), report = {};
+                  try {
+                      report = JSON.parse(value.substring(start, value.lastIndexOf('}') + 1));
+                  } catch (error) {}
+                  var parts = Object.keys(report).filter(function (name) {
+                      return Array.isArray(report[name]);
+                  });
+                  if (!parts.length) {
+                      return 'GitLab gave no report';
+                  }
+                  return parts.filter(function (name) {
+                      return report[name].some(function (part) { return part.status !== 'ok'; });
+                  }).join(', ');
+          tags:
+            - tag: component
+              value: application
+          triggers:
+            - uuid: 39ad16e72eb54c01af2f77bcbb8ffebf
+              expression: 'count(/TestLab GitLab by Zabbix agent 2 active/web.page.get["http://127.0.0.1:8080/-/readiness?all=1"],#3,"ne","")=3'
+              name: 'GitLab: not ready'
+              priority: HIGH
+              opdata: '{ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: becaa0a02d66421181288718f3112795
+          name: Last copy from GitHub
+          type: ZABBIX_ACTIVE
+          key: 'vfs.file.contents["{$LAB.COPY.FILE}"]'
+          delay: 5m
+          units: unixtime
+          description: When the job that copies the lab code from GitHub last finished well.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.copied_at
+              error_handler: DISCARD_VALUE
+          tags:
+            - tag: component
+              value: application
+          triggers:
+            - uuid: a1eb2618c9f545fe95ff6994a6491f00
+              expression: 'now()-last(/TestLab GitLab by Zabbix agent 2 active/vfs.file.contents["{$LAB.COPY.FILE}"])>{$LAB.COPY.AGE.MAX}'
+              name: 'GitLab: no copy from GitHub lately'
+              priority: AVERAGE
+              opdata: 'Last one: {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+      macros:
+        - macro: '{$LAB.COPY.AGE.MAX}'
+          value: 90m
+          description: How old the last good copy from GitHub may be.
+        - macro: '{$LAB.COPY.FILE}'
+          description: File with the time of the last good copy.
+        - macro: '{$LAB.URL}'
+          description: Web address of GitLab.

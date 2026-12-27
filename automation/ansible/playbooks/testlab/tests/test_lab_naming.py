@@ -34,8 +34,8 @@ def test_the_labs_own_servers():
         named = server_names(list(csv.DictReader(rows)), SETTINGS, "192.168.8.190")
     assert [server["hostname"] for server in named] == [
         "ITAMWNDC01", "ITAMWNDC02", "ITALXNAAP01", "ITALXNGITLAB01",
-        "ITALXNRUNNER01", "ITAMWNWSUS01", "ITALXNFILE01", "ITAMWNCA01"]
-    assert [server["ip_address"] for server in named] == [f"192.168.8.{last}" for last in range(190, 198)]
+        "ITALXNRUNNER01", "ITAMWNWSUS01", "ITALXNFILE01", "ITAMWNCA01", "ITALXNZABBIX01"]
+    assert [server["ip_address"] for server in named] == [f"192.168.8.{last}" for last in range(190, 199)]
 
 
 @pytest.mark.parametrize("given, expected", [("1", "192.0.2.10"), ("10", "192.0.2.19"), ("192.0.2.12", "192.0.2.12")])

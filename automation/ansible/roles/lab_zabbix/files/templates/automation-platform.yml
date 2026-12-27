@@ -1,0 +1,164 @@
+# =============================================================================
+# TestLab Ansible Automation Platform by HTTP
+# =============================================================================
+# Zabbix signs in to the platform's API with an account that may only look, and
+# finds every job template, workflow and project by itself. A failed job is a
+# problem until the same job next ends well.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: f19c1cd62f654f4b84421727188fef54
+      template: TestLab Ansible Automation Platform by HTTP
+      name: TestLab Ansible Automation Platform by HTTP
+      description: Does the platform answer, and how did the last run of every job end?
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 7f5c8c1138204f24baf7ed53009ca093
+          name: API over the network
+          type: HTTP_AGENT
+          key: lab.aap.status
+          delay: 2m
+          description: The answer Zabbix gets over the network. 200 is good, 0 is none at all.
+          url: '{$LAB.URL}/api/controller/v2/ping/'
+          status_codes: ''
+          retrieve_mode: HEADERS
+          timeout: 15s
+          preprocessing:
+            - type: CHECK_NOT_SUPPORTED
+              parameters:
+                - '-1'
+              error_handler: CUSTOM_VALUE
+              error_handler_params: 'HTTP/1.1 0'
+            - type: REGEX
+              parameters:
+                - '^HTTP/\S+ (\d+)'
+                - \1
+          tags:
+            - tag: component
+              value: web
+          triggers:
+            - uuid: c3de170d39b14bf68c65b3b952b35302
+              expression: 'count(/TestLab Ansible Automation Platform by HTTP/lab.aap.status,#3,"ne","200")=3'
+              name: 'Ansible Automation Platform: does not answer'
+              priority: HIGH
+              opdata: 'HTTP {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: f8b01fcfab2a46fc8c6502fccbdba46f
+          name: 'Jobs: raw list'
+          type: HTTP_AGENT
+          key: lab.aap.jobs
+          delay: 2m
+          history: 1h
+          value_type: TEXT
+          url: '{$LAB.URL}/api/controller/v2/unified_job_templates/?page_size=200'
+          authtype: BASIC
+          username: '{$LAB.AAP.USER}'
+          password: '{$LAB.AAP.PASSWORD}'
+          timeout: 30s
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  // Only what is used below, with the address of each job's own page.
+                  var pages = {
+                      job_template: 'templates/job-template',
+                      workflow_job_template: 'templates/workflow-job-template',
+                      project: 'projects'
+                  };
+                  return JSON.stringify(JSON.parse(value).results.filter(function (job) {
+                      return pages[job.type];
+                  }).map(function (job) {
+                      return {
+                          id: job.id, name: job.name, page: pages[job.type] + '/' + job.id + '/details',
+                          // null until it has run once
+                          failed: job.last_job_run ? Number(job.last_job_failed) : null
+                      };
+                  }));
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: 6ecac76d5521463085a899667b26e083
+              expression: 'nodata(/TestLab Ansible Automation Platform by HTTP/lab.aap.jobs,20m)=1'
+              name: 'Ansible Automation Platform: the job results cannot be read'
+              priority: AVERAGE
+              tags:
+                - tag: scope
+                  value: availability
+      discovery_rules:
+        - uuid: 16ecaae54a25471aa00c7b521b33b2bc
+          name: Jobs
+          type: DEPENDENT
+          key: lab.aap.jobs.discovery
+          lifetime_type: DELETE_IMMEDIATELY
+          enabled_lifetime_type: DISABLE_NEVER
+          master_item:
+            key: lab.aap.jobs
+          lld_macro_paths:
+            - lld_macro: '{#ID}'
+              path: $.id
+            - lld_macro: '{#NAME}'
+              path: $.name
+            - lld_macro: '{#PAGE}'
+              path: $.page
+          item_prototypes:
+            - uuid: 417228bc59c34218b37a2b918e7870f0
+              name: 'Job [{#NAME}]: last result'
+              type: DEPENDENT
+              key: 'lab.aap.job.failed[{#ID}]'
+              valuemap:
+                name: Job result
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$[?(@.id == {#ID})].failed.first()'
+                - type: MATCHES_REGEX
+                  parameters:
+                    - ^[01]$
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: lab.aap.jobs
+              tags:
+                - tag: component
+                  value: jobs
+              trigger_prototypes:
+                - uuid: 61060d8698d24223a756481b56c87f7e
+                  expression: 'last(/TestLab Ansible Automation Platform by HTTP/lab.aap.job.failed[{#ID}])=1'
+                  name: 'Job failed: {#NAME}'
+                  url: '{$LAB.URL}/execution/{#PAGE}'
+                  url_name: Open it in Ansible Automation Platform
+                  priority: AVERAGE
+                  description: The problem goes away when the same job next ends well.
+                  tags:
+                    - tag: lab
+                      value: job
+                    - tag: scope
+                      value: notice
+      macros:
+        - macro: '{$LAB.AAP.PASSWORD}'
+          type: SECRET_TEXT
+          description: Password of that account.
+        - macro: '{$LAB.AAP.USER}'
+          description: Account that may look at everything in the platform and change nothing.
+        - macro: '{$LAB.URL}'
+          description: Web address of the platform.
+      valuemaps:
+        - uuid: 5d3d29d380984686abb58f39e7fe7b9a
+          name: Job result
+          mappings:
+            - value: '0'
+              newvalue: Successful
+            - value: '1'
+              newvalue: Failed

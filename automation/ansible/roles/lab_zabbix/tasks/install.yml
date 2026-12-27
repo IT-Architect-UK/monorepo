@@ -1,0 +1,163 @@
+---
+# =============================================================================
+# roles/lab_zabbix — install.yml: database, Zabbix server and web pages
+# =============================================================================
+# Runs on ZABBIX01, whose data disk is already mounted at /var/lib/pgsql. The
+# community.zabbix collection sets up the server and the web pages. The packages
+# go in first, here, because downloads in this lab are tried again for minutes
+# and show what they are doing; the collection then finds them installed.
+# =============================================================================
+
+- name: Read the facts the collection needs
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+# ── Packages ──────────────────────────────────────────────────────────────────
+- name: Wait for Zabbix's package server
+  ansible.builtin.uri:
+    url: https://repo.zabbix.com/zabbix/{{ lab_zabbix_version }}/
+  register: lab_zabbix_repository
+  until: lab_zabbix_repository is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
+
+- name: Add its repositories
+  ansible.builtin.include_role:
+    name: community.zabbix.zabbix_repo
+  vars:
+    zabbix_repo_version: "{{ lab_zabbix_version }}"
+
+- name: Choose the releases of PHP and PostgreSQL
+  lab_live_command:
+    argv: "{{ ['dnf', '-y', 'module', 'enable'] + lab_zabbix_modules }}"
+  register: lab_zabbix_modules_enabled
+  until: lab_zabbix_modules_enabled is succeeded or lab_zabbix_modules_enabled.stalled | default(false)
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
+  changed_when: "'Nothing to do.' not in lab_zabbix_modules_enabled.stdout"
+
+- name: Install the packages
+  lab_live_command:
+    argv: "{{ ['dnf', '-y', 'install'] + lab_zabbix_packages }}"
+  register: lab_zabbix_installed
+  until: lab_zabbix_installed is succeeded or lab_zabbix_installed.stalled | default(false)
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
+  changed_when: "'Nothing to do.' not in lab_zabbix_installed.stdout"
+
+# ── Database ──────────────────────────────────────────────────────────────────
+# Over the network, which is only this server itself, with a password. The
+# postgres user on this server needs none.
+- name: Make the database server's files
+  ansible.builtin.command:
+    cmd: postgresql-setup --initdb
+    creates: /var/lib/pgsql/data/PG_VERSION
+  environment:
+    PGSETUP_INITDB_OPTIONS: --auth-local=peer --auth-host=scram-sha-256
+
+- name: Start the database server
+  ansible.builtin.systemd_service:
+    name: postgresql
+    state: started
+    enabled: true
+
+# The collection could do the next three too, but it finds out whether the
+# tables are there by failing, which looks like a real failure on the screen.
+- name: Make Zabbix's account in it
+  community.postgresql.postgresql_user:
+    name: "{{ lab_zabbix_db_user }}"
+    password: "{{ lab_zabbix_passwords.database }}"
+  become: true
+  become_user: postgres
+
+- name: Make Zabbix's database
+  community.postgresql.postgresql_db:
+    name: "{{ lab_zabbix_db_name }}"
+    owner: "{{ lab_zabbix_db_user }}"
+  become: true
+  become_user: postgres
+
+- name: See if its tables are there
+  community.postgresql.postgresql_query:
+    login_host: localhost
+    login_user: "{{ lab_zabbix_db_user }}"
+    login_password: "{{ lab_zabbix_passwords.database }}"
+    login_db: "{{ lab_zabbix_db_name }}"
+    query: SELECT to_regclass('dbversion') IS NOT NULL AS there
+  register: lab_zabbix_tables
+
+# All or nothing, so an interrupted run leaves no half.
+- name: Make them (a minute or two)
+  community.postgresql.postgresql_db:
+    login_host: localhost
+    login_user: "{{ lab_zabbix_db_user }}"
+    login_password: "{{ lab_zabbix_passwords.database }}"
+    name: "{{ lab_zabbix_db_name }}"
+    state: restore
+    target: /usr/share/zabbix/sql-scripts/postgresql/server.sql.gz
+    target_opts: --single-transaction --set ON_ERROR_STOP=1
+  when: not lab_zabbix_tables.query_result[0].there
+
+# ── Zabbix ────────────────────────────────────────────────────────────────────
+- name: Set up the Zabbix server
+  ansible.builtin.include_role:
+    name: community.zabbix.zabbix_server
+  vars: &zabbix
+    zabbix_manage_repo: false
+    zabbix_server_version: "{{ lab_zabbix_version }}"
+    zabbix_server_database: pgsql
+    zabbix_server_dbname: "{{ lab_zabbix_db_name }}"
+    zabbix_server_dbuser: "{{ lab_zabbix_db_user }}"
+    zabbix_server_dbpassword: "{{ lab_zabbix_passwords.database }}"
+    zabbix_server_database_creation: false
+    zabbix_server_database_sqlload: false
+    zabbix_server_allowunsupporteddbversions: false
+    # Nothing tells Zabbix the company about this lab.
+    zabbix_server_allowsoftwareupdatecheck: false
+
+# Before the collection starts it.
+- name: Write the web server's settings
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/nginx.conf
+    owner: root
+    group: root
+    mode: "0644"
+  register: lab_zabbix_site
+
+- name: Check them
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Set up its web pages
+  ansible.builtin.include_role:
+    name: community.zabbix.zabbix_web
+  vars:
+    <<: *zabbix
+    zabbix_web_version: "{{ lab_zabbix_version }}"
+    zabbix_web_http_server: nginx
+    # The lab's own is in place already.
+    zabbix_web_create_vhost: false
+    zabbix_web_create_php_fpm: true
+    zabbix_server_hostname: localhost
+    zabbix_server_name: Test lab
+    zabbix_timezone: "{{ lab_rhel_timezone }}"
+    selinux_allow_httpd_can_connect_ldap: true
+
+# Also when only the certificate is new: its file name stays the same.
+- name: Load its settings and certificate
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+  when: lab_zabbix_site is changed or lab_rhel_server_csr_pem | length > 0
+
+- name: Read which version this is
+  ansible.builtin.command:
+    argv: [rpm, --query, --queryformat, "%{VERSION}", zabbix-server-pgsql]
+  register: lab_zabbix_installed_version
+  changed_when: false
+
+- name: Wait until the server takes the agents' results
+  ansible.builtin.wait_for:
+    port: 10051
+    timeout: 300

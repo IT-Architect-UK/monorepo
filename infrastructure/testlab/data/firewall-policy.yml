@@ -80,6 +80,9 @@ services:
   repo_web:
     description: Binary repository web pages
     tcp: [8443]
+  zabbix:
+    description: Monitoring results from the servers' agents to Zabbix
+    tcp: [10051]
   # Port set by lab_seed_protocol / lab_seed_port (22 SFTP, 445 SMB, 443
   # HTTPS); the network phase fills it in from the lab settings.
   seed_store:
@@ -102,6 +105,7 @@ groups:
     - certificate_authority
     - gitlab
     - gitlab_runner
+    - monitoring
 
 # ── Rule groups ───────────────────────────────────────────────────────────────
 # Order matters only for readability: these are all allow rules.
@@ -127,6 +131,10 @@ rule_groups:
         from: os_windows
         to: role_certificate_authority
         services: [pki]
+      - description: Windows servers' agents to monitoring
+        from: os_windows
+        to: role_monitoring
+        services: [zabbix]
       - description: Ansible to Windows servers
         from: role_aap
         to: os_windows
@@ -155,6 +163,10 @@ rule_groups:
         from: os_linux
         to: internet
         services: [web, ntp]
+      - description: Linux servers' agents to monitoring
+        from: os_linux
+        to: role_monitoring
+        services: [zabbix]
       - description: Ansible to Linux servers
         from: role_aap
         to: os_linux
@@ -193,8 +205,20 @@ rule_groups:
         services: [seed_store]
       - description: Admin networks to the shared services' web pages
         from: admin
-        to: [role_aap, role_gitlab, role_binary_repository]
+        to: [role_aap, role_gitlab, role_binary_repository, role_monitoring]
         services: [web]
+      - description: Ansible to monitoring
+        from: role_aap
+        to: role_monitoring
+        services: [https]
+      - description: Monitoring to the web pages it watches
+        from: role_monitoring
+        to: [role_aap, role_gitlab, role_binary_repository]
+        services: [https]
+      - description: Monitoring to WSUS, whose certificate it watches
+        from: role_monitoring
+        to: role_wsus
+        services: [wsus]
       - description: Admin networks and Ansible to the binary repository's web pages
         from: [admin, role_aap]
         to: role_binary_repository

@@ -1,0 +1,13 @@
+---
+# =============================================================================
+# roles/lab_zabbix — remove_accounts.yml: the AD accounts this role made
+# =============================================================================
+# Runs on the first domain controller: the account Zabbix looks people up with,
+# and the test accounts if a run left them behind.
+# =============================================================================
+
+- name: Delete them
+  microsoft.ad.user:
+    identity: "{{ item }}"
+    state: absent
+  loop: "{{ [lab_zabbix_service_username] + lab_zabbix_test_accounts | map(attribute='name') | list }}"

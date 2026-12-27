@@ -7,3 +7,4 @@ gitlab_runner,1,,,5,resource,RHEL 9,GitLab runner,2,4096,
 wsus,1,,,6,resource,Windows Server 2025,Windows Server Update Services,2,8192,150
 binary_repository,1,,,7,resource,RHEL 9,Binary repository served over HTTPS,2,4096,200
 certificate_authority,1,,,8,resource,Windows Server 2025,Enterprise root certificate authority,2,4096,
+monitoring,1,,,9,resource,RHEL 9,Zabbix monitoring,2,4096,40

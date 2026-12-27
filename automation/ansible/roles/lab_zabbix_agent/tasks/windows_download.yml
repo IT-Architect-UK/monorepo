@@ -1,0 +1,24 @@
+---
+# =============================================================================
+# roles/lab_zabbix_agent — windows_download.yml: the agent's Windows installer
+# =============================================================================
+# Runs on the control node, because the lab's Windows servers have no internet
+# access. Fetches the version that lab_zabbix_agent_version names, once.
+# =============================================================================
+
+- name: Make the download folder
+  ansible.builtin.file:
+    path: "{{ lab_zabbix_agent_download_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Download the installer of Zabbix agent {{ lab_zabbix_agent_version }}
+  ansible.builtin.get_url:
+    url: "{{ lab_zabbix_agent_msi_url }}"
+    dest: "{{ lab_zabbix_agent_download_dir }}/{{ lab_zabbix_agent_msi }}"
+    mode: "0644"
+    force: false
+  register: lab_zabbix_agent_download
+  until: lab_zabbix_agent_download is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"

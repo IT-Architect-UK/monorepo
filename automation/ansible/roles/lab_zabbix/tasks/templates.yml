@@ -1,0 +1,61 @@
+---
+# =============================================================================
+# roles/lab_zabbix — templates.yml: what is checked on each kind of server
+# =============================================================================
+# Zabbix's own templates come with it. This adds the lab's, from
+# files/templates, and turns off the few checks of Zabbix's own that report
+# something normal here (lab_zabbix_quiet_triggers).
+# =============================================================================
+
+- name: Import the lab's templates
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: configuration.import
+    lab_zabbix_params:
+      format: yaml
+      source: "{{ lookup('ansible.builtin.file', lab_zabbix_template) }}"
+      # A check that is gone from the file goes from Zabbix too.
+      rules:
+        template_groups: { createMissing: true }
+        templates: { createMissing: true, updateExisting: true }
+        valueMaps: { createMissing: true, updateExisting: true, deleteMissing: true }
+        items: { createMissing: true, updateExisting: true, deleteMissing: true }
+        discoveryRules: { createMissing: true, updateExisting: true, deleteMissing: true }
+        triggers: { createMissing: true, updateExisting: true, deleteMissing: true }
+  loop: "{{ query('ansible.builtin.fileglob', 'templates/*.yml') | sort }}"
+  loop_control:
+    loop_var: lab_zabbix_template
+    label: "{{ lab_zabbix_template | basename }}"
+
+- name: Find the checks to turn off
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: trigger.get
+    lab_zabbix_params:
+      output: [triggerid, description, status]
+      templated: true
+      filter:
+        host: "{{ lab_zabbix_quiet_triggers.keys() | list }}"
+        description: "{{ lab_zabbix_quiet_triggers.values() | flatten }}"
+
+# A new release of Zabbix can give one another name, which would bring it back.
+- name: Stop if one of them is not there
+  ansible.builtin.assert:
+    that: lab_zabbix_unknown | length == 0
+    fail_msg: "Zabbix has no trigger called: {{ lab_zabbix_unknown | join(', ') }} (lab_zabbix_quiet_triggers)."
+    quiet: true
+  vars:
+    lab_zabbix_unknown: >-
+      {{ lab_zabbix_quiet_triggers.values() | flatten
+         | difference(lab_zabbix_answer.json.result | map(attribute='description')) }}
+
+- name: Turn them off
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: trigger.update
+    lab_zabbix_change: true
+    lab_zabbix_params: >-
+      {{ lab_zabbix_on | map(attribute='triggerid') | map('community.general.dict_kv', 'triggerid')
+         | map('combine', {'status': 1}) | list }}
+    lab_zabbix_on: "{{ lab_zabbix_answer.json.result | selectattr('status', 'equalto', '0') | list }}"
+  when: lab_zabbix_on | length > 0

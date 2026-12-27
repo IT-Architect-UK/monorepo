@@ -1,0 +1,212 @@
+# =============================================================================
+# TestLab binary repository by Zabbix agent 2 active
+# =============================================================================
+# The two syncs leave their result in a file, which the agent on the server reads.
+# Zabbix also asks the repository for a page over the network. It wants a sign-in
+# (401), which shows that it works.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 5cc3bf8d7efc431aa2465889cf8eedf5
+      template: TestLab binary repository by Zabbix agent 2 active
+      name: TestLab binary repository by Zabbix agent 2 active
+      description: The file server that builds download from, and the two copies that fill it.
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 85487c653ff540d581e3afc9a97bae49
+          name: Repository over the network
+          type: HTTP_AGENT
+          key: lab.repo.status
+          delay: 2m
+          description: The answer Zabbix gets over the network. 401 is good, 0 is none at all.
+          url: '{$LAB.URL}/'
+          status_codes: ''
+          retrieve_mode: HEADERS
+          timeout: 15s
+          preprocessing:
+            - type: CHECK_NOT_SUPPORTED
+              parameters:
+                - '-1'
+              error_handler: CUSTOM_VALUE
+              error_handler_params: 'HTTP/1.1 0'
+            - type: REGEX
+              parameters:
+                - '^HTTP/\S+ (\d+)'
+                - \1
+          tags:
+            - tag: component
+              value: web
+          triggers:
+            - uuid: 015566d675a14e31a3b51848ca471915
+              expression: 'count(/TestLab binary repository by Zabbix agent 2 active/lab.repo.status,#3,"ne","401")=3'
+              name: 'Binary repository: does not answer'
+              priority: HIGH
+              opdata: 'HTTP {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: b2b1be31771c4ee596335e3d42c8ce0b
+          name: 'Copy from the seed store: raw result'
+          type: ZABBIX_ACTIVE
+          key: 'vfs.file.contents["{$LAB.SEED.FILE}"]'
+          delay: 5m
+          history: 1d
+          value_type: TEXT
+          description: The file in which the sync says how its last run went.
+          preprocessing:
+            - type: CHECK_NOT_SUPPORTED
+              parameters:
+                - '-1'
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '{"result":"missing","message":"there is no result file","finished":""}'
+          tags:
+            - tag: component
+              value: raw
+        - uuid: c9b784b010fa432ea32dc054ac469b38
+          name: 'Copy from the seed store: last result'
+          type: DEPENDENT
+          key: lab.repo.seed.result
+          value_type: CHAR
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var last = JSON.parse(value);
+                  return (last.result + ': ' + last.message).substring(0, 255);
+          master_item:
+            key: 'vfs.file.contents["{$LAB.SEED.FILE}"]'
+          tags:
+            - tag: component
+              value: files
+          triggers:
+            - uuid: a70ab99a690e48b18207624f981b084b
+              expression: 'find(/TestLab binary repository by Zabbix agent 2 active/lab.repo.seed.result,,"regexp","^(failed|missing)")=1'
+              name: 'Seed store copy: the last run failed'
+              priority: AVERAGE
+              opdata: '{ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 641ff4fb60a941d08e3159f6d33efab3
+          name: 'Copy from the seed store: last good run'
+          type: DEPENDENT
+          key: lab.repo.seed.good
+          units: unixtime
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var last = JSON.parse(value);
+                  if (last.result !== 'ok') {
+                      throw 'not a good run';
+                  }
+                  return Math.floor(Date.parse(last.finished) / 1000);
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vfs.file.contents["{$LAB.SEED.FILE}"]'
+          tags:
+            - tag: component
+              value: files
+          triggers:
+            - uuid: 82f58d80170a4e8d8bb7e736b9287ee5
+              expression: 'now()-last(/TestLab binary repository by Zabbix agent 2 active/lab.repo.seed.good)>{$LAB.SEED.AGE.MAX}'
+              name: 'Seed store copy: no good run lately'
+              priority: AVERAGE
+              opdata: 'Last one: {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: e1cba4dd65304d0aa54dac21d2fa8ebe
+          name: 'Copy of the team scripts: raw result'
+          type: ZABBIX_ACTIVE
+          key: 'vfs.file.contents["{$LAB.SCRIPTS.FILE}"]'
+          delay: 5m
+          history: 1d
+          value_type: TEXT
+          description: The file in which the sync says how its last run went.
+          preprocessing:
+            - type: CHECK_NOT_SUPPORTED
+              parameters:
+                - '-1'
+              error_handler: CUSTOM_VALUE
+              error_handler_params: '{"result":"missing","message":"there is no result file","finished":""}'
+          tags:
+            - tag: component
+              value: raw
+        - uuid: 8d04cd25eae44e18bd7255eedd2f7891
+          name: 'Copy of the team scripts: last result'
+          type: DEPENDENT
+          key: lab.repo.scripts.result
+          value_type: CHAR
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var last = JSON.parse(value);
+                  return (last.result + ': ' + last.message).substring(0, 255);
+          master_item:
+            key: 'vfs.file.contents["{$LAB.SCRIPTS.FILE}"]'
+          tags:
+            - tag: component
+              value: files
+          triggers:
+            - uuid: 8b81a243ded94a23babeb0b9c8713bf2
+              expression: 'find(/TestLab binary repository by Zabbix agent 2 active/lab.repo.scripts.result,,"regexp","^(failed|missing)")=1'
+              name: 'Team script copy: the last run failed'
+              priority: AVERAGE
+              opdata: '{ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 3ed23700430d44308d538f5aa4324cc9
+          name: 'Copy of the team scripts: last good run'
+          type: DEPENDENT
+          key: lab.repo.scripts.good
+          units: unixtime
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var last = JSON.parse(value);
+                  if (last.result !== 'ok') {
+                      throw 'not a good run';
+                  }
+                  return Math.floor(Date.parse(last.finished) / 1000);
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vfs.file.contents["{$LAB.SCRIPTS.FILE}"]'
+          tags:
+            - tag: component
+              value: files
+          triggers:
+            - uuid: 7bdc4bae90d9466ead9ff8dcde8ac122
+              expression: 'now()-last(/TestLab binary repository by Zabbix agent 2 active/lab.repo.scripts.good)>{$LAB.SCRIPTS.AGE.MAX}'
+              name: 'Team script copy: no good run lately'
+              priority: AVERAGE
+              opdata: 'Last one: {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+      macros:
+        - macro: '{$LAB.SCRIPTS.AGE.MAX}'
+          value: 1h
+          description: How old the last good copy of the team scripts may be.
+        - macro: '{$LAB.SCRIPTS.FILE}'
+          description: Result file of the script sync.
+        - macro: '{$LAB.SEED.AGE.MAX}'
+          value: 3h
+          description: How old the last good copy from the seed store may be.
+        - macro: '{$LAB.SEED.FILE}'
+          description: Result file of the seed sync.
+        - macro: '{$LAB.URL}'
+          description: Web address of the repository.

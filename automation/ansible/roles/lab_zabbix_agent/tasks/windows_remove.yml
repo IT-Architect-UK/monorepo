@@ -1,0 +1,27 @@
+---
+# =============================================================================
+# roles/lab_zabbix_agent — windows_remove.yml: take the agent off Windows
+# =============================================================================
+# Undoes windows.yml, with the installer that it left on the server. Does
+# nothing on a server without it.
+# =============================================================================
+
+- name: Look for the installer
+  ansible.windows.win_find:
+    paths: "{{ lab_zabbix_agent_windows_data }}"
+    patterns: ["*.msi"]
+  register: lab_zabbix_agent_installers
+
+- name: Remove the agent
+  ansible.windows.win_package:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ lab_zabbix_agent_installers.files }}"
+  loop_control:
+    label: "{{ item.filename }}"
+
+- name: Remove its files
+  ansible.windows.win_file:
+    path: "{{ item }}"
+    state: absent
+  loop: ["{{ lab_zabbix_agent_windows_dir }}", "{{ lab_zabbix_agent_windows_data }}"]

@@ -1,0 +1,79 @@
+---
+# =============================================================================
+# roles/lab_zabbix — sign_in.yml: the local administrator, and a token
+# =============================================================================
+# Zabbix starts with an administrator everyone knows the password of (Admin).
+# The first run gives that account the lab's name and a made-up password, and
+# keeps it out of the directory sign-in, for when the directory is down.
+# Sets lab_zabbix_token, which works for this run only.
+# =============================================================================
+
+- name: Sign in as {{ lab_zabbix_admin_username }}
+  ansible.builtin.uri: &sign_in
+    url: "{{ lab_zabbix_url }}/api_jsonrpc.php"
+    method: POST
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: user.login
+      params:
+        username: "{{ lab_zabbix_admin_username }}"
+        password: "{{ lab_zabbix_passwords.admin }}"
+      id: 1
+  register: lab_zabbix_signed_in
+  # The first answer after an install can take a moment.
+  until: lab_zabbix_signed_in.status | default(0) == 200
+  retries: 12
+  delay: 10
+  no_log: true
+
+- name: Take over the account Zabbix starts with
+  when: lab_zabbix_signed_in.json.result is not defined
+  block:
+    - name: Sign in as Admin, with the password everyone knows
+      ansible.builtin.uri:
+        url: "{{ lab_zabbix_url }}/api_jsonrpc.php"
+        method: POST
+        body_format: json
+        body: { jsonrpc: "2.0", method: user.login, params: { username: Admin, password: zabbix }, id: 1 }
+      register: lab_zabbix_first
+
+    - name: Stop if neither works
+      ansible.builtin.assert:
+        that: lab_zabbix_first.json.result is defined
+        fail_msg: >-
+          Zabbix refuses {{ lab_zabbix_admin_username }} with the password in {{ lab_zabbix_secret_dir }}/admin,
+          and its first account too ("{{ lab_zabbix_first.json.error.data | default('no reason given') }}"). To start again with a new Zabbix: lab.sh destroy monitoring, then lab.sh monitoring.
+        quiet: true
+
+    - name: Look up its groups
+      ansible.builtin.include_tasks: api.yml
+      vars:
+        lab_zabbix_token: "{{ lab_zabbix_first.json.result }}"
+        lab_zabbix_call: usergroup.get
+        # "Internal" signs in with Zabbix's own password, never the directory's.
+        lab_zabbix_params: { output: [usrgrpid], filter: { name: [Zabbix administrators, Internal] } }
+
+    - name: Give it its name and password
+      ansible.builtin.include_tasks: api.yml
+      vars:
+        lab_zabbix_token: "{{ lab_zabbix_first.json.result }}"
+        lab_zabbix_call: user.update
+        lab_zabbix_change: true
+        lab_zabbix_params:
+          userid: "1"
+          username: "{{ lab_zabbix_admin_username }}"
+          current_passwd: zabbix
+          passwd: "{{ lab_zabbix_passwords.admin }}"
+          usrgrps: "{{ lab_zabbix_answer.json.result }}"
+
+    - name: Sign in as {{ lab_zabbix_admin_username }} now
+      ansible.builtin.uri: *sign_in
+      register: lab_zabbix_signed_in_now
+      failed_when: lab_zabbix_signed_in_now.json.result is not defined
+      no_log: true
+
+- name: Keep the token for this run
+  ansible.builtin.set_fact:
+    lab_zabbix_token: "{{ (lab_zabbix_signed_in_now if lab_zabbix_signed_in.json.result is not defined else lab_zabbix_signed_in).json.result }}"
+  no_log: true

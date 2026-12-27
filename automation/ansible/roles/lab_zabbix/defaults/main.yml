@@ -1,0 +1,155 @@
+---
+# =============================================================================
+# roles/lab_zabbix — defaults
+# =============================================================================
+# The version, addresses, who may sign in and how long history is kept are the
+# lab_zabbix_* variables in lab.yml. These are the installation's own details,
+# which nothing else in the lab needs to know.
+
+# Packages, and the releases of PHP and PostgreSQL that this Zabbix needs. Red
+# Hat's defaults are older. The database's release stays as it was installed.
+lab_zabbix_packages:
+  - postgresql-server
+  - python3-psycopg2  # for Ansible's database modules
+  - "zabbix-server-pgsql-{{ lab_zabbix_version }}.*"
+  - "zabbix-sql-scripts-{{ lab_zabbix_version }}.*"
+  - "zabbix-web-pgsql-{{ lab_zabbix_version }}.*"
+  - "zabbix-nginx-conf-{{ lab_zabbix_version }}.*"
+  - zabbix-selinux-policy
+lab_zabbix_modules: ["php:8.3", "postgresql:16"]
+
+# Database, on the server's data disk (mounted at /var/lib/pgsql).
+lab_zabbix_db_name: zabbix
+lab_zabbix_db_user: zabbix
+
+# HTTPS certificate and key.
+lab_zabbix_tls_dir: /etc/testlab/zabbix-tls
+
+# Passwords the lab makes up on the first run and keeps for the next ones.
+lab_zabbix_passwords: >-
+  {%- set found = {} -%}
+  {%- for name in ['admin', 'service', 'database'] -%}
+  {%-   set _ = found.update({name: lookup('ansible.builtin.password', lab_zabbix_secret_dir ~ '/' ~ name,
+                                             length=32, chars=['ascii_letters', 'digits'])}) -%}
+  {%- endfor -%}
+  {{ found }}
+
+# The ending meets the domain's rule of three kinds of characters.
+lab_zabbix_service_password: "{{ lab_zabbix_passwords.service }}Aa1"
+
+# Distinguished name of the lab domain, and its domain controllers to sign
+# people in against (FQDNs).
+lab_zabbix_domain_dn: "DC={{ lab_domain | replace('.', ',DC=') }}"
+lab_zabbix_ldap_servers: []
+
+# Names of the things the phase makes inside Zabbix.
+lab_zabbix_directory: Lab domain
+lab_zabbix_host_group: Lab servers
+lab_zabbix_dashboard: Lab
+lab_zabbix_admins: Lab administrators
+lab_zabbix_viewers: Lab viewers
+
+# Zabbix's own examples, which would only be in the way.
+lab_zabbix_stock_hosts: [Zabbix server]
+lab_zabbix_stock_dashboards: [Global view, Zabbix server, Zabbix server health]
+
+# How the collections' modules reach Zabbix.
+lab_zabbix_connection:
+  user: "{{ lab_zabbix_admin_username }}"
+  password: "{{ lab_zabbix_passwords.admin }}"
+
+# ── What is watched ───────────────────────────────────────────────────────────
+# Zabbix's own templates do the operating systems and the certificates; the
+# TestLab ones are in files/templates.
+
+# Every server, by operating system.
+lab_zabbix_os_checks:
+  Windows:
+    templates: [Windows by Zabbix agent active, TestLab disks]
+    macros:
+      # The lab does not encrypt its disks.
+      "{$WINDOWS.SECURITY.BITLOCKER.ENFORCE.MATCHES}": CHANGE_IF_NEEDED
+  Linux:
+    templates: [Linux by Zabbix agent active, TestLab disks, TestLab services by Zabbix agent 2 active]
+    macros: {}
+
+# More for each role. services are systemd services that must be running.
+lab_zabbix_role_checks:
+  domain_controller:
+    templates: [TestLab domain controller by Zabbix agent 2 active]
+  certificate_authority:
+    templates: [TestLab certificate authority by Zabbix agent 2 active]
+    macros:
+      "{$LAB.CRL.URL}": "{{ lab_pki_crl_url }}"
+  wsus:
+    templates: [TestLab WSUS by Zabbix agent 2 active]
+  binary_repository:
+    templates: [TestLab binary repository by Zabbix agent 2 active]
+    services: [sftpgo]
+    macros:
+      "{$LAB.URL}": "{{ lab_binary_repo_url }}"
+      "{$LAB.SEED.FILE}": "{{ lab_binary_repo_seed_status }}"
+      "{$LAB.SCRIPTS.FILE}": "{{ lab_binary_repo_script_status }}"
+  gitlab:
+    templates: [TestLab GitLab by Zabbix agent 2 active]
+    services: [gitlab-runsvdir]
+    macros:
+      "{$LAB.URL}": "{{ lab_gitlab_url }}"
+      "{$LAB.COPY.FILE}": "{{ lab_gitlab_copy_status }}"
+  gitlab_runner:
+    services: [gitlab-runner]
+  aap:
+    templates: [TestLab Ansible Automation Platform by HTTP]
+    macros:
+      "{$LAB.URL}": "{{ lab_aap_url }}"
+      "{$LAB.AAP.USER}": "{{ lab_zabbix_service_username }}"
+      "{$LAB.AAP.PASSWORD}": "{{ lab_zabbix_service_password }}"
+  monitoring:
+    templates:
+      - Zabbix server health
+      - Website certificate by Zabbix agent 2 active
+      - TestLab self-test
+    services: [zabbix-server, postgresql, nginx, php-fpm]
+    macros:
+      "{$CERT.WEBSITE.HOSTNAME}": "{{ lab_zabbix_certificates | map(attribute='name') | join(',') }}"
+      "{$CERT.WEBSITE.PORT}": "{{ lab_zabbix_certificates | map(attribute='port') | join(',') }}"
+      "{$CERT.EXPIRY.WARN}": "{{ lab_zabbix_certificate_days | string }}"
+
+# Every certificate the lab CA gave a service: the web pages, WSUS, and the
+# domain controllers' LDAPS.
+lab_zabbix_certificates: >-
+  {{ [{'name': lab_zabbix_address, 'port': 443},
+      {'name': lab_aap_address, 'port': 443},
+      {'name': lab_gitlab_address, 'port': 443},
+      {'name': lab_binary_repo_address, 'port': 443},
+      {'name': (lab_resource_servers | selectattr('role', 'equalto', 'wsus') | map(attribute='hostname') | first | lower)
+               ~ '.' ~ lab_domain, 'port': lab_wsus_https_port}]
+     + (lab_resource_servers | selectattr('role', 'equalto', lab_ad_dc_role) | map(attribute='hostname') | map('lower')
+        | map('regex_replace', '^(.*)$', '\1.' ~ lab_domain) | map('community.general.dict_kv', 'name')
+        | map('combine', {'port': 636}) | list) }}
+
+# Problems that Zabbix's templates report and that are normal in this lab:
+# Windows is not activated, the virtual machines have no TPM, and every run of
+# a phase may install updates.
+lab_zabbix_quiet_triggers:
+  Windows by Zabbix agent active:
+    - "Windows: Is not licensed"
+    - "Windows: Activation grace period running out"
+    - "Windows: TPM is not present"
+    - "Windows: Defender full scan overdue"
+  Linux by Zabbix agent active:
+    - "Linux: Number of installed packages has been changed"
+    - "Linux: /etc/passwd has been changed"
+
+# ── Tests ─────────────────────────────────────────────────────────────────────
+# Temporary AD accounts of the sign-in tests, made and deleted by every run:
+# an administrator, one who may only look, and one in no group that may sign in.
+lab_zabbix_test_accounts:
+  - { name: svc-zabbix-test-adm, ad_group: "{{ lab_zabbix_admins_group }}", expect: Super admin role }
+  - { name: svc-zabbix-test-view, ad_group: "{{ lab_zabbix_viewer_groups | first }}", expect: User role }
+  - { name: svc-zabbix-test-none, ad_group: "", expect: refused }
+
+# How long to wait for every server and every check to give its first answer,
+# in tries of 20 seconds. The slowest checks run every 15 minutes, and a new
+# server's first round can take as long.
+lab_zabbix_test_retries: 75

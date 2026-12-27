@@ -1,0 +1,70 @@
+---
+# =============================================================================
+# roles/lab_zabbix — settings.yml: general settings, and email
+# =============================================================================
+# Email is off until lab_zabbix_mail_server names a mail server. Then Zabbix
+# sends every problem, and its end, to lab_zabbix_mail_to. Emptying the setting
+# turns it off again.
+# =============================================================================
+
+- name: General settings
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: settings.update
+    lab_zabbix_params:
+      # For the links in emails.
+      url: "{{ lab_zabbix_url }}"
+      # Some checks on a small Windows server need more than the 3 seconds that
+      # Zabbix allows them.
+      timeout_zabbix_agent: 20s
+
+# The same for every check, whatever its template says.
+- name: How long results are kept
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: housekeeping.update
+    lab_zabbix_params:
+      hk_history_global: 1
+      hk_history: "{{ lab_zabbix_history_days }}d"
+      hk_trends_global: 1
+      hk_trends: "{{ lab_zabbix_trends_days }}d"
+
+- name: Find what sends emails
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: mediatype.get
+    lab_zabbix_params: { output: [mediatypeid], filter: { name: [Email] } }
+
+- name: Set the mail server
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: mediatype.update
+    lab_zabbix_params: >-
+      {{ {'mediatypeid': lab_zabbix_answer.json.result[0].mediatypeid, 'status': 0 if lab_zabbix_mail_on else 1}
+         | combine({'smtp_server': lab_zabbix_mail_server, 'smtp_port': lab_zabbix_mail_port | string,
+                    'smtp_email': lab_zabbix_mail_from, 'smtp_helo': lab_zabbix_fqdn} if lab_zabbix_mail_on else {}) }}
+    lab_zabbix_mail_on: "{{ lab_zabbix_mail_server | length > 0 }}"
+
+- name: Set who gets the emails
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: user.update
+    lab_zabbix_params:
+      userid: "1"  # the local administrator
+      medias: >-
+        {{ [{'mediatypeid': lab_zabbix_answer.json.result.mediatypeids[0], 'sendto': [lab_zabbix_mail_to]}]
+           if lab_zabbix_mail_server | length > 0 else [] }}
+
+- name: Find the rule that sends them
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: action.get
+    lab_zabbix_params: { output: [actionid], filter: { name: [Report problems to Zabbix administrators] } }
+
+- name: Turn it {{ 'on' if lab_zabbix_mail_server | length > 0 else 'off' }}
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: action.update
+    lab_zabbix_params:
+      actionid: "{{ lab_zabbix_answer.json.result[0].actionid }}"
+      status: "{{ 0 if lab_zabbix_mail_server | length > 0 else 1 }}"

@@ -1,0 +1,191 @@
+# =============================================================================
+# TestLab domain controller by Zabbix agent 2 active
+# =============================================================================
+# One script on the domain controller (files/windows/domain-controller.ps1) does
+# all the checks and answers with one piece of JSON. The items below each take
+# their part of it.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 8bb3bf708e264298805809f6879f971b
+      template: TestLab domain controller by Zabbix agent 2 active
+      name: TestLab domain controller by Zabbix agent 2 active
+      description: Replication, DNS and the shared policy folder (SYSVOL) of a domain controller.
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 9898a4051228452fb18f8244b11c9153
+          name: 'Domain controller: raw answer'
+          type: ZABBIX_ACTIVE
+          key: lab.domaincontroller
+          delay: 5m
+          history: 1d
+          value_type: TEXT
+          timeout: 60s
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: 17ee8546891f4c25af86d0bb5b5885f7
+              expression: 'nodata(/TestLab domain controller by Zabbix agent 2 active/lab.domaincontroller,30m)=1'
+              name: 'Domain controller: no answer from the check'
+              priority: AVERAGE
+              description: The check script on the server has not answered for 30 minutes.
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 2d232e83a8ca4ad899e1e40f444550d3
+          name: Replication failures
+          type: DEPENDENT
+          key: lab.dc.replication.failures
+          description: Copies of the directory whose last attempt from another domain controller failed.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.replication_failures
+          master_item:
+            key: lab.domaincontroller
+          tags:
+            - tag: component
+              value: directory
+          triggers:
+            - uuid: 9765e58f01e2495bb0476555bccac76d
+              expression: 'min(/TestLab domain controller by Zabbix agent 2 active/lab.dc.replication.failures,#3)>0'
+              name: 'Directory: replication is failing'
+              priority: HIGH
+              opdata: 'Failing: {ITEM.LASTVALUE1}'
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: baffedd7985643d3a2fd13ec7c8e1a44
+          name: Oldest replication
+          type: DEPENDENT
+          key: lab.dc.replication.age
+          units: s
+          description: Time since the copy that has waited longest was last brought up to date.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.replication_age
+          master_item:
+            key: lab.domaincontroller
+          tags:
+            - tag: component
+              value: directory
+          triggers:
+            - uuid: 9d49f454afee4b02936b53c09c885915
+              expression: 'last(/TestLab domain controller by Zabbix agent 2 active/lab.dc.replication.age)>{$LAB.REPLICATION.AGE.MAX}'
+              name: 'Directory: replication is behind'
+              priority: AVERAGE
+              opdata: 'Last: {ITEM.LASTVALUE1} ago'
+              tags:
+                - tag: scope
+                  value: performance
+        - uuid: c992c61063b04f56958179fc208a1bb6
+          name: DNS answers for the lab
+          type: DEPENDENT
+          key: lab.dc.dns.inside
+          description: Does this server's DNS find the domain controllers of the lab domain?
+          valuemap:
+            name: Yes or no
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.dns_inside
+          master_item:
+            key: lab.domaincontroller
+          tags:
+            - tag: component
+              value: dns
+          triggers:
+            - uuid: 1ab9ddfc0cd543978be93f367d549416
+              expression: 'max(/TestLab domain controller by Zabbix agent 2 active/lab.dc.dns.inside,#2)=0'
+              name: 'DNS: no answer for the lab domain'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: 46a989cff9984b79b21ad8493d4231e1
+          name: DNS answers for the internet
+          type: DEPENDENT
+          key: lab.dc.dns.outside
+          description: Does it find a name outside the lab, through its forwarders?
+          valuemap:
+            name: Yes or no
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.dns_outside
+          master_item:
+            key: lab.domaincontroller
+          tags:
+            - tag: component
+              value: dns
+          triggers:
+            - uuid: 2021b6b0467d4efb99362c40e43f80ce
+              expression: 'max(/TestLab domain controller by Zabbix agent 2 active/lab.dc.dns.outside,#3)=0'
+              name: 'DNS: no answer for names outside the lab'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: ee16d3c8293a43c79e0deb1b41523e8a
+          name: SYSVOL is shared
+          type: DEPENDENT
+          key: lab.dc.sysvol
+          description: Can the folder that group policies come from be read, and is its replication normal?
+          valuemap:
+            name: Yes or no
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.sysvol
+          master_item:
+            key: lab.domaincontroller
+          tags:
+            - tag: component
+              value: directory
+          triggers:
+            - uuid: 1380e8186807481baa227c1e645c15e9
+              expression: 'max(/TestLab domain controller by Zabbix agent 2 active/lab.dc.sysvol,#2)=0'
+              name: 'Directory: SYSVOL is not available'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: d28a59f5addf44c7933651b2f61571a7
+          name: What went wrong
+          type: DEPENDENT
+          key: lab.dc.message
+          value_type: TEXT
+          description: The error messages of the checks above. Empty when there are none.
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.message
+          master_item:
+            key: lab.domaincontroller
+          tags:
+            - tag: component
+              value: directory
+      macros:
+        - macro: '{$LAB.REPLICATION.AGE.MAX}'
+          value: 3h
+          description: How far behind replication may be.
+      valuemaps:
+        - uuid: 03e64c651a3c4d86a9ca8e4795d6e92c
+          name: Yes or no
+          mappings:
+            - value: '0'
+              newvalue: 'No'
+            - value: '1'
+              newvalue: 'Yes'

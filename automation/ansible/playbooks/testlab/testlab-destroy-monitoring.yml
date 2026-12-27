@@ -1,0 +1,310 @@
+---
+# =============================================================================
+# testlab-destroy-monitoring.yml — undo the monitoring phase only
+# =============================================================================
+# Removes everything the monitoring phase made, so it can be run again from
+# clean, and leaves the rest of the lab alone:
+#
+#   every server  the Zabbix agent, and GitLab's firewall rule for monitoring
+#   Red Hat       the registration of ZABBIX01
+#   vCenter       ZABBIX01 (only if inside the lab folder AND tagged), and its
+#                 kickstart disc. Its measurements go with it
+#   directory     its DNS records (A, PTR and alias), svc-zabbix, and the test
+#                 accounts if a run left them behind
+#   control node  the passwords and keys the lab made up, and the old SSH host key
+#
+# The server comes from resource-servers.csv (role monitoring).
+# Safe to run more than once, and on a phase that only got part of the way.
+#
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy monitoring
+# or
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy-monitoring.yml \
+#     -e confirm_destroy=testlab.private
+# =============================================================================
+
+- name: Check before anything is touched
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+
+  tasks:
+    - name: Require the lab domain as confirmation
+      ansible.builtin.assert:
+        that: (confirm_destroy | default('')) == lab_domain
+        fail_msg: >-
+          This removes the monitoring server, its records in {{ lab_domain }} and the agents.
+          Re-run with -e confirm_destroy={{ lab_domain }}.
+        quiet: true
+
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
+- name: Find the server, and those it watches
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Pick out the monitoring server
+      ansible.builtin.set_fact:
+        lab_teardown_servers: "{{ lab_resource_servers | selectattr('role', 'equalto', 'monitoring') | list }}"
+
+    - name: Add the Linux servers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: >-
+          {{ ['lab_teardown_linux' if item.role == 'monitoring' else 'lab_zabbix_linux']
+             + (['lab_gitlab_host'] if item.role == 'gitlab' else []) }}
+        ansible_host: "{{ item.ip_address }}"
+        # The control node is this machine, as root and with the system's own Python.
+        ansible_connection: "{{ 'local' if item.role == 'aap' else 'ssh' }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: "{{ lab_resource_servers | rejectattr('os', 'search', 'Windows') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+    - name: Add the Windows servers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: "{{ ['lab_zabbix_windows'] + (['lab_dc_first'] if item == lab_teardown_dc else []) }}"
+        ansible_host: "{{ item.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_template_admin_password }}"
+        lab_teardown_servers: "{{ lab_teardown_servers }}"
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: "{{ lab_resource_servers | selectattr('os', 'search', 'Windows') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      vars:
+        lab_teardown_dc: "{{ lab_resource_servers | selectattr('role', 'equalto', lab_ad_dc_role) | first }}"
+      no_log: true
+
+# Best effort: a server that is already gone must not stop the clean-up.
+- name: Give back the Red Hat registration
+  hosts: lab_teardown_linux
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Unregister
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+        tasks_from: unregister
+
+- name: Take the agents off
+  hosts: lab_zabbix_linux:lab_zabbix_windows
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: See if the server answers
+      ansible.builtin.raw: hostname
+      register: lab_teardown_answer
+      changed_when: false
+
+    - name: Leave out those that do not
+      ansible.builtin.meta: end_host
+      when: lab_teardown_answer.unreachable | default(false)
+
+    - name: Linux agent
+      ansible.builtin.include_role:
+        name: lab_zabbix_agent
+        tasks_from: linux_remove
+      when: "'lab_zabbix_linux' in group_names"
+
+    - name: Windows agent
+      ansible.builtin.include_role:
+        name: lab_zabbix_agent
+        tasks_from: windows_remove
+      when: "'lab_zabbix_windows' in group_names"
+
+    - name: GitLab's firewall rule for monitoring
+      ansible.posix.firewalld:
+        rich_rule: >-
+          rule family="ipv4" source address="{{ hostvars['localhost'].lab_teardown_servers[0].ip_address }}/32" port port="443" protocol="tcp" accept
+        permanent: true
+        immediate: true
+        state: disabled
+      when: "'lab_gitlab_host' in group_names"
+
+- name: Remove the server from vCenter
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: *vcenter
+    group/community.vmware.vmware: *vcenter
+
+  tasks:
+    - name: List the VMs in the lab's resources folder
+      community.vmware.vmware_vm_info:
+        folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_zabbix_vcenter_folder }}"
+        vm_type: vm
+        show_tag: true
+      register: lab_teardown_inventory
+      failed_when: >-
+        lab_teardown_inventory.virtual_machines is not defined
+        and 'Failed to find folder' not in (lab_teardown_inventory.msg | default(''))
+
+    - name: Keep only this phase's servers that carry the lab tag
+      ansible.builtin.set_fact:
+        lab_teardown_vms: "{{ lab_teardown_vms | default([]) + ([item] if lab_teardown_owned else []) }}"
+      vars:
+        lab_teardown_owned: >-
+          {{ item.guest_name in lab_teardown_servers | map(attribute='hostname') | list
+             and item.tags | default([])
+                 | selectattr('category_name', 'equalto', lab_vcenter_tag_category)
+                 | selectattr('name', 'equalto', lab_vcenter_tag) | list | length > 0 }}
+      loop: "{{ lab_teardown_inventory.virtual_machines | default([]) }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Show what will be deleted
+      ansible.builtin.debug:
+        msg: "Deleting VMs: {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}"
+
+    - name: Delete the VMs (powering off first)
+      vmware.vmware.vm:
+        moid: "{{ item.moid }}"
+        allow_power_cycling: true
+        state: absent
+      loop: "{{ lab_teardown_vms | default([]) }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Remove Red Hat registrations they left behind
+      ansible.builtin.include_role:
+        name: lab_redhat_cleanup
+      vars:
+        # Not the name of a VM that was left alone because it lacks the lab tag.
+        lab_redhat_cleanup_names: >-
+          {{ lab_teardown_servers | selectattr('os', 'search', 'RHEL') | map(attribute='hostname')
+             | difference(lab_teardown_inventory.virtual_machines | default([])
+                          | difference(lab_teardown_vms | default([])) | map(attribute='guest_name')) }}
+
+    - name: Delete their kickstart discs
+      community.vmware.vsphere_file:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        path: "{{ lab_build_media_folder }}/{{ item.hostname | lower }}-ks.iso"
+        state: absent
+        timeout: 60
+      loop: "{{ lab_teardown_servers }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+
+    # ── Control node ────────────────────────────────────────────────────────
+    # A new Zabbix gets new ones.
+    - name: Delete the passwords and keys the lab made up
+      ansible.builtin.file:
+        path: "{{ lab_zabbix_secret_dir }}"
+        state: absent
+
+    - name: Look for the control node's known_hosts file
+      ansible.builtin.stat:
+        path: "{{ lookup('ansible.builtin.env', 'HOME') }}/.ssh/known_hosts"
+      register: lab_teardown_known_hosts
+
+    # By address, short name and full name: any of them may have been used.
+    - name: Forget the server's old SSH host keys
+      ansible.builtin.known_hosts:
+        name: "{{ item }}"
+        state: absent
+      when: lab_teardown_known_hosts.stat.exists
+      loop: >-
+        {{ lab_teardown_servers | map(attribute='ip_address') | list
+           + lab_teardown_servers | map(attribute='hostname') | map('lower') | list
+           + lab_teardown_servers | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}
+
+- name: Remove the phase's objects from the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Accounts
+      ansible.builtin.include_role:
+        name: lab_zabbix
+        tasks_from: remove_accounts
+
+    - name: DNS records
+      ansible.windows.win_powershell:
+        parameters:
+          Names: "{{ lab_teardown_servers | map(attribute='hostname') | map('lower') | list }}"
+          Alias: "{{ lab_zabbix_alias }}"
+          Addresses: "{{ lab_teardown_servers | map(attribute='ip_address') | list }}"
+          Zone: "{{ lab_domain }}"
+        script: |
+          param([string[]] $Names, [string] $Alias, [string[]] $Addresses, [string] $Zone)
+          $ErrorActionPreference = 'Stop'
+          Import-Module DnsServer
+          $removed = [System.Collections.Generic.List[string]]::new()
+          foreach ($name in $Names) {
+              $records = Get-DnsServerResourceRecord -ZoneName $Zone -Name $name -RRType A -ErrorAction SilentlyContinue
+              if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $Zone -Force; $removed.Add("DNS A $name") }
+          }
+          $records = Get-DnsServerResourceRecord -ZoneName $Zone -Name $Alias -RRType CName -ErrorAction SilentlyContinue
+          if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $Zone -Force; $removed.Add("DNS alias $Alias") }
+          foreach ($address in $Addresses) {
+              $octets = $address.Split('.')
+              $reverse = "$($octets[2]).$($octets[1]).$($octets[0]).in-addr.arpa"
+              $records = Get-DnsServerResourceRecord -ZoneName $reverse -Name $octets[3] -RRType Ptr -ErrorAction SilentlyContinue
+              if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $reverse -Force; $removed.Add("DNS PTR $address") }
+          }
+          $Ansible.Changed = $removed.Count -gt 0
+          @($removed)
+      register: lab_teardown_directory
+
+- name: Summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_teardown_watched: "{{ groups['lab_zabbix_linux'] + groups['lab_zabbix_windows'] }}"
+    lab_teardown_missed: >-
+      {{ lab_teardown_watched | map('extract', hostvars, 'lab_teardown_answer')
+         | zip(lab_teardown_watched) | selectattr('0.unreachable', 'defined') | map(attribute='1') | list }}
+  tasks:
+    - name: Write {{ lab_log_dir }}/destroy-monitoring-summary.txt
+      ansible.builtin.copy:
+        dest: "{{ lab_log_dir }}/destroy-monitoring-summary.txt"
+        mode: "0600"
+        content: |
+          Monitoring phase removed   {{ now(fmt='%Y-%m-%d %H:%M') }}
+          VMs deleted:  {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}
+          Red Hat:      {{ lab_redhat_cleanup_result | default('leftovers not checked') }}
+          Directory:    {{ (hostvars[groups['lab_dc_first'][0]].lab_teardown_directory.output | default([])) | join(', ') or 'nothing left to remove' }}
+          Agents:       taken off {{ lab_teardown_watched | difference(lab_teardown_missed) | sort | join(', ') or 'no server' }}
+          {% if lab_teardown_missed | length > 0 %}
+                        NOT off {{ lab_teardown_missed | join(', ') }}, which did not answer
+          {% endif %}
+          The rest of the lab is untouched.
+          Rebuild with: lab.sh monitoring
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_log_dir ~ '/destroy-monitoring-summary.txt').splitlines() }}"

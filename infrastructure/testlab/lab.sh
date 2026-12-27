@@ -63,9 +63,9 @@ STATE_DIR="$HOME/.cache/testlab"
 RUN_FILE="$STATE_DIR/current-run"
 RESUME_FILE="$STATE_DIR/resume-at"   # the phase an unfinished "all" has still to pass
 UNSET_ID="00000000-0000-0000-0000-000000000000"
-PHASES="foundation sources network identity repositories gitlab aap"   # in build order
+PHASES="foundation sources network identity repositories gitlab aap monitoring"   # in build order
 CHANGES="ipv6"   # changes servers that exist; never part of "all"
-DESTROYABLE="repositories gitlab aap registrations"   # registrations: unused ones at Red Hat, not a phase
+DESTROYABLE="repositories gitlab aap monitoring registrations"   # registrations: unused ones at Red Hat, not a phase
 PHASE_MARK="######## Phase"   # starts each phase in the log of "all"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }

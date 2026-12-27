@@ -1,0 +1,99 @@
+# =============================================================================
+# TestLab services by Zabbix agent 2 active — every lab Linux server
+# =============================================================================
+# Reads the list of systemd services once, and works out two things from it: which
+# services have failed, and which of the server's own (the {$LAB.SERVICES}
+# macro, separated by spaces) are not running.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 88d626048fbd45e1ad378621ed38fd61
+      template: TestLab services by Zabbix agent 2 active
+      name: TestLab services by Zabbix agent 2 active
+      description: The services a lab Linux server is there for, and any other that has failed.
+      groups:
+        - name: Templates/Applications
+      macros:
+        - macro: '{$LAB.SERVICES}'
+          description: Services that must be running, without .service, separated by spaces.
+      items:
+        - uuid: 073da8e9446346e88ca5e921bf8daa63
+          name: 'Services: raw list'
+          type: ZABBIX_ACTIVE
+          key: systemd.unit.discovery
+          delay: 2m
+          history: '0'
+          value_type: TEXT
+          tags:
+            - tag: component
+              value: raw
+        - uuid: 8acceaa79aa44eeebd2d79b980432288
+          name: Services that are not running
+          type: DEPENDENT
+          key: lab.services.missing
+          value_type: CHAR
+          description: Empty when all of {$LAB.SERVICES} are running.
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var running = JSON.parse(value).filter(function (unit) {
+                      return unit['{#UNIT.ACTIVESTATE}'] === 'active';
+                  }).map(function (unit) {
+                      return unit['{#UNIT.NAME}'];
+                  });
+                  return '{$LAB.SERVICES}'.split(' ').filter(function (name) {
+                      return name && running.indexOf(name + '.service') < 0;
+                  }).join(', ');
+          master_item:
+            key: systemd.unit.discovery
+          tags:
+            - tag: component
+              value: services
+          triggers:
+            - uuid: a446d34fb88547258b1cefdbc53a4699
+              expression: 'count(/TestLab services by Zabbix agent 2 active/lab.services.missing,#2,"ne","")=2'
+              name: 'Services: not running'
+              event_name: 'Not running: {ITEM.LASTVALUE1}'
+              priority: HIGH
+              tags:
+                - tag: scope
+                  value: availability
+        - uuid: d911cc02bea94cd69d05f8acd9073708
+          name: Services that have failed
+          type: DEPENDENT
+          key: lab.services.failed
+          value_type: CHAR
+          description: Any systemd service in the failed state.
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  return JSON.parse(value).filter(function (unit) {
+                      return unit['{#UNIT.ACTIVESTATE}'] === 'failed';
+                  }).map(function (unit) {
+                      return unit['{#UNIT.NAME}'].replace(/\.service$/, '');
+                  }).join(', ').substring(0, 255);
+          master_item:
+            key: systemd.unit.discovery
+          tags:
+            - tag: component
+              value: services
+          triggers:
+            - uuid: c1f91cb1717b41a6881842480877229c
+              expression: 'count(/TestLab services by Zabbix agent 2 active/lab.services.failed,#2,"ne","")=2'
+              name: 'Services: failed'
+              event_name: 'Failed: {ITEM.LASTVALUE1}'
+              priority: WARNING
+              tags:
+                - tag: scope
+                  value: availability

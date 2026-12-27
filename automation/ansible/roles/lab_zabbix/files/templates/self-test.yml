@@ -1,0 +1,42 @@
+# =============================================================================
+# TestLab self-test
+# =============================================================================
+# One value that the monitoring phase sets to 1 and back to 0, to see that a
+# problem appears and clears from beginning to end.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 3d1b273455b94ddd925fe7fb98b5dea1
+      template: TestLab self-test
+      name: TestLab self-test
+      description: A problem on request, for the monitoring phase's own test.
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: cff72a7c699d4b558ff0e74554ae4675
+          name: Self-test
+          type: TRAP
+          key: lab.selftest
+          # Any address, but only with an account that may, or the server's key.
+          allowed_hosts: 0.0.0.0/0
+          description: 1 while the monitoring phase tests that problems appear, otherwise 0.
+          tags:
+            - tag: component
+              value: self-test
+          triggers:
+            - uuid: 29a354e5bfc148d2a6266ccd055b38bf
+              expression: 'last(/TestLab self-test/lab.selftest)=1'
+              name: 'Self-test: this problem is a test and goes away by itself'
+              priority: INFO
+              tags:
+                - tag: scope
+                  value: notice

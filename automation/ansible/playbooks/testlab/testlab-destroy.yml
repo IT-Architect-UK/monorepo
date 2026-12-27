@@ -8,6 +8,8 @@
 #
 #   - Ansible Automation Platform on the control node, with its account and
 #     disk. The control node itself stays.
+#   - The Zabbix agent on the control node, and the passwords and keys the
+#     monitoring phase made up.
 #   - The Red Hat registrations of the lab's Linux servers, and any left behind
 #     under their names (roles/lab_redhat_cleanup).
 #   - VMs and templates that are inside the TestLab VM folder AND carry the
@@ -60,6 +62,15 @@
 # The control node stays, but AAP on it is useless without the lab.
 - name: Take AAP off the control node
   ansible.builtin.import_playbook: testlab-remove-aap.yml
+
+- name: Take the monitoring agent off it too
+  hosts: lab_aap_host
+  gather_facts: false
+  tasks:
+    - name: Zabbix agent
+      ansible.builtin.include_role:
+        name: lab_zabbix_agent
+        tasks_from: linux_remove
 
 # The activation key allows a limited number of systems, and a rebuilt server
 # registers as a new one. Best effort: a server that is gone or half built must
@@ -236,6 +247,12 @@
     - name: Note that there is no GitLab to save any more
       ansible.builtin.file:
         path: "{{ lab_gitlab_backup_dir }}/.live"
+        state: absent
+
+    # The next Zabbix makes up new ones.
+    - name: Delete the passwords and keys of the lab's Zabbix
+      ansible.builtin.file:
+        path: "{{ lab_zabbix_secret_dir }}"
         state: absent
 
     # Rebuilt Linux servers get new SSH host keys, which ssh would refuse.

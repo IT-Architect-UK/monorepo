@@ -1,0 +1,119 @@
+---
+# =============================================================================
+# roles/lab_zabbix — test_server.yml: does monitoring work from end to end?
+# =============================================================================
+# Runs on the control node. Starts lab_zabbix_checks with:
+#   web page    answers, with a certificate the lab trusts
+#   servers     every server of the list reports
+#   checks      every one of the lab's own checks has given an answer
+#   alarms      a problem appears when a value is wrong, and clears again
+# =============================================================================
+
+- name: Open the web page
+  ansible.builtin.uri:
+    url: "{{ lab_zabbix_url }}/index.php"
+    validate_certs: true
+    return_content: true
+  register: lab_zabbix_test_page
+  failed_when: false
+
+- name: Wait until every server reports
+  ansible.builtin.uri:
+    url: "{{ lab_zabbix_url }}/api_jsonrpc.php"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ lab_zabbix_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: host.get
+      params: { output: [host, active_available] }
+      id: 1
+  register: lab_zabbix_test_hosts
+  until: >-
+    lab_zabbix_test_hosts.json.result | default([]) | length > 0
+    and lab_zabbix_test_hosts.json.result | rejectattr('active_available', 'equalto', '1') | list | length == 0
+  retries: "{{ lab_zabbix_test_retries }}"
+  delay: 20
+  failed_when: false
+
+# Those in the TestLab templates, and the certificates. A check without an
+# answer has either not run yet (lastclock 0) or cannot run (state 1). A job in
+# AAP that nobody has started yet has no result, and that is fine. An agent
+# spreads its first round over each check's own interval, so the slowest take 15
+# minutes.
+- name: Wait until every check has given an answer
+  ansible.builtin.uri:
+    url: "{{ lab_zabbix_url }}/api_jsonrpc.php"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ lab_zabbix_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: item.get
+      params:
+        output: [name, state, error, lastclock, history, key_]
+        selectHosts: [host]
+        search:
+          key_: [lab., "vfs.fs.get[full]", "vfs.file.contents[\"/", systemd.unit.discovery, web.page.get, web.certificate.get, cert.not_after]
+        searchByAny: true
+        startSearch: true
+        monitored: true
+        webitems: false
+      id: 1
+  register: lab_zabbix_test_items
+  until: lab_zabbix_test_silent | length == 0
+  retries: "{{ lab_zabbix_test_retries }}"
+  delay: 20
+  failed_when: false
+  vars: &silent
+    lab_zabbix_test_silent: >-
+      {%- set found = [] -%}
+      {%- for item in lab_zabbix_test_items.json.result | default([]) -%}
+      {%-   if item.key_ != 'lab.selftest' and not item.key_.startswith('lab.aap.job.')
+               and (item.state == '1' or (item.lastclock == '0' and item.history != '0')) -%}
+      {%-     set _ = found.append(item.hosts[0].host ~ ' ' ~ item.name ~ (': ' ~ item.error if item.error else '')) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ found }}
+
+- name: Make a problem, then take it away
+  ansible.builtin.include_tasks: test_problem.yml
+  loop:
+    - { value: 1, problems: 1 }
+    - { value: 0, problems: 0 }
+  loop_control:
+    loop_var: lab_zabbix_test_step
+    label: "{{ lab_zabbix_test_step.value }}"
+
+- name: Start the results for the summary
+  ansible.builtin.set_fact:
+    lab_zabbix_checks:
+      - check: web page
+        ok: "{{ lab_zabbix_test_page.status == 200 and 'Zabbix' in lab_zabbix_test_page.content | default('') }}"
+        detail: >-
+          {{ lab_zabbix_url ~ ', with a certificate from the lab CA' if lab_zabbix_test_page.status == 200
+             else lab_zabbix_test_page.msg | default('no answer') }}
+      - check: servers
+        ok: "{{ lab_zabbix_test_missing | length == 0 }}"
+        detail: >-
+          {{ 'all ' ~ lab_resource_servers | length ~ ' report' if lab_zabbix_test_missing | length == 0
+             else 'no report from ' ~ lab_zabbix_test_missing | join(', ') }}
+      - check: checks
+        ok: "{{ lab_zabbix_test_items.json.result | default([]) | length > 0 and lab_zabbix_test_silent | length == 0 }}"
+        detail: >-
+          {{ 'all ' ~ lab_zabbix_test_items.json.result | default([]) | length ~ ' of the lab''s own have an answer'
+             if lab_zabbix_test_silent | length == 0
+             else lab_zabbix_test_silent | length ~ ' without an answer: ' ~ lab_zabbix_test_silent[:5] | join('; ') }}
+      - check: alarms
+        ok: "{{ lab_zabbix_test_seen == [1, 0] }}"
+        detail: >-
+          {{ 'a test problem appeared and cleared' if lab_zabbix_test_seen == [1, 0]
+             else 'a test problem did not ' ~ ('appear' if lab_zabbix_test_seen[0] == 0 else 'clear') }}
+  vars:
+    <<: *silent
+    lab_zabbix_test_missing: >-
+      {{ lab_resource_servers | map(attribute='hostname')
+         | difference(lab_zabbix_test_hosts.json.result | default([]) | selectattr('active_available', 'equalto', '1')
+                      | map(attribute='host')) }}

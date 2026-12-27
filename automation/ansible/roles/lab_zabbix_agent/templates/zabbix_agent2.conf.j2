@@ -1,0 +1,22 @@
+# =============================================================================
+# zabbix_agent2.conf — the Zabbix agent on {{ inventory_hostname }}
+# =============================================================================
+# Managed by the {{ lab_name }} automation (roles/lab_zabbix_agent).
+# Every setting not listed here keeps the agent's default. Without a "Server"
+# line the agent listens to nobody: it only makes connections out.
+# =============================================================================
+
+Hostname={{ inventory_hostname }}
+ServerActive={{ lab_zabbix_fqdn }}
+
+# Both sides know this server's key, which proves who is who and encrypts.
+TLSConnect=psk
+TLSPSKIdentity=agent-{{ inventory_hostname }}
+TLSPSKFile={{ lab_zabbix_agent_windows_data }}\agent.psk
+
+LogFile={{ lab_zabbix_agent_windows_data }}\zabbix_agent2.log
+LogFileSize=10
+
+# The check script of this server's role.
+{% set check = lab_zabbix_agent_scripts[lab_zabbix_agent_role] %}
+UserParameter=lab.{{ lab_zabbix_agent_role | replace('_', '') }},powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{{ lab_zabbix_agent_windows_data }}\{{ check.script }}" {{ check.arguments }}

@@ -1,0 +1,74 @@
+---
+# =============================================================================
+# roles/lab_zabbix_agent — windows.yml: Zabbix agent 2 on a Windows server
+# =============================================================================
+# The collections' Windows role downloads the agent on the server itself, which
+# has no internet access here, so these are the lab's own steps: copy the
+# installer that windows_download.yml fetched, install it, and give the agent
+# its settings, its key and the check script of this server's role.
+#
+# Like the Linux agents it only makes connections out. It runs as the local
+# system account, the installer's default, which the check scripts need.
+# =============================================================================
+
+- name: Make the lab's folder for the agent
+  ansible.windows.win_file:
+    path: "{{ lab_zabbix_agent_windows_data }}"
+    state: directory
+
+# In this order, so that the run never locks itself out.
+- name: Let administrators and the system use it
+  ansible.windows.win_acl:
+    path: "{{ lab_zabbix_agent_windows_data }}"
+    user: "{{ item }}"
+    rights: FullControl
+    type: allow
+    state: present
+  loop: [S-1-5-18, S-1-5-32-544]  # the system, and the Administrators group
+
+- name: And nobody else
+  ansible.windows.win_acl_inheritance:
+    path: "{{ lab_zabbix_agent_windows_data }}"
+    reorganize: false
+    state: absent
+
+- name: Copy the installer
+  ansible.windows.win_copy:
+    src: "{{ hostvars['localhost'].lab_zabbix_agent_download.dest }}"
+    dest: '{{ lab_zabbix_agent_windows_data }}\{{ hostvars["localhost"].lab_zabbix_agent_download.dest | basename }}'
+
+- name: Install the agent
+  ansible.windows.win_package:
+    path: '{{ lab_zabbix_agent_windows_data }}\{{ hostvars["localhost"].lab_zabbix_agent_download.dest | basename }}'
+    # Enough for the installer; the settings below replace its own. It opens
+    # nothing in the firewall.
+    arguments: "SERVER=127.0.0.1 SERVERACTIVE={{ lab_zabbix_fqdn }} HOSTNAME={{ inventory_hostname }} SKIP=fw"
+    state: present
+  notify: Restart the Windows agent
+
+- name: Write its key
+  ansible.windows.win_copy:
+    content: "{{ lab_zabbix_agent_keys[inventory_hostname] }}"
+    dest: '{{ lab_zabbix_agent_windows_data }}\agent.psk'
+  no_log: true
+  notify: Restart the Windows agent
+
+- name: Copy the check script of this server's role
+  ansible.windows.win_copy:
+    src: "{{ lab_zabbix_agent_scripts[lab_zabbix_agent_role].script }}"
+    dest: '{{ lab_zabbix_agent_windows_data }}\{{ lab_zabbix_agent_scripts[lab_zabbix_agent_role].script }}'
+
+- name: Write its settings
+  ansible.windows.win_template:
+    src: zabbix_agent2.conf.j2
+    dest: '{{ lab_zabbix_agent_windows_dir }}\zabbix_agent2.conf'
+  notify: Restart the Windows agent
+
+- name: Use them now
+  ansible.builtin.meta: flush_handlers
+
+- name: Make sure it runs, now and after a restart
+  ansible.windows.win_service:
+    name: Zabbix Agent 2
+    state: started
+    start_mode: auto

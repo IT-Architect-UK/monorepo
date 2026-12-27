@@ -1,0 +1,18 @@
+---
+# =============================================================================
+# roles/lab_zabbix_agent — linux_remove.yml: take the agent off a RHEL server
+# =============================================================================
+# Undoes linux.yml: the package, its settings, key and log, and the package
+# repository. Does nothing on a server without them.
+# =============================================================================
+
+- name: Remove the agent and the tools that came with it
+  ansible.builtin.dnf:
+    name: [zabbix-agent2, zabbix-get, zabbix-sender]
+    state: absent
+
+- name: Remove its files and the package repository
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/etc/zabbix, /var/log/zabbix, /etc/yum.repos.d/zabbix-managed.repo]

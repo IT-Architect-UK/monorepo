@@ -1,0 +1,43 @@
+---
+# =============================================================================
+# roles/lab_zabbix_agent — linux.yml: Zabbix agent 2 on a RHEL server
+# =============================================================================
+# Uses the Zabbix company's own collection. The agent only makes connections
+# out to the monitoring server, encrypted with this server's own key: nothing
+# listens, and it runs no commands for anyone. It works as its own user, which
+# has no rights on the server.
+# =============================================================================
+
+- name: Read the facts the collection needs
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+- name: Wait for Zabbix's package server
+  ansible.builtin.uri:
+    url: https://repo.zabbix.com/zabbix/{{ lab_zabbix_version }}/
+  register: lab_zabbix_agent_repository
+  until: lab_zabbix_agent_repository is succeeded
+  retries: "{{ lab_download_retries }}"
+  delay: "{{ lab_download_retry_seconds }}"
+
+- name: Install and set up the agent
+  ansible.builtin.include_role:
+    name: zabbix.zabbix.agent
+  vars:
+    agent_major_version: "{{ lab_zabbix_version }}"
+    agent_variant: "2"
+    agent_2_plugin_list: []
+    # Empty: the agent answers nobody.
+    agent_param_server: ""
+    agent_param_serveractive: "{{ lab_zabbix_fqdn }}"
+    agent_param_hostname: "{{ inventory_hostname }}"
+    agent_param_tlsconnect: psk
+    agent_param_tlsaccept: [psk]
+    agent_param_tlspskidentity: "agent-{{ inventory_hostname }}"
+    agent_tls_psk_value: "{{ lab_zabbix_agent_keys[inventory_hostname] }}"
+
+- name: Make sure it runs, now and after a restart
+  ansible.builtin.systemd_service:
+    name: zabbix-agent2
+    state: started
+    enabled: true

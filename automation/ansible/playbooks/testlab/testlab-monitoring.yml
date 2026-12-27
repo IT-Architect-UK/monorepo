@@ -1,0 +1,519 @@
+---
+# =============================================================================
+# testlab-monitoring.yml — Zabbix, watching every server of the lab
+# =============================================================================
+# Builds the server listed in resource-servers.csv with role monitoring
+# (ZABBIX01) and lets it watch every server in that list, itself included:
+#
+#   1. checks everything it depends on, before changing anything
+#   2. updates the network firewall and the directory (groups, accounts, DNS)
+#   3. builds the VM from the RHEL DVD
+#   4. ZABBIX01: data disk, certificate from the lab CA, PostgreSQL, Zabbix
+#   5. an agent on every server, with a key of its own
+#   6. inside Zabbix: servers, checks, sign-in with lab accounts, dashboard
+#   7. tests all of it end to end and writes a short summary
+#
+# Every stage is idempotent: after a failure, fix the cause and run it again.
+# Usually run through infrastructure/testlab/lab.sh monitoring, or:
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-monitoring.yml
+#
+# Needs every phase before it. See infrastructure/testlab/docs/monitoring.md.
+# =============================================================================
+
+- name: Check what this phase depends on
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+
+  tasks:
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
+    # ── Who is who ────────────────────────────────────────────────────────────
+    - name: Pick out the servers this phase needs
+      ansible.builtin.set_fact:
+        lab_zabbix_server: "{{ lab_resource_servers | selectattr('role', 'equalto', 'monitoring') | first | default({}) }}"
+        lab_zabbix_watched: "{{ lab_resource_servers | rejectattr('role', 'equalto', 'monitoring') | list }}"
+        lab_zabbix_dcs: "{{ lab_resource_servers | selectattr('role', 'equalto', lab_ad_dc_role) | list }}"
+        lab_zabbix_ca: "{{ lab_resource_servers | selectattr('role', 'equalto', 'certificate_authority') | first }}"
+        lab_zabbix_control_node_ip: "{{ lab_resource_servers | selectattr('role', 'equalto', 'aap') | map(attribute='ip_address') | first }}"
+
+    # ── Pre-checks: nothing is changed until all of these pass ────────────────
+    - name: Check there is exactly one monitoring server
+      ansible.builtin.assert:
+        that: lab_resource_servers | selectattr('role', 'equalto', 'monitoring') | list | length == 1
+        fail_msg: resource-servers.csv needs exactly one row with role monitoring. Nothing has been changed.
+        quiet: true
+
+    - name: Check the settings only you can give are set
+      ansible.builtin.assert:
+        that:
+          - lab_rhsm_org_id | length > 0
+          - lab_rhsm_activation_key | length > 0
+          - lab_zabbix_mail_server | length == 0 or lab_zabbix_mail_to | length > 0
+        fail_msg: >-
+          Set lab_rhsm_org_id and lab_rhsm_activation_key in local.yml, and lab_zabbix_mail_to
+          if you set lab_zabbix_mail_server. Nothing has been changed.
+        quiet: true
+
+    - name: Check the build password can be read from Bitwarden
+      ansible.builtin.assert:
+        that: lab_template_admin_password | length > 0
+        fail_msg: The build Administrator password is empty in Bitwarden. Nothing has been changed.
+        quiet: true
+      no_log: true
+
+    - name: Check everyone who may sign in has an AD group
+      ansible.builtin.assert:
+        that: lab_zabbix_missing_groups | length == 0
+        fail_msg: >-
+          lab.yml names AD groups for Zabbix that are not in {{ lab_ad_groups_csv | basename }}:
+          {{ lab_zabbix_missing_groups | join(', ') }}. Nothing has been changed.
+        quiet: true
+      vars:
+        lab_zabbix_missing_groups: >-
+          {{ ([lab_zabbix_admins_group, lab_zabbix_aap_group] + lab_zabbix_viewer_groups)
+             | difference(lookup('ansible.builtin.file', lab_ad_groups_csv) | community.general.from_csv | map(attribute='name') | list) }}
+
+    # All of them get an agent. The ones with a web page show that it is there.
+    - name: Check every other server answers
+      ansible.builtin.wait_for:
+        host: "{{ item.ip_address }}"
+        port: >-
+          {{ lab_windows_winrm_port if 'Windows' in item.os
+             else 443 if item.role in ['aap', 'gitlab', 'binary_repository'] else 22 }}
+        timeout: 10
+      loop: "{{ lab_zabbix_watched }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      register: lab_zabbix_server_check
+      failed_when: false
+
+    - name: Stop if one of them is down
+      ansible.builtin.assert:
+        that: lab_zabbix_down | length == 0
+        fail_msg: >-
+          {{ lab_zabbix_down | join(', ') }} did not answer. Run the identity, repositories, gitlab
+          and aap phases first, or start the server. Nothing has been changed.
+        quiet: true
+      vars:
+        lab_zabbix_down: >-
+          {{ lab_zabbix_server_check.results | rejectattr('state', 'defined') | map(attribute='item.hostname') | list }}
+
+    - name: Read the lab CA certificate this server trusts
+      ansible.builtin.slurp:
+        src: "{{ lab_pki_root_anchor }}"
+      register: lab_zabbix_root_ca
+      failed_when: false
+
+    - name: Stop if there is none
+      ansible.builtin.assert:
+        that: lab_zabbix_root_ca.content is defined
+        fail_msg: >-
+          There is no lab CA certificate at {{ lab_pki_root_anchor }}. Run the
+          repositories phase first. Nothing has been changed.
+        quiet: true
+
+    - name: Check the RHEL ISO is in the ISO library
+      ansible.builtin.include_role:
+        name: lab_check_sources
+      vars:
+        lab_check_sources_isos: ["{{ lab_iso_rhel_9 }}"]
+
+    # ── Passwords and keys ────────────────────────────────────────────────────
+    - name: Make the folder for the passwords and keys the lab makes up
+      ansible.builtin.file:
+        path: "{{ lab_zabbix_secret_dir }}"
+        state: directory
+        mode: "0700"
+
+    # Here, before many servers need them at the same moment.
+    - name: Make up a key for each server
+      ansible.builtin.assert:
+        that: lab_zabbix_agent_keys | length == lab_resource_servers | length
+        quiet: true
+      no_log: true
+
+    # ── This run's inventory ──────────────────────────────────────────────────
+    - name: Read the Administrator password once for the WinRM connections
+      ansible.builtin.set_fact:
+        lab_zabbix_windows_password: "{{ lab_template_admin_password }}"
+      no_log: true
+
+    - name: Add the Windows servers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: >-
+          {{ ['lab_zabbix_windows'] + (['lab_dc_first'] if item == lab_zabbix_dcs[0] else [])
+             + (['lab_certificate_authority'] if item == lab_zabbix_ca else []) }}
+        ansible_host: "{{ item.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_zabbix_windows_password }}"
+        # Hosts added at run time have no inventory_dir, so pass the data folder on.
+        lab_data_dir: "{{ lab_data_dir }}"
+        lab_zabbix_agent_role: "{{ item.role }}"
+        # What the repositories phase learned when it made the CA.
+        lab_pki_root_pem: "{{ lab_zabbix_root_ca.content | b64decode }}"
+        lab_pki_ca_config: "{{ lab_zabbix_ca.hostname }}.{{ lab_domain }}\\{{ lab_pki_ca_common_name }}"
+      loop: "{{ lab_resource_servers | selectattr('os', 'search', 'Windows') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      no_log: true
+
+    - name: Add the Linux servers
+      ansible.builtin.add_host:
+        name: "{{ item.hostname }}"
+        groups: "{{ ['lab_zabbix_linux', lab_zabbix_groups[item.role] | default('lab_zabbix_other')] }}"
+        ansible_host: "{{ item.ip_address }}"
+        # The control node is this machine, as root and with the system's own Python.
+        ansible_connection: "{{ 'local' if item.role == 'aap' else 'ssh' }}"
+        ansible_user: "{{ lab_rhel_admin_user }}"
+        ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+        ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new
+        ansible_become: true
+        ansible_python_interpreter: /usr/bin/python3
+        lab_data_dir: "{{ lab_data_dir }}"
+      loop: "{{ lab_resource_servers | rejectattr('os', 'search', 'Windows') | list }}"
+      loop_control:
+        label: "{{ item.hostname }}"
+      vars:
+        lab_zabbix_groups: { monitoring: lab_zabbix_host, gitlab: lab_gitlab_host }
+
+    # Once only in lab.sh all, where the network phase has just done this.
+    - name: Let agents reach the monitoring server, and admin networks its web page
+      ansible.builtin.include_role:
+        name: lab_firewall
+      when: not lab_directory_up_to_date | bool
+
+- name: Update the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  # In lab.sh all, the identity phase has just done the first two.
+  tasks:
+    - name: Groups and accounts from the CSV files
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: objects
+      when: not lab_directory_up_to_date | bool
+
+    - name: DNS records for every shared server, and Zabbix's address
+      ansible.builtin.include_role:
+        name: lab_ad
+        tasks_from: site
+      when: not lab_directory_up_to_date | bool
+
+    - name: Account Zabbix looks people up with
+      ansible.builtin.include_role:
+        name: lab_zabbix
+        tasks_from: service_account
+
+- name: Build the VM
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: *vcenter
+    group/community.vmware.vmware: *vcenter
+
+  tasks:
+    - name: Look for the server's VM in the lab folder
+      community.vmware.vmware_guest_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_zabbix_vcenter_folder }}"
+        name: "{{ lab_zabbix_server.hostname }}"
+      register: lab_zabbix_existing
+      failed_when: >-
+        lab_zabbix_existing.failed | default(false)
+        and 'non-existing VM' not in (lab_zabbix_existing.msg | default(''))
+
+    - name: Check there is room for a new one
+      when: lab_zabbix_existing.instance is not defined
+      block:
+        # Its address must not have been taken by something else.
+        - name: Check the address is free
+          ansible.builtin.command:
+            cmd: ping -c 2 -W 1 {{ lab_zabbix_server.ip_address }}
+          register: lab_zabbix_ping
+          changed_when: false
+          failed_when: lab_zabbix_ping.rc == 0
+
+        - name: Read the datastore's free space
+          community.vmware.vmware_datastore_info:
+            datacenter: "{{ lab_vcenter_datacenter }}"
+            name: "{{ lab_vcenter_datastore }}"
+          register: lab_zabbix_datastore
+
+        - name: Check it is enough
+          ansible.builtin.assert:
+            that: lab_zabbix_free_gb | int >= lab_zabbix_min_free_gb | int
+            fail_msg: >-
+              {{ lab_vcenter_datastore }} has {{ lab_zabbix_free_gb }} GB free; this phase
+              wants {{ lab_zabbix_min_free_gb }} GB (lab_zabbix_min_free_gb). No VM has been created.
+            quiet: true
+          vars:
+            lab_zabbix_free_gb: "{{ ((lab_zabbix_datastore.datastores | first).freeSpace / 1024**3) | int }}"
+
+    - name: Create the VM and start the install
+      ansible.builtin.include_role:
+        name: lab_rhel_iso_install
+        tasks_from: create
+      vars: &build
+        lab_rhel_iso_install_server: >-
+          {{ {'hostname': lab_zabbix_server.hostname,
+              'ip_address': lab_zabbix_server.ip_address,
+              'prefix': lab_resource_prefix,
+              'gateway': lab_resource_gateway,
+              'dns_servers': lab_zabbix_dcs | map(attribute='ip_address') | list,
+              'vcenter_folder': lab_zabbix_vcenter_folder,
+              'portgroup': lab_resource_portgroup,
+              'description': lab_zabbix_server.description}
+             | combine({'cpu': lab_zabbix_server.cpu} if lab_zabbix_server.cpu | default('') | length > 0 else {})
+             | combine({'memory_mb': lab_zabbix_server.memory_mb} if lab_zabbix_server.memory_mb | default('') | length > 0 else {})
+             | combine({'data_disk_gb': lab_zabbix_server.data_disk_gb} if lab_zabbix_server.data_disk_gb | default('') | length > 0 else {}) }}
+
+    - name: Wait for the install (about 10 to 20 minutes)
+      ansible.builtin.include_role:
+        name: lab_rhel_iso_install
+        tasks_from: finish
+      vars: *build
+
+- name: Prepare the server
+  hosts: lab_zabbix_host
+  gather_facts: false
+  vars: &zabbix_server
+    lab_rhel_server_tls_names: ["{{ lab_zabbix_address }}", "{{ lab_zabbix_fqdn }}"]
+    lab_rhel_server_tls_dir: /etc/testlab/zabbix-tls
+    lab_zabbix_dc_names: >-
+      {{ hostvars['localhost'].lab_zabbix_dcs | map(attribute='hostname') | map('lower')
+         | map('regex_replace', '$', '.' ~ lab_domain) | list }}
+    lab_zabbix_admin_sources: "{{ [hostvars['localhost'].lab_zabbix_control_node_ip ~ '/32'] + lab_admin_cidrs }}"
+  tasks:
+    - name: Updates, packages and time
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+      vars:
+        lab_rhel_server_ntp_servers: "{{ lab_zabbix_dc_names }}"
+
+    - name: Trust the lab CA
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: trust_linux
+
+    - name: Firewall
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: firewall
+      vars:
+        lab_rhel_server_firewall:
+          - { port: 22, sources: "{{ lab_zabbix_admin_sources }}" }
+          - { port: 443, sources: "{{ lab_zabbix_admin_sources }}" }
+          # Agents, also on servers that later phases build.
+          - { port: 10051, sources: ["{{ lab_resource_network }}", "{{ lab_servers_network }}"] }
+
+    # The database is all of it that grows.
+    - name: Data disk
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: data_disk
+      vars:
+        lab_rhel_server_data_vg: vg_zabbix
+        lab_rhel_server_data_lv: lv_zabbix
+        lab_rhel_server_data_mount: /var/lib/pgsql
+
+    - name: Certificate request, if a new one is needed
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: tls_request
+
+- name: Sign Zabbix's certificate
+  hosts: lab_certificate_authority
+  gather_facts: false
+  tasks:
+    - name: Sign the request
+      ansible.builtin.include_role:
+        name: lab_pki
+        tasks_from: sign_csr
+      vars:
+        lab_pki_csr_pem: "{{ hostvars[groups['lab_zabbix_host'][0]].lab_rhel_server_csr_pem }}"
+      when: lab_pki_csr_pem | length > 0
+
+- name: Install Zabbix
+  hosts: lab_zabbix_host
+  gather_facts: false
+  vars: *zabbix_server
+  tasks:
+    - name: Put the certificate in place
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: tls_install
+
+    - name: Database, Zabbix server and web pages
+      ansible.builtin.include_role:
+        name: lab_zabbix
+        tasks_from: install
+
+# ── Agents ────────────────────────────────────────────────────────────────────
+- name: Get the Windows agent
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Download its installer, if it is not here yet
+      ansible.builtin.include_role:
+        name: lab_zabbix_agent
+        tasks_from: windows_download
+
+- name: Install the agents
+  hosts: lab_zabbix_windows:lab_zabbix_linux
+  gather_facts: false
+  tasks:
+    - name: Windows agent
+      ansible.builtin.include_role:
+        name: lab_zabbix_agent
+        tasks_from: windows
+      when: "'lab_zabbix_windows' in group_names"
+
+    - name: Linux agent
+      ansible.builtin.include_role:
+        name: lab_zabbix_agent
+        tasks_from: linux
+      when: "'lab_zabbix_linux' in group_names"
+
+- name: Let monitoring see GitLab
+  hosts: lab_gitlab_host
+  gather_facts: false
+  tasks:
+    - name: Its web page
+      ansible.builtin.include_role:
+        name: lab_rhel_server
+        tasks_from: firewall
+      vars:
+        lab_rhel_server_firewall:
+          - { port: 443, sources: ["{{ hostvars['localhost'].lab_zabbix_server.ip_address }}/32"] }
+
+    - name: And when the lab code was last copied from GitHub
+      ansible.builtin.include_role:
+        name: lab_gitlab
+        tasks_from: members
+
+# ── Inside Zabbix ─────────────────────────────────────────────────────────────
+- name: Set up Zabbix
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Wait until this server finds Zabbix's address
+      ansible.builtin.command:
+        argv: [getent, ahostsv4, "{{ item }}"]
+      loop: ["{{ lab_zabbix_fqdn }}", "{{ lab_zabbix_address }}"]
+      register: lab_zabbix_lookup
+      until: lab_zabbix_lookup.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Servers, checks, sign-in and dashboard
+      ansible.builtin.include_role:
+        name: lab_zabbix
+        tasks_from: configure
+      vars:
+        lab_zabbix_ldap_servers: >-
+          {{ lab_zabbix_dcs | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}
+
+# ── Tests ─────────────────────────────────────────────────────────────────────
+# From here on a failed test is noted, not fatal, so that every test runs and
+# what the tests made is always removed again. The last play decides.
+
+- name: Test the servers, the checks and the alarms
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Make a password for the temporary test accounts
+      ansible.builtin.set_fact:
+        lab_zabbix_test_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=30, chars=['ascii_letters', 'digits']) }}Aa1"
+      no_log: true
+
+    - name: Wait for every server and check (up to half an hour the first time)
+      ansible.builtin.include_role:
+        name: lab_zabbix
+        tasks_from: test_server
+
+- name: Make the temporary accounts
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: One for each kind of access
+      ansible.builtin.include_role:
+        name: lab_zabbix
+        tasks_from: test_accounts
+      vars:
+        lab_zabbix_test_step: create
+
+- name: Test sign-in
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Sign in with them
+      ansible.builtin.include_role:
+        name: lab_zabbix
+        tasks_from: test_people
+
+- name: Delete the temporary accounts
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Remove them from the directory
+      ansible.builtin.include_role:
+        name: lab_zabbix
+        tasks_from: test_accounts
+      vars:
+        lab_zabbix_test_step: delete
+
+- name: Write the summary
+  hosts: localhost
+  gather_facts: false
+  vars:
+    lab_zabbix_summary_file: "{{ lab_log_dir }}/monitoring-summary.txt"
+  tasks:
+    - name: Write {{ lab_zabbix_summary_file }}
+      ansible.builtin.template:
+        src: monitoring-summary.txt.j2
+        dest: "{{ lab_zabbix_summary_file }}"
+        mode: "0600"
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_zabbix_summary_file).splitlines() }}"
+
+    - name: Fail the run if any test failed
+      ansible.builtin.assert:
+        that: lab_zabbix_failures | int == 0
+        fail_msg: "{{ lab_zabbix_failures }} test(s) failed. See the summary above."
+        success_msg: Monitoring passed every test.
+      vars:
+        lab_zabbix_failures: "{{ lab_zabbix_checks | map(attribute='ok') | map('bool') | reject | list | length }}"

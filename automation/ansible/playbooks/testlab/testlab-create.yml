@@ -20,6 +20,7 @@
 #   repositories CA01, WSUS01 and FILE01 (the binary repository)   (available)
 #   gitlab       GITLAB01, RUNNER01 and the team script sync       (available)
 #   aap          Ansible Automation Platform on AAP01              (available)
+#   monitoring   ZABBIX01, and an agent on every server            (available)
 #   templates    Windows Server 2025 golden templates              (planned)
 #   ...
 #
@@ -54,6 +55,10 @@
 - name: Ansible Automation Platform
   ansible.builtin.import_playbook: testlab-aap.yml
   tags: [aap]
+
+- name: Monitoring
+  ansible.builtin.import_playbook: testlab-monitoring.yml
+  tags: [monitoring]
 
 - name: IPv6 on the servers that exist
   ansible.builtin.import_playbook: testlab-ipv6.yml

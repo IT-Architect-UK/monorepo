@@ -19,7 +19,7 @@ the defaults; the launcher asks for your own:
 
 | Purpose | VLAN | Subnet | Lab range |
 |---------|------|--------|-----------|
-| Shared resources (DCs, AAP, GitLab, runner, WSUS, binary repository) | 8 | 192.168.8.0/24 | .190 to .199 |
+| Shared resources (DCs, AAP, GitLab, runner, WSUS, binary repository, monitoring) | 8 | 192.168.8.0/24 | .190 to .199 |
 | Deployed servers | 9 | 192.168.9.0/24 | .190 to .199 |
 
 - [ ] A port group exists for each VLAN on the host's virtual switch, and the

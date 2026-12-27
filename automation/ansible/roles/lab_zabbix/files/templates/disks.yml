@@ -1,0 +1,46 @@
+# =============================================================================
+# TestLab disks
+# =============================================================================
+# One number for the dashboard: how full the fullest disk of a server is. It asks
+# for itself, because Zabbix's own Windows and Linux templates can take an hour
+# to find the disks of a new server.
+#
+# In Zabbix's own export format. The uuids tell Zabbix which template, item or
+# trigger is which when it is imported again: keep them, and give a new one a
+# uuid of its own (python3 -c 'import uuid; print(uuid.uuid4().hex)').
+# =============================================================================
+
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: 846977d1dfed4968bc5f8bdb363285bc
+      name: Templates/Operating systems
+  templates:
+    - uuid: c63711b249c34493a56556d73bde5b77
+      template: TestLab disks
+      name: TestLab disks
+      description: How full the fullest disk is, for the dashboard.
+      groups:
+        - name: Templates/Operating systems
+      items:
+        - uuid: 7f2d7da6d8374ce29d0f6d02de220005
+          name: Fullest disk
+          type: ZABBIX_ACTIVE
+          key: 'vfs.fs.get[full]'
+          delay: 2m
+          value_type: FLOAT
+          units: '%'
+          description: The template of the operating system has every disk on its own, and its alarms.
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  // Real disks only: no network folders, DVDs or memory.
+                  var disks = JSON.parse(value).filter(function (disk) {
+                      return /^(xfs|ext[234]|btrfs|ntfs|refs)$/i.test(disk.fstype);
+                  });
+                  if (!disks.length) { throw 'no disk found'; }
+                  return Math.max.apply(null, disks.map(function (disk) { return disk.bytes.pused; }));
+          tags:
+            - tag: component
+              value: storage

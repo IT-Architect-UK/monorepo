@@ -45,7 +45,8 @@ lab_netbios: "{{ lab_domain.split('.')[0] | upper }}"
 lab_disable_ipv6: true
 
 # ── Resource VLAN: shared services ────────────────────────────────────────────
-# Domain controllers, AAP, GitLab, the runner, WSUS and the binary repository.
+# Domain controllers, AAP, GitLab, the runner, WSUS, the binary repository and
+# monitoring.
 # Their roles, and their places in the address range below, are in
 # infrastructure/testlab/data/resource-servers.csv.
 
@@ -164,6 +165,9 @@ lab_naming_role_certificate_authority: CA
 # vCenter (the lab does not build one yet).
 lab_naming_role_vcenter: VC
 
+# Zabbix monitoring.
+lab_naming_role_monitoring: ZABBIX
+
 # Every setting above in one dictionary, for the lab_server_names filter.
 lab_naming: "{{ dict(lab_naming_keys | zip(query('ansible.builtin.vars', *lab_naming_keys))) }}"
 
@@ -236,7 +240,7 @@ lab_progress_stall_minutes: 20
 # ── Red Hat subscription ──────────────────────────────────────────────────────
 
 # Organisation ID and activation key that register every RHEL VM in the lab
-# (AAP01, FILE01, GITLAB01, RUNNER01). Both are on console.redhat.com >
+# (AAP01, FILE01, GITLAB01, RUNNER01, ZABBIX01). Both are on console.redhat.com >
 # Inventory > Activation keys. Set them in local.yml; empty here means "not
 # configured".
 lab_rhsm_org_id: ""
@@ -417,8 +421,12 @@ lab_binary_repo_sync_minutes: 60
 # Minutes between pulls of the team scripts from GitLab.
 lab_binary_repo_script_sync_minutes: 15
 
-# Result of the last script sync, as JSON. The run summary reads it, and so
-# does the AAP job that starts the sync.
+# Result of the last pull from the seed store, as JSON. The run summary and
+# monitoring read it.
+lab_binary_repo_seed_status: "{{ lab_binary_repo_root }}/seed-sync-status.json"
+
+# Result of the last script sync, as JSON. The run summary and monitoring read
+# it, and so does the AAP job that starts the sync.
 lab_binary_repo_script_status: "{{ lab_binary_repo_root }}/script-sync-status.json"
 
 # Installers for the package catalogue.
@@ -579,7 +587,7 @@ lab_ad_named_admin_username: ""
 lab_ad_named_admin_password: "{{ vault_lab_named_admin_password }}"
 
 # Groups the personal admin account joins.
-lab_ad_named_admin_groups: [Domain Admins, RBAG-AD-Admins, RBAG-SVR-Admin, GG-Repo-Admins, GG-AAP-Admins]
+lab_ad_named_admin_groups: [Domain Admins, RBAG-AD-Admins, RBAG-SVR-Admin, GG-Repo-Admins, GG-AAP-Admins, GG-Zabbix-Admins]
 
 # OU for the personal admin account, relative to the domain.
 lab_ad_named_admin_ou: OU=Privileged Users,OU=Domain Users
@@ -617,7 +625,7 @@ lab_template_build_boot_wait_seconds: 3600
 lab_template_admin_password: "{{ vault_lab_template_admin_password }}"
 
 # ── RHEL servers installed straight from the ISO ──────────────────────────────
-# FILE01, GITLAB01 and RUNNER01 are installed from the RHEL DVD with a
+# FILE01, GITLAB01, RUNNER01 and ZABBIX01 are installed from the RHEL DVD with a
 # generated kickstart disc (role lab_rhel_iso_install). Sign-in is by SSH key only.
 
 # vCPUs, unless the CSV row says otherwise.
@@ -688,6 +696,12 @@ lab_pki_ca_key_length: 4096
 
 # Years the CA certificate is valid for.
 lab_pki_ca_validity_years: 10
+
+# Web address of the list of certificates the CA has withdrawn, as its server
+# publishes it. Monitoring watches when it lapses.
+lab_pki_crl_url: >-
+  http://{{ lab_resource_servers | selectattr('role', 'equalto', 'certificate_authority') | map(attribute='hostname')
+            | first | lower }}.{{ lab_domain }}/CertEnroll/{{ lab_pki_ca_common_name }}.crl
 
 # Certificate templates. Each is the lab's own version 2 copy of a built-in
 # template (the built-in ones stay as Windows made them), created by the CA
@@ -900,6 +914,9 @@ lab_gitlab_sync_schedule: Copy from GitHub
 # (5 to 30, dividing the hour evenly).
 lab_gitlab_sync_minutes: 15
 
+# Time of the last copy from GitHub, as JSON on GITLAB01, for monitoring.
+lab_gitlab_copy_status: /var/lib/testlab-gitlab/copy-status.json
+
 # Local GitLab administrator: the break-glass account.
 lab_gitlab_admin_username: gitlab-admin
 
@@ -1040,3 +1057,88 @@ lab_aap_job_templates:
 # Account on the binary repository server that the second job signs in with. It
 # can start the script sync and nothing else.
 lab_aap_sync_user: aap-sync
+
+# ── Monitoring (monitoring phase) ─────────────────────────────────────────────
+# ZABBIX01 (role monitoring) runs Zabbix, which watches every server in
+# resource-servers.csv. People sign in with their lab account, and what they
+# may do follows from their AD groups. See infrastructure/testlab/docs/monitoring.md.
+
+# Host name of its server.
+lab_zabbix_hostname: >-
+  {{ lab_resource_servers | selectattr('role', 'equalto', 'monitoring') | map(attribute='hostname') | first }}
+
+# Its DNS name inside the lab.
+lab_zabbix_fqdn: "{{ lab_zabbix_hostname | lower }}.{{ lab_domain }}"
+
+# Its friendly name in the lab's DNS, for the same reason as GitLab's.
+lab_zabbix_alias: zabbix
+
+# The address people use.
+lab_zabbix_address: "{{ lab_zabbix_alias }}.{{ lab_domain }}"
+
+# Its web address.
+lab_zabbix_url: "https://{{ lab_zabbix_address }}"
+
+# Zabbix release, as major.minor: 8.0 has long-term support. Every run installs
+# the newest patch of it on the server; nothing else ever moves it.
+lab_zabbix_version: "8.0"
+
+# Release of the Windows agent, in full: Zabbix has no address for "the newest".
+# It works with every server of the same major.minor.
+lab_zabbix_agent_version: "8.0.1"
+
+# AD group whose members manage Zabbix.
+lab_zabbix_admins_group: GG-Zabbix-Admins
+
+# AD groups whose members see everything and change nothing. Nobody outside
+# these and the one above can sign in.
+lab_zabbix_viewer_groups: [GG-AAP-Developers, GG-AAP-Viewers, GG-SME-Wintel, GG-SME-Linux, GG-SME-Apps]
+
+# Days before its end that a certificate becomes a problem on the dashboard.
+lab_zabbix_certificate_days: 21
+
+# Days that measurements are kept, and the hourly averages made from them.
+lab_zabbix_history_days: 31
+lab_zabbix_trends_days: 365
+
+# Mail server for problem messages. Empty, as here, sends none: problems show
+# on the dashboard only.
+lab_zabbix_mail_server: ""
+
+# Its port. The connection is not encrypted and does not sign in.
+lab_zabbix_mail_port: 25
+
+# Who the messages are from, and who gets them.
+lab_zabbix_mail_from: "zabbix@{{ lab_domain }}"
+lab_zabbix_mail_to: ""
+
+# Local administrator: the break-glass account. The lab makes up its password
+# and keeps it in lab_zabbix_secret_dir.
+lab_zabbix_admin_username: zabbix-admin
+
+# Lab account Zabbix looks people up in the directory with, and reads job
+# results in AAP with (read only). The lab makes it, with a password nobody has
+# to know.
+lab_zabbix_service_username: svc-zabbix
+
+# AD group that lets that account look at AAP.
+lab_zabbix_aap_group: GG-AAP-Viewers
+
+# Where the control node keeps the passwords and keys it made up: yours only.
+lab_zabbix_secret_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.config/testlab/zabbix"
+
+# The key each server's agent and Zabbix encrypt their connection with, by host
+# name. Made up on the first run, one for each server.
+lab_zabbix_agent_keys: >-
+  {%- set found = {} -%}
+  {%- for server in lab_resource_servers -%}
+  {%-   set _ = found.update({server.hostname: lookup('ansible.builtin.password',
+                                lab_zabbix_secret_dir ~ '/agent-' ~ server.hostname, length=64, chars=['0123456789abcdef'])}) -%}
+  {%- endfor -%}
+  {{ found }}
+
+# Free space the datastore must have before the phase builds the server, in GB.
+lab_zabbix_min_free_gb: 90
+
+# vCenter folder for the server (the same as the DCs).
+lab_zabbix_vcenter_folder: "{{ lab_vcenter_folder }}/Resources"

@@ -64,7 +64,7 @@ never deleted, except the accounts listed in `lab_ad_retired_accounts`.
 | File | One row per | Notes |
 |------|-------------|-------|
 | `ad-ous.csv` | OU | `path` is the parent, relative to the domain; parents come first. `block_inheritance: yes` blocks GPO inheritance |
-| `ad-groups.csv` | Security group | Server and AD rights groups (`SVR-*`, `RBAG-*`), AAP roles (`GG-AAP-*`) and build expert teams (`GG-SME-*`) |
+| `ad-groups.csv` | Security group | Server and AD rights groups (`SVR-*`, `RBAG-*`), AAP and Zabbix roles (`GG-AAP-*`, `GG-Zabbix-Admins`) and build expert teams (`GG-SME-*`) |
 | `ad-users.csv` | Service account | `password_var` names the lab password variable that holds its password |
 
 An account whose password is not in Bitwarden yet is created **disabled**

@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# roles/lab_zabbix — test_problem.yml: one half of the test problem
+# =============================================================================
+# Sends lab_zabbix_test_step.value to the self-test of the monitoring server,
+# waits for the number of problems that should cause, and adds the number there
+# is to lab_zabbix_test_seen.
+# =============================================================================
+
+- name: Send the value
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: history.push
+    lab_zabbix_params: [{ host: "{{ lab_zabbix_hostname }}", key: lab.selftest, value: "{{ lab_zabbix_test_step.value }}" }]
+
+- name: Wait for {{ 'the problem' if lab_zabbix_test_step.problems else 'it to clear' }}
+  ansible.builtin.uri:
+    url: "{{ lab_zabbix_url }}/api_jsonrpc.php"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ lab_zabbix_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: problem.get
+      params: { output: [name], search: { name: "Self-test:" }, startSearch: true }
+      id: 1
+  register: lab_zabbix_test_problems
+  until: lab_zabbix_test_problems.json.result | default([]) | length == lab_zabbix_test_step.problems
+  retries: 12
+  delay: 5
+  failed_when: false
+
+- name: Remember what there was
+  ansible.builtin.set_fact:
+    lab_zabbix_test_seen: >-
+      {{ (lab_zabbix_test_seen | default([]) if lab_zabbix_test_step.problems == 0 else [])
+         + [lab_zabbix_test_problems.json.result | default([]) | length] }}

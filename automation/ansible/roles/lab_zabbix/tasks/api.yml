@@ -1,0 +1,27 @@
+---
+# =============================================================================
+# roles/lab_zabbix — api.yml: one call to Zabbix's API
+# =============================================================================
+# For what the collections have no module for. Uses the token from sign_in.yml.
+#   lab_zabbix_call    the method, such as dashboard.get
+#   lab_zabbix_params  what to send
+#   lab_zabbix_change  true if the call changes something
+# The answer is in lab_zabbix_answer.json.result.
+# =============================================================================
+
+- name: "Call {{ lab_zabbix_call }}"
+  ansible.builtin.uri:
+    url: "{{ lab_zabbix_url }}/api_jsonrpc.php"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ lab_zabbix_token }}"
+    body_format: json
+    body:
+      jsonrpc: "2.0"
+      method: "{{ lab_zabbix_call }}"
+      params: "{{ lab_zabbix_params }}"
+      id: 1
+  register: lab_zabbix_answer
+  # Zabbix answers 200 to a call that failed, too.
+  failed_when: lab_zabbix_answer is failed or lab_zabbix_answer.json.result is not defined
+  changed_when: lab_zabbix_change | default(false)

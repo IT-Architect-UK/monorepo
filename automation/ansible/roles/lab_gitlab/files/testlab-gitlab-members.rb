@@ -14,12 +14,16 @@
 # Only accounts that come from AD are touched, so local administrators stay.
 # If AD cannot be read, or a listed AD group is missing, nothing is changed.
 #
+# It also notes when the lab code was last copied from GitHub, in a file for
+# monitoring: only GitLab itself knows, without a token that can look.
+#
 # Uses GitLab's own AD connection (gitlab.rb), so no password is needed here.
 # Run by testlab-gitlab-members.timer with:  gitlab-rails runner <file>
 # Prints one line of JSON: { "members": n, "changes": [...] }.
 # =============================================================================
 
 require 'json'
+require 'tempfile'
 
 PROVIDER = 'ldapmain'
 ACCOUNT_DISABLED = 2 # bit in userAccountControl
@@ -27,6 +31,17 @@ ACCOUNT_DISABLED = 2 # bit in userAccountControl
 config = JSON.parse(File.read('/etc/testlab/gitlab-members.json'))
 admin = User.admins.order(:id).first
 changes = []
+
+# ── Last copy from GitHub ────────────────────────────────────────────────────
+# Written beside the old one and moved over it, so it is never half there.
+copied_at = Project.find_by_full_path(config['copy_project'])&.ci_pipelines&.success&.maximum(:finished_at)
+if copied_at
+  status = Tempfile.create('copy-status', File.dirname(config['copy_status']))
+  status.write(JSON.generate(copied_at: copied_at.to_i))
+  status.chmod(0o644)
+  status.close
+  File.rename(status.path, config['copy_status'])
+end
 
 # ── Read AD first, all of it ─────────────────────────────────────────────────
 wanted = {} # GitLab group path => { person's DN => person }

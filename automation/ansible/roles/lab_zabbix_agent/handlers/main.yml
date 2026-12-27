@@ -1,0 +1,5 @@
+---
+- name: Restart the Windows agent
+  ansible.windows.win_service:
+    name: Zabbix Agent 2
+    state: restarted

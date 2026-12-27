@@ -12,6 +12,7 @@ RBAG-SVR-Admin,"OU=AD-ActiveDirectory-Groups,OU=Application Groups,OU=Domain Gro
 GG-AAP-Admins,"OU=Automation Groups,OU=Domain Groups",global,Ansible Automation Platform administrators
 GG-AAP-Developers,"OU=Automation Groups,OU=Domain Groups",global,Write and run playbooks in Ansible Automation Platform
 GG-AAP-Viewers,"OU=Automation Groups,OU=Domain Groups",global,Read-only access to Ansible Automation Platform
+GG-Zabbix-Admins,"OU=Automation Groups,OU=Domain Groups",global,Zabbix administrators
 GG-SME-Wintel,"OU=Automation Groups,OU=Domain Groups",global,Windows build experts: edit Windows build data and scripts
 GG-SME-Linux,"OU=Automation Groups,OU=Domain Groups",global,Linux build experts: edit Linux build data and scripts
 GG-SME-Apps,"OU=Automation Groups,OU=Domain Groups",global,Application build experts: edit application packages and scripts

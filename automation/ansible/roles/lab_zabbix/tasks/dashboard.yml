@@ -1,0 +1,47 @@
+---
+# =============================================================================
+# roles/lab_zabbix — dashboard.yml: the page everyone sees first
+# =============================================================================
+# Its contents are in templates/dashboard.json.j2. Zabbix opens a person's
+# first dashboard by name, so Zabbix's own examples make way for it.
+# =============================================================================
+
+- name: Look up the group of lab servers
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: hostgroup.get
+    lab_zabbix_params: { output: [groupid], filter: { name: ["{{ lab_zabbix_host_group }}"] } }
+
+- name: Remember it
+  ansible.builtin.set_fact:
+    lab_zabbix_group_id: "{{ lab_zabbix_answer.json.result[0].groupid }}"
+
+- name: Look at the dashboards there are
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: dashboard.get
+    lab_zabbix_params: { output: [dashboardid, name] }
+
+- name: Remember them
+  ansible.builtin.set_fact:
+    lab_zabbix_dashboards: "{{ lab_zabbix_answer.json.result }}"
+
+- name: Remove Zabbix's examples
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: dashboard.delete
+    lab_zabbix_change: true
+    lab_zabbix_params: "{{ lab_zabbix_examples }}"
+    lab_zabbix_examples: >-
+      {{ lab_zabbix_dashboards | selectattr('name', 'in', lab_zabbix_stock_dashboards) | map(attribute='dashboardid') | list }}
+  when: lab_zabbix_examples | length > 0
+
+- name: Make the lab's own, or bring it up to date
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: "{{ 'dashboard.update' if lab_zabbix_mine | length > 0 else 'dashboard.create' }}"
+    lab_zabbix_change: "{{ lab_zabbix_mine | length == 0 }}"
+    lab_zabbix_params: >-
+      {{ lookup('ansible.builtin.template', 'dashboard.json.j2') | from_json
+         | combine({'dashboardid': lab_zabbix_mine[0].dashboardid} if lab_zabbix_mine | length > 0 else {}) }}
+    lab_zabbix_mine: "{{ lab_zabbix_dashboards | selectattr('name', 'equalto', lab_zabbix_dashboard) | list }}"

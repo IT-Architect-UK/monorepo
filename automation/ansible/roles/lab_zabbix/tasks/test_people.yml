@@ -1,0 +1,90 @@
+---
+# =============================================================================
+# roles/lab_zabbix — test_people.yml: does each AD group get what it should?
+# =============================================================================
+# Runs on the control node. Signs in on the web page with the temporary AD
+# accounts, looks at the role and the servers each one got, adds the results to
+# lab_zabbix_checks and removes the accounts from Zabbix again.
+# =============================================================================
+
+- name: Sign in as each of them
+  ansible.builtin.uri:
+    url: "{{ lab_zabbix_url }}/index.php"
+    method: POST
+    body_format: form-urlencoded
+    body: { name: "{{ item.name }}", password: "{{ lab_zabbix_test_password }}", enter: Sign in }
+    follow_redirects: none
+    # To the dashboard when it worked; the same page again when it did not.
+    status_code: [302]
+  loop: "{{ lab_zabbix_test_accounts }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: lab_zabbix_test_logins
+  # Every domain controller must have the new accounts first. Zabbix blocks an
+  # account for 30 seconds after five wrong passwords, so this asks less often.
+  until: lab_zabbix_test_logins.status | default(0) == 302 or not item.ad_group
+  retries: 8
+  delay: 15
+  failed_when: false
+
+# What the search box at the side of every page finds: 15 at most.
+- name: Look for every server as the one who may only look
+  ansible.builtin.uri:
+    url: "{{ lab_zabbix_url }}/jsrpc.php"
+    method: POST
+    headers:
+      Cookie: "{{ lab_zabbix_test_logins.results[1].set_cookie | default('') | split(';') | first }}"
+    body_format: json
+    body: { jsonrpc: "2.0", method: search, params: { search: "" }, id: 1 }
+  register: lab_zabbix_test_search
+  failed_when: false
+
+- name: Look up the roles
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: role.get
+    lab_zabbix_params: { output: [roleid, name] }
+
+- name: Remember them
+  ansible.builtin.set_fact:
+    lab_zabbix_roles: "{{ lab_zabbix_answer.json.result | items2dict(key_name='roleid', value_name='name') }}"
+
+- name: See what each of them became in Zabbix
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: user.get
+    lab_zabbix_params:
+      output: [userid, username, roleid]
+      filter: { username: "{{ lab_zabbix_test_accounts | map(attribute='name') | list }}" }
+
+- name: Keep the results for the summary
+  ansible.builtin.set_fact:
+    lab_zabbix_test_users: "{{ lab_zabbix_answer.json.result | map(attribute='userid') | list }}"
+    lab_zabbix_checks: >-
+      {{ lab_zabbix_checks | default([]) + [
+        {'check': 'administrator', 'ok': lab_zabbix_got[0] == lab_zabbix_test_accounts[0].expect,
+         'detail': 'a member of ' ~ lab_zabbix_test_accounts[0].ad_group ~ ' got: ' ~ lab_zabbix_got[0]},
+        {'check': 'may only look',
+         'ok': lab_zabbix_got[1] == lab_zabbix_test_accounts[1].expect
+               and lab_zabbix_seen | int == [lab_resource_servers | length, 15] | min,
+         'detail': 'a member of ' ~ lab_zabbix_test_accounts[1].ad_group ~ ' got: ' ~ lab_zabbix_got[1]
+                   ~ ', and finds ' ~ lab_zabbix_seen ~ ' servers'},
+        {'check': 'others stay out', 'ok': lab_zabbix_got[0] != 'refused' and lab_zabbix_got[2] == 'refused',
+         'detail': 'an account in no such group got: ' ~ lab_zabbix_got[2]}] }}
+  vars:
+    lab_zabbix_users: "{{ lab_zabbix_answer.json.result | items2dict(key_name='username', value_name='roleid') }}"
+    lab_zabbix_got: >-
+      {%- set found = [] -%}
+      {%- for login in lab_zabbix_test_logins.results -%}
+      {%-   set _ = found.append('refused' if login.status | default(0) != 302
+                                 else lab_zabbix_roles[lab_zabbix_users[login.item.name] | default('')] | default('nothing')) -%}
+      {%- endfor -%}
+      {{ found }}
+    lab_zabbix_seen: "{{ (lab_zabbix_test_search.json | default({})).result | default([]) | length }}"
+
+- name: Remove them from Zabbix
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    lab_zabbix_call: user.delete
+    lab_zabbix_params: "{{ lab_zabbix_test_users }}"
+  when: lab_zabbix_test_users | length > 0
