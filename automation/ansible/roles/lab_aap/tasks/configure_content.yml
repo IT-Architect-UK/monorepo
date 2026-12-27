@@ -58,6 +58,9 @@
       lab_host_key: "{{ lab_aap_sync_host_key }}"
       ansible_host_key_checking: true
       ansible_ssh_common_args: -o UserKnownHostsFile=/tmp/lab_known_hosts
+      # The account's key gives no terminal (sync_account.yml), and SSH ends a
+      # session that asks for one in vain.
+      ansible_ssh_use_tty: false
 
 - name: Its group
   ansible.platform.group:

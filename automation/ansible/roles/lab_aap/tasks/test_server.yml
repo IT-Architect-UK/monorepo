@@ -65,7 +65,7 @@
         detail: "AAP has {{ lab_aap_revision[:7] or 'nothing' }}, GitLab has {{ lab_aap_gitlab_revision[:7] or 'nothing' }}"
       - check: lab health check
         ok: "{{ lab_aap_test_job_state == 'successful' }}"
-        detail: "the job ended as: {{ lab_aap_test_job_state }}{{ '' if lab_aap_test_job_state == 'successful' else ' (see it at ' ~ lab_aap_url ~ ')' }}"
+        detail: "the job ended as: {{ lab_aap_test_job_state }}{{ lab_aap_test_job_error }}"
   vars:
     lab_aap_refused: >-
       {%- set found = [] -%}

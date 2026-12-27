@@ -50,7 +50,7 @@
          'detail': 'only its own: ' ~ lab_aap_test_names[0] | join(', ') if lab_aap_test_names[0] == lab_aap_test_wanted
                    else 'HTTP ' ~ lab_aap_test_statuses[0] ~ ', it sees: ' ~ (lab_aap_test_names[0] | join(', ') or 'nothing')},
         {'check': 'expert runs', 'ok': lab_aap_test_job_state == 'successful',
-         'detail': 'the script sync ended as: ' ~ lab_aap_test_job_state},
+         'detail': 'the script sync ended as: ' ~ lab_aap_test_job_state ~ lab_aap_test_job_error},
         {'check': 'viewer sees', 'ok': lab_aap_test_statuses[1] == 200 and lab_aap_test_names[1] == lab_aap_test_all,
          'detail': 'every lab template' if lab_aap_test_names[1] == lab_aap_test_all
                    else 'HTTP ' ~ lab_aap_test_statuses[1] ~ ', it sees: ' ~ (lab_aap_test_names[1] | join(', ') or 'nothing')},

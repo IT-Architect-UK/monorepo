@@ -4,7 +4,8 @@
 # =============================================================================
 # Starts lab_aap_test_template as lab_aap_test_username with the password in
 # lab_aap_test_secret. Sets lab_aap_test_job_state: how the job ended
-# (successful is good), or why it did not start.
+# (successful is good), or why it did not start; and lab_aap_test_job_error:
+# where and why the job failed, for the summary, or nothing.
 # =============================================================================
 
 - name: Find {{ lab_aap_test_template }}
@@ -48,3 +49,33 @@
       {{ (lab_aap_test_job.json | default({}, true)).status | default('unknown') if lab_aap_test_launch.status | default(0) == 201
          else 'not started, HTTP ' ~ lab_aap_test_launch.status if lab_aap_test_launch.status is defined
          else 'template not found' }}
+
+# The last failure is the one that ended the job: earlier ones can be ignored
+# on purpose, as in the health check. As the administrator, who may read it.
+- name: Read why it failed
+  ansible.builtin.uri:
+    url: "{{ lab_aap_url }}/api/controller/v2/jobs/{{ lab_aap_test_launch.json.id }}/job_events/?\
+      event__in=runner_on_failed,runner_on_unreachable&order_by=-counter&page_size=1"
+    url_username: "{{ lab_aap_admin_username }}"
+    url_password: "{{ lab_aap_passwords.admin }}"
+    force_basic_auth: true
+  when: lab_aap_test_launch.status | default(0) == 201 and lab_aap_test_job_state != 'successful'
+  register: lab_aap_test_events
+  # AAP can store them a moment after the job has ended.
+  until: (lab_aap_test_events.json | default({}, true)).results | default([]) | length > 0
+  retries: 3
+  delay: 5
+  failed_when: false
+
+- name: Keep it for the summary
+  ansible.builtin.set_fact:
+    lab_aap_test_job_error: >-
+      {{ '' if lab_aap_test_job_state == 'successful'
+         else (" at '" ~ lab_aap_test_event.task | default('?') ~ "' on " ~ lab_aap_test_event.host | default('?') ~ ': '
+               ~ lab_aap_test_event_says.split() | join(' ') | truncate(600)) if lab_aap_test_event
+         else ' ' ~ (lab_aap_test_job.json | default({}, true)).job_explanation | default('') }}
+  vars:
+    lab_aap_test_event: >-
+      {{ (((lab_aap_test_events.json | default({}, true)).results | default([])) | first | default({})).event_data | default({}) }}
+    lab_aap_test_event_says: >-
+      {{ [lab_aap_test_event.res.msg | default(''), lab_aap_test_event.res.module_stderr | default('')] | map('string') | join(' ') }}
