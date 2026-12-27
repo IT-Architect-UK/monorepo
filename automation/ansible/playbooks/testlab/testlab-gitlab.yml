@@ -236,16 +236,19 @@
 - name: Update the directory
   hosts: lab_dc_first
   gather_facts: false
+  # In lab.sh all, the identity phase has just done the first two.
   tasks:
     - name: Groups and accounts from the CSV files (enables svc-gitlab now its password exists)
       ansible.builtin.include_role:
         name: lab_ad
         tasks_from: objects
+      when: not lab_directory_up_to_date | bool
 
     - name: DNS records for every shared server
       ansible.builtin.include_role:
         name: lab_ad
         tasks_from: site
+      when: not lab_directory_up_to_date | bool
 
 - name: Build the VMs
   hosts: localhost

@@ -4,6 +4,7 @@
 
 .DESCRIPTION
     build      build everything, starting from an empty vCenter
+    build aap  run only that phase of a lab that is already there
     check      only check that everything the lab needs is there
     watch      show the run that is going on the control node
     destroy    remove everything, the control node included
@@ -25,7 +26,11 @@
 param(
     [Parameter(Mandatory, Position = 0)]
     [ValidateSet('build', 'check', 'watch', 'destroy')]
-    [string] $Command
+    [string] $Command,
+
+    # With build: run only this phase, such as aap. launcher\testlab.py knows them all.
+    [Parameter(Position = 1)]
+    [string] $Phase
 )
 
 Set-StrictMode -Version Latest
@@ -45,6 +50,9 @@ if ($PSVersionTable.PSVersion.Major -ge 6 -and -not $IsWindows) {
     $program = 'uv'
 }
 $line = Get-Content (Join-Path $PSScriptRoot 'launcher/uv.txt') | Where-Object { $_ -like "$system *" }
+# The whole command to see a run again, which works from any folder.
+$shell = if ($program -eq 'uv') { 'pwsh' } else { 'powershell' }
+$env:TESTLAB_WATCH = "$shell -ExecutionPolicy Bypass -File `"$PSCommandPath`" watch"
 if (-not $line) { throw "There is no build of uv for $system in launcher/uv.txt." }
 $null, $sha256, $url = $line -split ' '
 
@@ -75,5 +83,5 @@ if (-not (Test-Path $uv)) {
 
 # uv reports progress on the error stream, which 5.1 must not take for a failure.
 $ErrorActionPreference = 'Continue'
-& $uv run --quiet --locked --script (Join-Path $PSScriptRoot 'launcher/testlab.py') $Command
+& $uv run --quiet --locked --script (Join-Path $PSScriptRoot 'launcher/testlab.py') @(@($Command, $Phase) -ne '')
 exit $LASTEXITCODE

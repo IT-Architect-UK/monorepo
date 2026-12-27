@@ -18,6 +18,7 @@
 #
 #   ~/monorepo/infrastructure/testlab/lab.sh destroy all   # remove the whole lab
 #   ~/monorepo/infrastructure/testlab/lab.sh all           # build every phase, in order
+#   ~/monorepo/infrastructure/testlab/lab.sh all --full    # and never leave any out
 #
 # The run does not depend on your connection. Closing the window, losing the
 # network or Ctrl+C only stops showing it. From any computer signed in here:
@@ -44,7 +45,9 @@
 # for the phases that have one (DESTROYABLE), after you type the lab domain.
 #
 # "all" runs each phase as its own playbook run, exactly as on its own, stops at
-# the first that fails and ends with one summary of them all. "destroy all" runs
+# the first that fails and ends with one summary of them all. After a failure or a
+# "stop", the next "all" starts at the phase that did not finish; "all --full" goes
+# over every phase whatever happened before. "destroy all" runs
 # playbooks/testlab/testlab-destroy.yml: everything except this control node.
 # =============================================================================
 set -euo pipefail
@@ -58,6 +61,7 @@ TOKEN_FILE="$HOME/.config/testlab/bws-token"
 LOG_DIR="$HOME/testlab-logs"
 STATE_DIR="$HOME/.cache/testlab"
 RUN_FILE="$STATE_DIR/current-run"
+RESUME_FILE="$STATE_DIR/resume-at"   # the phase an unfinished "all" has still to pass
 UNSET_ID="00000000-0000-0000-0000-000000000000"
 PHASES="foundation sources network identity repositories gitlab aap"   # in build order
 CHANGES="ipv6"   # changes servers that exist; never part of "all"
@@ -70,7 +74,7 @@ die()  { printf '\n\033[1;31mSTOPPED: %s\033[0m\n' "$*" >&2; exit 1; }
 usage() {
   echo "Usage: $(basename "$0") <phase> [ansible-playbook options]"
   echo "       $(basename "$0") destroy <phase>"
-  echo "       $(basename "$0") all | destroy all"
+  echo "       $(basename "$0") all [--full] | destroy all"
   echo "       $(basename "$0") watch | stop | names"
   echo "Phases: $PHASES"
   echo "Changes to servers that exist: $CHANGES"
@@ -234,23 +238,62 @@ phase_settings() {
 
 # ── Every phase in one run ───────────────────────────────────────────────────
 
-# Run every phase in order and stop at the first that fails.
+# The phases from $1 to the last, on one line.
+phases_from() {
+  local rest=" $PHASES "
+  echo "$1 ${rest#* "$1" }"
+}
+
+# Phase $1 has passed. If an unfinished "all" was waiting for it, the next one is
+# now the place to start, and after the last there is nothing left to finish.
+# shellcheck disable=SC2329  # called in the background session below
+phase_passed() {
+  local rest
+  [[ "$(cat "$RESUME_FILE" 2>/dev/null)" == "$1" ]] || return 0
+  read -r _ rest <<< "$(phases_from "$1")"
+  if [[ -n "$rest" ]]; then echo "${rest%% *}" > "$RESUME_FILE"; else rm -f "$RESUME_FILE"; fi
+}
+
+# Phase $1, or "all", is about to be destroyed. An unfinished "all" that was past
+# it has to build it again.
+phase_destroyed() {
+  local resume_at
+  resume_at="$(cat "$RESUME_FILE" 2>/dev/null)" || return 0
+  if [[ "$1" == all ]]; then
+    rm -f "$RESUME_FILE"
+  elif [[ " $PHASES " == *" $1 "* && " $(phases_from "$1") " == *" $resume_at "* ]]; then
+    echo "$1" > "$RESUME_FILE"
+  fi
+}
+
+# Run the phases from FIRST_PHASE on, in order, and stop at the first that fails.
 #   build_all <log> [ansible-playbook options]
 # Runs in the background session, where only exported names exist. The summary
 # is rewritten after every phase, so a stopped run has one too.
 # shellcheck disable=SC2329  # called in the background session below
 build_all() {
   local log="$1" summary="$LOG_DIR/all-summary.txt" rc=0 number=0 phase begun state
-  local began results="" details=""
+  local began results="" details="" done_before=()
   shift
   began="$(date '+%Y-%m-%d %H:%M')"
-  for phase in $PHASES; do rm -f "$LOG_DIR/$phase-summary.txt"; done
+  for phase in $(phases_from "$FIRST_PHASE"); do rm -f "$LOG_DIR/$phase-summary.txt"; done
+  # A run with options of its own, such as --check, does not count as a build.
+  if [[ $# -eq 0 ]]; then echo "$FIRST_PHASE" > "$RESUME_FILE"; fi
   for phase in $PHASES; do
     number=$((number + 1))
-    if [[ "$rc" -eq 0 ]]; then
+    if [[ " $(phases_from "$FIRST_PHASE") " != *" $phase "* ]]; then
+      results+="$(printf '  %-13s passed in an earlier run' "$phase")"$'\n'
+    elif [[ "$rc" -eq 0 ]]; then
       printf '\n%s %s (%s of %s), %s\n' "$PHASE_MARK" "$phase" "$number" "$(wc -w <<< "$PHASES")" "$(date '+%H:%M')"
       begun=$SECONDS state=OK
-      ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml --tags "$phase" "$@" || { rc=$?; state=FAILED; }
+      ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml --tags "$phase" "${done_before[@]}" "$@" || { rc=$?; state=FAILED; }
+      if [[ "$state" == OK && $# -eq 0 ]]; then phase_passed "$phase"; fi
+      # Identity, and any phase that starts a run after it, goes over the directory.
+      # The rest of the run need not do so again.
+      case "$phase" in
+        foundation | sources | network) ;;
+        *) done_before=(-e lab_directory_up_to_date=true) ;;
+      esac
       results+="$(printf '  %-13s %-7s %3s min' "$phase" "$state" "$(((SECONDS - begun + 30) / 60))")"$'\n'
       if [[ -f "$LOG_DIR/$phase-summary.txt" ]]; then
         details+=$'\n'"── $phase ──"$'\n'"$(cat "$LOG_DIR/$phase-summary.txt")"$'\n'
@@ -262,8 +305,10 @@ build_all() {
   done
   if [[ "$rc" -eq 0 ]]; then
     printf '\nEvery phase passed.\n' >> "$summary"
+  elif [[ $# -eq 0 ]]; then
+    printf '\nStopped at the first failure. After the fix, lab.sh all carries on from that phase.\n' >> "$summary"
   else
-    printf '\nStopped at the first failure. After the fix, lab.sh all keeps what is already built.\n' >> "$summary"
+    printf '\nStopped at the first failure.\n' >> "$summary"
   fi
   echo "$rc" > "$log.rc"
 }
@@ -395,6 +440,15 @@ if [[ "$1" == destroy ]]; then
 fi
 PHASE="$1"; shift
 [[ "$ACTION" == destroy || " $PHASES $CHANGES all " == *" $PHASE "* ]] || { echo "Unknown phase: $PHASE"; usage; }
+# Where "all" starts: at the phase an earlier one did not finish, if there is one.
+FIRST_PHASE="${PHASES%% *}"
+if [[ "$ACTION $PHASE" == "create all" ]]; then
+  if [[ "${1:-}" == --full ]]; then
+    shift
+  elif [[ $# -eq 0 && -s "$RESUME_FILE" && " $PHASES " == *" $(cat "$RESUME_FILE") "* ]]; then
+    FIRST_PHASE="$(cat "$RESUME_FILE")"
+  fi
+fi
 # Logs and the summary are named after what ran: "identity", "destroy-repositories".
 RUN_NAME="$PHASE"; [[ "$ACTION" == create ]] || RUN_NAME="destroy-$PHASE"
 [[ -f "$LOCAL_YML" ]] || die "No local.yml at $LOCAL_YML. See infrastructure/testlab/docs/phase-0-prerequisites.md."
@@ -425,6 +479,14 @@ if [[ "$ACTION" == create ]]; then
   need_naming_prefix
   phase_settings "$PHASE"
   echo "local.yml has everything this needs."
+  if [[ "$PHASE" == all && "$FIRST_PHASE" != "${PHASES%% *}" ]]; then
+    echo "Carries on from the $FIRST_PHASE phase, which has not passed yet. The phases before it have,"
+    echo "and are left alone. To go over every phase: lab.sh all --full"
+  elif [[ "$PHASE" == all ]]; then
+    echo "Goes over every phase: ${PHASES// /, }. Servers that exist are checked, not built again."
+  else
+    echo "Runs only the $PHASE phase. The other phases are left alone."
+  fi
   playbook=(playbooks/testlab/testlab-create.yml --tags "$PHASE")
 else
   what="what the $PHASE phase built"
@@ -446,6 +508,7 @@ else
     read -r -p "This deletes $what. Type $domain to go on: " answer
   fi
   [[ "$answer" == "$domain" ]] || die "Not confirmed. Nothing was changed."
+  phase_destroyed "$PHASE"
   playbook=("$destroy_playbook" -e "confirm_destroy=$domain")
 fi
 
@@ -464,14 +527,18 @@ export ANSIBLE_SSH_ARGS="-C -o ControlMaster=auto -o ControlPersist=60s -o Serve
 
 echo "Code: $(git -C "$REPO_DIR" log -1 --format='%h %s')" > "$log"
 # In a session of its own, so it goes on when this window closes.
+export PHASES PHASE_MARK LOG_DIR RESUME_FILE FIRST_PHASE
+export -f build_all phases_from phase_passed
 if [[ "$RUN_NAME" == all ]]; then
-  export PHASES PHASE_MARK LOG_DIR
-  export -f build_all
   # shellcheck disable=SC2016  # expanded by the inner shell
   setsid bash -c 'build_all "$@" >> "$1" 2>&1' lab-run "$log" "$@" < /dev/null > /dev/null 2>&1 &
 else
+  passed=""
+  if [[ "$ACTION" == create && $# -eq 0 ]]; then passed="$PHASE"; fi
   # shellcheck disable=SC2016  # expanded by the inner shell
-  setsid bash -c 'log="$1"; shift; "$@" >> "$log" 2>&1; echo $? > "$log.rc"' lab-run "$log" \
+  setsid bash -c 'log="$1" passed="$2" rc=0; shift 2; "$@" >> "$log" 2>&1 || rc=$?
+    if [[ "$rc" -eq 0 && -n "$passed" ]]; then phase_passed "$passed"; fi
+    echo "$rc" > "$log.rc"' lab-run "$log" "$passed" \
     ansible-playbook -i inventory/testlab "${playbook[@]}" "$@" < /dev/null > /dev/null 2>&1 &
 fi
 printf '%s\n' "$!" "$RUN_NAME" "$log" "$(date '+%H:%M')" > "$RUN_FILE"

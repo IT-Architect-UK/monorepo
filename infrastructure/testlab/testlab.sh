@@ -3,6 +3,7 @@
 # testlab.sh — build or remove the whole test lab from Linux or macOS
 # =============================================================================
 #   ./testlab.sh build      build everything, starting from an empty vCenter
+#   ./testlab.sh build aap  run only that phase of a lab that is already there
 #   ./testlab.sh check      only check that everything the lab needs is there
 #   ./testlab.sh watch      show the run that is going on the control node
 #   ./testlab.sh destroy    remove everything, the control node included
@@ -18,6 +19,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export TESTLAB_HOME="${TESTLAB_HOME:-$HOME/.testlab}"
 export TESTLAB_COMMAND="${0##*/}"
+export TESTLAB_WATCH="\"$here/${0##*/}\" watch"   # works from any folder
 
 die() { echo "STOPPED: $*" >&2; exit 1; }
 

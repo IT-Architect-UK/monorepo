@@ -29,6 +29,7 @@ LAB_SH = "monorepo/infrastructure/testlab/lab.sh"
 LOCAL_YML = "monorepo/" + (GROUP_VARS / "local.yml").relative_to(REPO_DIR).as_posix()
 TOKEN_FILE = ".config/testlab/bws-token"
 RUN_FILE = ".cache/testlab/current-run"  # there once lab.sh has run
+RESUME_FILE = ".cache/testlab/resume-at"  # there while a "lab.sh all" has a phase left to pass
 KEPT = ["testlab-backups", "testlab-logs"]
 # Made by the bootstrap, so there is nothing of yours in them to keep.
 REBUILT = ["monorepo", "venvs", "testlab-seed"]

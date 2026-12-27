@@ -194,10 +194,21 @@ Or every phase:
 ```
 
 It runs every phase in the order below, stops at the first that fails, and ends
-with one summary: each phase's result and time, then its own test results.
+with one summary: each phase's result and time, then its own test results. The groups,
+accounts and DNS records are gone over once, in the identity phase; a phase run on its
+own brings them up to date first.
+
+To add or change one part of a lab that is already there, run only its phase. It checks
+that the servers it depends on are up, and leaves the other phases alone. `all` is for
+building from nothing, or for a full check.
+
+After a failure, fix the cause and run `lab.sh all` again: it starts at the phase that
+failed and leaves the ones that passed alone. A phase destroyed since then is built again
+too. If a fix also changes a phase that had passed, run that phase, or go over everything
+with `lab.sh all --full`.
 
 Each phase is a tag of `playbooks/testlab/testlab-create.yml`, and is
-idempotent: after a failure, fix the cause and run the same command again.
+idempotent: running it again changes only what is not yet as it should be.
 
 | Phase | Tag | What it does | Status |
 |-------|-----|--------------|--------|

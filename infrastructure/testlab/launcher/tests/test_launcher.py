@@ -578,3 +578,110 @@ def test_aap01_gets_the_settings_that_came_after_it(tmp_path, monkeypatch, setti
     monkeypatch.setattr(launcher.node, "need", lambda command, what, send=b"": sent.append(send) if ">>" in command else there)
     launcher.pass_on_new_settings()
     assert len(sent) == 1 and f"\nlab_bws_redhat_token_id: {uuid.UUID(int=7)}\n".encode() in sent[0]
+
+
+@pytest.mark.parametrize("phase, grows", [("aap", True), ("gitlab", False)])
+def test_one_phase_runs_nothing_else(tmp_path, monkeypatch, settings, phase, grows):
+    launcher, done = testlab.Launcher(tmp_path), []
+    launcher.vcenter = types.SimpleNamespace(mark=lambda _: testlab.READY)
+    monkeypatch.setattr(launcher, "find_node", lambda: "AAP01")
+    for step in ("gather", "check", "create", "start", "prove_identity", "grow_if_needed", "allow_keys", "pass_on_new_settings", "follow"):
+        monkeypatch.setattr(launcher, step, lambda *given, step=step: done.append((step, *given)))
+    launcher.build_phase(phase)
+    assert done == [("gather", "build"), ("start", "AAP01"), ("prove_identity", "AAP01"),
+                    *([("grow_if_needed", "AAP01")] if grows else []), ("allow_keys",), ("pass_on_new_settings",), ("follow", phase)]
+
+
+def test_one_phase_needs_a_control_node_that_is_ready(tmp_path, monkeypatch, settings):
+    launcher = testlab.Launcher(tmp_path)
+    launcher.vcenter = types.SimpleNamespace(mark=lambda _: testlab.INSTALLING)
+    monkeypatch.setattr(launcher, "gather", lambda _: None)
+    for vm in (None, "AAP01"):
+        monkeypatch.setattr(launcher, "find_node", lambda vm=vm: vm)
+        with pytest.raises(console.Stop, match="without a phase first"):
+            launcher.build_phase("aap")
+
+
+@pytest.mark.parametrize("typed, ran", [(["build"], "asks"), (["build", "all"], "all"), (["build", "aap"], "aap"),
+                                        (["build", "nonsense"], None), (["check", "aap"], None)])
+def test_what_is_typed_decides_what_runs(tmp_path, monkeypatch, typed, ran):
+    done = []
+    monkeypatch.setenv("TESTLAB_HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["testlab", *typed])
+    monkeypatch.setattr(testlab.Launcher, "build", lambda _, ask_nothing=False: done.append("all" if ask_nothing else "asks"))
+    monkeypatch.setattr(testlab.Launcher, "build_phase", lambda _, phase: done.append(phase))
+    if ran:
+        assert testlab.main() == 0
+        assert done == [ran]
+    else:
+        with pytest.raises(SystemExit):
+            testlab.main()
+        assert not done
+
+
+@pytest.mark.parametrize("picked, ask_nothing, ran", [
+    (testlab.PHASES.index("aap"), False, ["phase aap"]),
+    (len(testlab.PHASES), False, ["asked", "check"]),
+    (None, True, ["check"])])
+def test_a_lab_that_is_there_is_asked_which_phase(tmp_path, monkeypatch, settings, picked, ask_nothing, ran):
+    launcher, done = testlab.Launcher(tmp_path), []
+    launcher.vcenter = types.SimpleNamespace(mark=lambda _: testlab.READY)
+    monkeypatch.setattr(launcher, "unfinished", lambda _: "")
+
+    def check():
+        done.append("check")
+        raise console.Stop("far enough")
+
+    def choose(labels):
+        assert len(labels) == len(testlab.PHASES) + 1
+        if picked == len(testlab.PHASES):
+            done.append("asked")
+        return picked
+
+    monkeypatch.setattr(launcher, "gather", lambda _: None)
+    monkeypatch.setattr(launcher, "find_node", lambda: "AAP01")
+    monkeypatch.setattr(launcher, "check", check)
+    monkeypatch.setattr(launcher, "run_phase", lambda phase: done.append(f"phase {phase}"))
+    monkeypatch.setattr(console, "choose", choose)
+    try:
+        launcher.build(ask_nothing)
+    except console.Stop:
+        pass
+    assert done == ran
+
+
+@pytest.mark.parametrize("answer, phase", [((0, "gitlab\n"), "gitlab"), ((1, "No such file"), ""), ((0, "nonsense"), "")])
+def test_a_build_that_did_not_finish_carries_on(tmp_path, monkeypatch, settings, answer, phase):
+    launcher, done = testlab.Launcher(tmp_path), []
+    launcher.vcenter = types.SimpleNamespace(mark=lambda _: testlab.READY)
+    launcher.node = types.SimpleNamespace(name="AAP01", run=lambda _: answer)
+    monkeypatch.setattr(launcher, "gather", lambda _: None)
+    monkeypatch.setattr(launcher, "find_node", lambda: "AAP01")
+    monkeypatch.setattr(console, "choose", lambda _: testlab.PHASES.index("aap"))
+    for step in ("start", "prove_identity", "allow_keys", "pass_on_new_settings"):
+        monkeypatch.setattr(launcher, step, lambda *_: None)
+    for step in ("grow_if_needed", "follow"):
+        monkeypatch.setattr(launcher, step, lambda given, step=step: done.append((step, given)))
+    launcher.build()
+    assert done == [("grow_if_needed", "AAP01"), ("follow", "all" if phase else "aap")]
+
+
+@pytest.mark.parametrize("command", ["watch", "follow"])
+@pytest.mark.parametrize("ends", [-1, OSError("reset"), KeyboardInterrupt()])
+def test_a_lost_connection_does_not_look_like_a_failed_run(tmp_path, monkeypatch, settings, capsys, command, ends):
+    def run(*_, **__):
+        if isinstance(ends, BaseException):
+            raise ends
+        return ends, ""
+    monkeypatch.setenv("TESTLAB_HOME", str(tmp_path))
+    monkeypatch.setenv("TESTLAB_WATCH", "the exact command")
+    monkeypatch.setattr(sys, "argv", ["testlab", "watch"])
+    monkeypatch.setattr(testlab.Launcher, "gather", lambda *_: None)
+    monkeypatch.setattr(node.Node, "name", "AAP01", raising=False)
+    monkeypatch.setattr(node.Node, "connect_or_explain", lambda _: None)
+    monkeypatch.setattr(node.Node, "run", run)
+    if command == "follow":
+        monkeypatch.setattr(testlab.Launcher, "watch", lambda self: self.follow("aap"))
+    assert testlab.main() != 0
+    shown = capsys.readouterr().err
+    assert "STILL RUNNING" in shown and "AAP01" in shown and "the exact command" in shown and "STOPPED" not in shown

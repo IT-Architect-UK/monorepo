@@ -9,6 +9,10 @@ class Stop(Exception):
     """Something the person has to put right. Shown as a message, not a traceback."""
 
 
+class Disconnected(Exception):
+    """The connection went away while a run was being shown."""
+
+
 def prepare() -> None:
     """Let old Windows consoles show colours and any character a server sends."""
     if os.name == "nt":
@@ -35,6 +39,13 @@ def warn(text: str) -> None:
 
 def stopped(text: str) -> None:
     print(f"\n\033[1;31mSTOPPED: {text}\033[0m", file=sys.stderr, flush=True)
+
+
+def goes_on(what: str) -> None:
+    """Only this computer stopped showing a run. The run itself is fine, so this must not look like a failure."""
+    print(f"\n\033[1;33mSTILL RUNNING: {what} goes on by itself.\033[0m\n"
+          "Only this window has stopped showing it. To see it again, run:\n\n"
+          f"   {os.environ.get('TESTLAB_WATCH', 'testlab watch')}\n", file=sys.stderr, flush=True)
 
 
 def ask(question: str) -> str:

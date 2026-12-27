@@ -17,6 +17,11 @@ what this program needs. All the work is here, so both behave the same.
     build     ask for any missing setting, check what the lab needs, build the control
               node, set it up, then run "lab.sh all" on it. Safe to run again: it
               carries on from wherever the last run got to.
+    build PHASE
+              run only that phase of a lab that is already there, such as aap. Without
+              one, a lab that is already there carries on with a build that did not
+              finish, or else asks which phase to run. "build all" goes over every
+              phase again
     check     only the settings and the checks. Changes nothing in vCenter.
     watch     show the lab run that is going on, or the last one's summary
     destroy   run "lab.sh destroy all", copy what only the control node has to
@@ -41,10 +46,14 @@ import disc
 import firewall
 from bitwarden import Bitwarden, fill_secret_ids, names_seen, sign_in
 from choices import Choices, accounts
-from node import LAB_SH, LOCAL_YML, RUN_FILE, TOKEN_FILE, Node, NotAllowed, repositories_saved, saved_date, settings_in
+from node import LAB_SH, LOCAL_YML, RESUME_FILE, RUN_FILE, TOKEN_FILE, Node, NotAllowed, repositories_saved, saved_date, settings_in
 from settings import Question, Settings, to_yaml
 from vcenter import INSTALLING, READY, Unreachable, VCenter
 
+# The phases, in build order, from the one place that lists them.
+PHASES = re.search(r'^PHASES="([^"]+)"', (Path(__file__).parent.parent / "lab.sh").read_text(encoding="utf-8"),
+                   re.MULTILINE)[1].split()
+NEEDS_FULL_SIZE = {"aap"}  # the phases that cannot run on an AAP01 of an earlier, smaller size
 SMALLEST_ISO = 1024 ** 3  # a smaller "DVD" is an upload that has not finished
 INSTALL_MINUTES = 60
 TESTED_VSPHERE = "8."  # the start of its version number
@@ -343,8 +352,22 @@ class Launcher:
 
     # ── build ───────────────────────────────────────────────────────────────
 
-    def build(self) -> None:
+    def build(self, ask_nothing: bool = False) -> None:
         self.gather("build")
+        vm = self.find_node()
+        there = bool(vm) and self.vcenter.mark(vm) != INSTALLING
+        if there and not ask_nothing:
+            console.step("What to run")
+            if phase := self.unfinished(vm):
+                console.note(f"The last build did not get past the {phase} phase, so it carries on from there. "
+                             "To go over every phase instead: build all")
+                self.run_phase("all")
+                return
+            console.note("The lab is already there. Adding or changing one part needs only its own phase.")
+            picked = console.choose([*PHASES, "all of them (goes over every server again)"])
+            if picked < len(PHASES):
+                self.run_phase(PHASES[picked])
+                return
         self.check()
 
         console.step("The control node")
@@ -367,8 +390,7 @@ class Launcher:
             self.node.connect_or_explain()
         self.prove_identity(vm)
         self.grow_if_needed(vm)
-        if added := self.node.allow(self.ssh_keys()):
-            console.ok(f"SSH keys added from the settings: {len(added)}")
+        self.allow_keys()
 
         if self.vcenter.mark(vm) == INSTALLING:
             self.restore_saved()
@@ -382,9 +404,40 @@ class Launcher:
         self.vcenter.set_mark(vm, READY)
         self.pass_on_new_settings()
 
-        self.follow("all")
+        self.follow("all --full" if there else "all")
         console.step("The whole lab is built")
         console.note(f"Sign in to {self.node.name}: ssh -i \"{self.node.key_file}\" {self.node.user}@{self.node.address}")
+
+    def build_phase(self, phase: str) -> None:
+        """Run one phase of a lab whose control node is set up. The phase checks what it needs by itself."""
+        self.gather("build")
+        self.run_phase(phase)
+
+    def unfinished(self, vm: object) -> str:
+        """The phase that the last build of the whole lab has still to pass, if it did not finish."""
+        self.start(vm)
+        self.prove_identity(vm)
+        code, phase = self.node.run(f"cat {RESUME_FILE}")
+        return phase.strip() if code == 0 and phase.strip() in PHASES else ""
+
+    def run_phase(self, phase: str) -> None:
+        """Run one phase, or with "all" the rest of a build that did not finish."""
+        console.step("The rest of the build" if phase == "all" else f"Only the {phase} phase")
+        vm = self.find_node()
+        if not vm or self.vcenter.mark(vm) == INSTALLING:
+            raise console.Stop("The lab has no control node that is ready yet. Run build without a phase first.")
+        self.start(vm)
+        self.prove_identity(vm)
+        if phase in {*NEEDS_FULL_SIZE, "all"}:
+            self.grow_if_needed(vm)
+        self.allow_keys()
+        self.pass_on_new_settings()
+        self.follow(phase)
+
+    def allow_keys(self) -> None:
+        """Let the SSH keys in the settings sign in to AAP01."""
+        if added := self.node.allow(self.ssh_keys()):
+            console.ok(f"SSH keys added from the settings: {len(added)}")
 
     def grow_if_needed(self, vm: object) -> None:
         """Give an AAP01 built when the lab needed less what lab.yml says now. It restarts once."""
@@ -493,8 +546,7 @@ class Launcher:
         code, _ = self.node.run(f"{f'LAB_CONFIRM={confirm} ' if confirm else ''}{LAB_SH} {what}", show=True)
         self.showing_run = code == -1
         if code == -1:
-            raise console.Stop(f"Lost the connection to {self.node.name}. The run goes on without it: "
-                               "use the watch command to see it.")
+            raise console.Disconnected
         if code != 0:
             raise console.Stop(f"lab.sh {what} did not finish. Its summary is above.")
 
@@ -503,11 +555,14 @@ class Launcher:
     def watch(self) -> None:
         if not self.settings.saved:
             self.gather("watch")
-        self.showing_run = True
         self.node.connect_or_explain()
+        self.showing_run = True
         code, _ = self.node.run(f"{LAB_SH} watch", show=True)
+        self.showing_run = code == -1
+        if code == -1:
+            raise console.Disconnected
         if code != 0:
-            raise console.Stop("The run did not finish successfully, or the connection was lost.")
+            raise console.Stop("The run did not finish successfully. Its summary is above.")
 
     # ── destroy ─────────────────────────────────────────────────────────────
 
@@ -600,7 +655,11 @@ def main() -> int:
         prog=os.environ.get("TESTLAB_COMMAND", "testlab"), description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["build", "check", "watch", "destroy"])
-    command = parser.parse_args().command
+    parser.add_argument("phase", nargs="?", choices=[*PHASES, "all"], help="with build: run only this phase, or all")
+    given = parser.parse_args()
+    command = given.command
+    if given.phase and command != "build":
+        parser.error("only build takes a phase")
     console.prepare()
     launcher = Launcher(Path(os.environ.get("TESTLAB_HOME") or Path.home() / ".testlab"))
     try:
@@ -608,6 +667,10 @@ def main() -> int:
             launcher.gather(command)
             launcher.check()
             console.step("Everything the lab needs is there")
+        elif given.phase == "all":
+            launcher.build(ask_nothing=True)
+        elif given.phase:
+            launcher.build_phase(given.phase)
         else:
             getattr(launcher, command)()
         return 0
@@ -617,12 +680,17 @@ def main() -> int:
     except (vmodl.MethodFault, vmodl.RuntimeFault) as fault:
         console.stopped(f"vCenter refused a step: {fault.msg or type(fault).__name__}")
         return 1
-    except (OSError, SSHException) as error:
+    except (console.Disconnected, OSError, SSHException) as error:
+        if launcher.showing_run:
+            console.goes_on(f"the lab run on {launcher.node.name}")
+            return 1
         console.stopped(f"a connection failed: {error}. Run the same command to carry on.")
         return 1
     except KeyboardInterrupt:
-        print("\nStopped here." + (f" The run on {launcher.node.name} goes on: use the watch command to see it."
-                                   if launcher.showing_run else ""))
+        if launcher.showing_run:
+            console.goes_on(f"the lab run on {launcher.node.name}")
+        else:
+            print("\nStopped here.")
         return 130
     finally:
         launcher.close()

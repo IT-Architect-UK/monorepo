@@ -219,6 +219,13 @@ lab_download_retries: 10
 # Seconds to wait before each new try.
 lab_download_retry_seconds: 30
 
+# ── Shared steps ──────────────────────────────────────────────────────────────
+
+# Every phase after identity first brings the directory (groups, accounts, DNS
+# records) up to date, so that it also works on its own. lab.sh all sets this to
+# true after the identity phase, which has then just done the same.
+lab_directory_up_to_date: false
+
 # ── Progress on screen ────────────────────────────────────────────────────────
 
 # Package updates, package installs and GitLab's set-up show what they are
