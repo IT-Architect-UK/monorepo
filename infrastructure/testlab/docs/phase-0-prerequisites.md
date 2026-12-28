@@ -82,7 +82,7 @@ machine instead, do these by hand:
   python3 -m venv ~/venvs/testlab && . ~/venvs/testlab/bin/activate
   pip install -r infrastructure/testlab/control-node-requirements.txt
   cd automation/ansible
-  ansible-galaxy collection install -r requirements.yml
+  ansible-galaxy collection install --no-deps -r requirements.yml
   ```
 
 - [ ] Lab settings:

@@ -24,7 +24,7 @@ Ansible automates repetitive IT tasks: server configuration, software deployment
 ```
 ansible/
 ├── ansible.cfg             # roles_path and inventory, relative — run Ansible from this directory
-├── requirements.yml        # Galaxy collections the roles need
+├── requirements.yml        # Collections the roles need, at fixed releases
 ├── .env.example            # Site values for CLI runs (copy to .env — git-ignored)
 ├── .yamllint               # Extends the repo-root config; ansible-lint config is /.ansible-lint
 │
@@ -86,7 +86,7 @@ web_servers:
 ### 3. Install the collections
 
 ```bash
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install --no-deps -r requirements.yml
 ```
 
 ### 4. Set your variables
@@ -290,7 +290,7 @@ ansible web_servers -i inventory/hosts.yml -m shell -a "df -h /"
 
 **Module not found errors?**
 → The roles use community collections. Install them all:
-  `ansible-galaxy collection install -r requirements.yml`
+  `ansible-galaxy collection install --no-deps -r requirements.yml`
 
 **Playbook makes changes every run (not idempotent)?**
 → Check tasks for `command:` or `shell:` modules — these always report "changed".

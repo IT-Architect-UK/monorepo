@@ -38,7 +38,7 @@ each item up, step by step: [docs/phase-0-prerequisites.md](docs/phase-0-prerequ
 | Linux | The RHEL 9 DVD, and a Red Hat subscription with an activation key for five servers. The subscription must include Ansible Automation Platform |
 | Windows | Windows Server 2025 volume licence media. Without a key of your own, Windows runs unactivated |
 | Seed store | A file server outside the lab, such as a NAS, that the lab may read |
-| Internet | The lab reaches Red Hat, GitHub, GitLab, PyPI, Ansible Galaxy, Docker Hub, Zabbix, Bitwarden and Microsoft Update directly, with no proxy |
+| Internet | The lab reaches Red Hat, GitHub, GitLab, PyPI, Docker Hub, Zabbix, Bitwarden and Microsoft Update directly, with no proxy |
 | Your computer | Windows, Linux or macOS, able to reach the internet, vCenter on port 443 and the control node on port 22 |
 
 One thing is done by hand, and only if you want to open the lab's servers by name

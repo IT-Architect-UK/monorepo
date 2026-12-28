@@ -11,6 +11,7 @@
 lab_zabbix_packages:
   - postgresql-server
   - python3-psycopg2  # for Ansible's database modules
+  - php-cli           # the collection asks it which PHP this is
   - "zabbix-server-pgsql-{{ lab_zabbix_version }}.*"
   - "zabbix-sql-scripts-{{ lab_zabbix_version }}.*"
   - "zabbix-web-pgsql-{{ lab_zabbix_version }}.*"

@@ -60,8 +60,8 @@ section back when the other agent has done the work.
 - CI on every push and PR: `validate.yml` (bash -n, ansible syntax, packer
   validate, PowerShell parse), `lint.yml` (shellcheck, yamllint --strict,
   ansible-lint, PSScriptAnalyzer), `test.yml` (pytest over `automation/**/tests`,
-  py_compile). ansible-lint's setup fetches Galaxy collections and has failed on
-  a Galaxy 504 that was nothing to do with the commit; re-run before digging.
+  py_compile). The collections in `requirements.yml` come from GitHub at fixed
+  releases, with `--no-deps`, so an outage of Ansible Galaxy stops nothing.
 
 ## Site gotchas (projects/web/itsurgery)
 

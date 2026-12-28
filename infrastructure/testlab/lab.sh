@@ -462,7 +462,10 @@ deps_hash="$(cat "$REPO_DIR/infrastructure/testlab/control-node-requirements.txt
 if [[ "$(cat "$STATE_DIR/deps.sha256" 2>/dev/null)" != "$deps_hash" ]]; then
   echo "The dependency lists changed: updating (a minute or two)."
   pip install --quiet --upgrade -r "$REPO_DIR/infrastructure/testlab/control-node-requirements.txt"
-  ansible-galaxy collection install --upgrade -r "$ANSIBLE_DIR/requirements.yml" >/dev/null
+  downloads="$(ansible-galaxy collection install --upgrade --no-deps -r "$ANSIBLE_DIR/requirements.yml" 2>&1)" || {
+    echo "$downloads" | tail -5
+    die "The Ansible collections could not be downloaded from GitHub. The lab is unchanged; run the same command again later."
+  }
   echo "$deps_hash" > "$STATE_DIR/deps.sha256"
   echo "Updated."
 else

@@ -3,7 +3,7 @@
 # =============================================================================
 #   python3 -m venv ~/venvs/testlab && . ~/venvs/testlab/bin/activate
 #   pip install -r infrastructure/testlab/control-node-requirements.txt
-#   ansible-galaxy collection install -r automation/ansible/requirements.yml
+#   ansible-galaxy collection install --no-deps -r automation/ansible/requirements.yml
 # =============================================================================
 ansible-core>=2.18
 pyvmomi>=8.0.3.0.1     # vSphere API (vmware.vmware, community.vmware)

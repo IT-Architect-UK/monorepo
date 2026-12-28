@@ -69,7 +69,7 @@ sudo git clone https://github.com/IT-Architect-UK/monorepo.git /opt/monorepo
 cd /opt/monorepo/automation/ansible
 
 # 3. Collections (community.docker is required and is not bundled)
-ansible-galaxy collection install -r requirements.yml
+ansible-galaxy collection install --no-deps -r requirements.yml
 
 # 4. Secrets — see "Before you run it" above
 ansible-vault create inventory/group_vars/espocrm/vault.yml

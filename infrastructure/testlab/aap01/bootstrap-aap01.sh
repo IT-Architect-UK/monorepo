@@ -76,7 +76,7 @@ export PYTHONWARNINGS="ignore:DSA is deprecated"
 source "$VENV_DIR/bin/activate"
 pip install --quiet --upgrade pip
 pip install --quiet -r "$REPO_DIR/infrastructure/testlab/control-node-requirements.txt"
-ansible-galaxy collection install --upgrade -r "$REPO_DIR/automation/ansible/requirements.yml" >/dev/null
+ansible-galaxy collection install --upgrade --no-deps -r "$REPO_DIR/automation/ansible/requirements.yml" >/dev/null
 ok "$(ansible --version | head -1)"
 
 # ── 5. Lab settings ──────────────────────────────────────────────────────────

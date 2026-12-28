@@ -3,52 +3,93 @@
 # requirements.yml — Ansible collections this repo depends on
 # =============================================================================
 # Install before running any playbook on a fresh controller:
-#   ansible-galaxy collection install -r requirements.yml
+#   ansible-galaxy collection install --no-deps -r requirements.yml
+#
+# Each comes from its own public source, at one fixed release, and not from
+# Ansible Galaxy: a new controller then gets what was tested here, also when
+# Galaxy is down. --no-deps keeps the installer from asking Galaxy for what a
+# collection needs in turn, so that is listed here too.
+#
+# To move to a newer release, change its version and test what uses it.
 # =============================================================================
 
 collections:
   # Used by roles/common (timezone) and others.
-  - name: community.general
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: 14.1.0
 
   # Used by roles/espocrm to manage the Compose stack. This is a NEW dependency
   # — nothing else in the repo used it before EspoCRM, so an existing toolbox
   # may not have it installed.
-  - name: community.docker
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
+    version: 5.4.2
+  # Needed by the two above.
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 1.1.5
 
   # Used by playbooks/provision-vm.yml (community.proxmox.proxmox_kvm).
-  - name: community.proxmox
+  - name: https://github.com/ansible-collections/community.proxmox.git
+    type: git
+    version: 2.1.0
 
   # Used by playbooks/distribute-ssh-key.yml (authorized_key lives here,
   # not in ansible-core).
-  - name: ansible.posix
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: 2.2.2
 
   # ── Test lab (infrastructure/testlab) ─────────────────────────────────────
   # vSphere: folders, tags, VMs and templates (vmware.vmware), plus datastore
   # file transfer and VM inventory (community.vmware). Their Python
   # dependencies are in infrastructure/testlab/control-node-requirements.txt.
-  - name: vmware.vmware
-  - name: community.vmware
+  - name: https://github.com/ansible-collections/vmware.vmware.git
+    type: git
+    version: 2.14.0
+  - name: https://github.com/ansible-collections/community.vmware.git
+    type: git
+    version: 7.0.0
   # Lab passwords from Bitwarden Secrets Manager (inventory/testlab/group_vars/all/bitwarden.yml).
-  # Needs the bitwarden-sdk Python package.
-  - name: bitwarden.secrets
+  # Needs the bitwarden-sdk Python package. Its source has no release tags:
+  # this is the commit that became 1.0.2.
+  - name: https://github.com/bitwarden/sm-ansible.git
+    type: git
+    version: 3cfa88f30014083cf87f05439db21255d2660296
   # Windows servers and the lab's Active Directory forest (testlab-identity.yml):
   # WinRM modules and DNS zones and records (ansible.windows), and the forest,
-  # DCs, sites, OUs, groups and users (microsoft.ad). They connect over WinRM,
-  # which needs pywinrm on the control node.
-  - name: ansible.windows
-  - name: microsoft.ad
-    # 1.11.0 added cs_template (the lab's certificate template).
-    version: ">=1.11.0"
+  # DCs, sites, OUs, groups, users and certificate templates (microsoft.ad).
+  # They connect over WinRM, which needs pywinrm on the control node.
+  - name: https://github.com/ansible-collections/ansible.windows.git
+    type: git
+    version: 3.10.0
+  - name: https://github.com/ansible-collections/microsoft.ad.git
+    type: git
+    version: 1.12.1
   # Monitoring (testlab-monitoring.yml). The Zabbix company's own collection has
   # the Linux agent and the servers it watches; the community's has the Zabbix
   # server and web pages, and sign-in.
-  - name: zabbix.zabbix
-    version: ">=1.6.0"
-  - name: community.zabbix
-    version: ">=4.4.1"
+  - name: https://github.com/zabbix/ansible-collection.git
+    type: git
+    version: v1.6.0
+  - name: https://github.com/ansible-collections/community.zabbix.git
+    type: git
+    version: 4.4.0
+  # Needed by those two: talking to Zabbix's API, and its database. (For MySQL
+  # and Windows, community.zabbix names more, which nothing here uses.)
+  - name: https://github.com/ansible-collections/ansible.netcommon.git
+    type: git
+    version: v8.8.1
+  - name: https://github.com/ansible-collections/ansible.utils.git
+    type: git
+    version: v6.1.1
+  - name: https://github.com/ansible-collections/community.postgresql.git
+    type: git
+    version: 5.1.5
   # Everything inside Ansible Automation Platform: sign-in, teams, roles, job
-  # templates (testlab-aap.yml). Red Hat's own collection, which it publishes
-  # for subscribers only, so it comes from its public source, fixed at one commit.
+  # templates (testlab-aap.yml). Red Hat publishes it for subscribers only, and
+  # its source has no release tags, so this is one commit.
   - name: https://github.com/ansible/ansible.platform.git
     type: git
     version: 541b256598a4bae049f638f1492624a5e2192da7
