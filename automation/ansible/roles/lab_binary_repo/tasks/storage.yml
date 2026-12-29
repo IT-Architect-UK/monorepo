@@ -72,6 +72,9 @@
     opts: defaults,nodev,nosuid
     state: mounted
 
+- name: Label it for SELinux
+  ansible.builtin.include_tasks: labels.yml
+
 # data, scripts and their working folders belong to root: only the two syncs
 # write them, and the container reads data and scripts read-only. evidence and the SFTPGo database belong to
 # the container's user.

@@ -204,7 +204,7 @@
       loop_control:
         label: "{{ item.hostname }}"
       vars:
-        lab_zabbix_groups: { monitoring: lab_zabbix_host, gitlab: lab_gitlab_host }
+        lab_zabbix_groups: { monitoring: lab_zabbix_host, gitlab: lab_gitlab_host, binary_repository: lab_binary_repository }
 
     # Once only in lab.sh all, where the network phase has just done this.
     - name: Let agents reach the monitoring server, and admin networks its web page
@@ -421,6 +421,16 @@
       ansible.builtin.include_role:
         name: lab_gitlab
         tasks_from: members
+
+# Also on a server that was built before the lab labelled its data disk.
+- name: Let monitoring see how the copies to the binary repository went
+  hosts: lab_binary_repository
+  gather_facts: false
+  tasks:
+    - name: Label their result files for SELinux
+      ansible.builtin.include_role:
+        name: lab_binary_repo
+        tasks_from: labels
 
 # ── Inside Zabbix ─────────────────────────────────────────────────────────────
 - name: Set up Zabbix

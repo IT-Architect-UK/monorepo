@@ -68,7 +68,7 @@ zabbix_export:
               parameters:
                 - '-1'
               error_handler: CUSTOM_VALUE
-              error_handler_params: '{"result":"missing","message":"there is no result file","finished":""}'
+              error_handler_params: '{"result":"missing","message":"the result file is not there or cannot be read","finished":""}'
           tags:
             - tag: component
               value: raw
@@ -107,10 +107,14 @@ zabbix_export:
               parameters:
                 - |
                   var last = JSON.parse(value);
-                  if (last.result !== 'ok') {
-                      throw 'not a good run';
+                  if (last.result === 'missing') {
+                      throw last.message;
                   }
-                  return Math.floor(Date.parse(last.finished) / 1000);
+                  return JSON.stringify(last.result === 'ok' ? {good: Math.floor(Date.parse(last.finished) / 1000)} : {});
+            # A copy that is running or has failed leaves the last good one standing.
+            - type: JSONPATH
+              parameters:
+                - $.good
               error_handler: DISCARD_VALUE
           master_item:
             key: 'vfs.file.contents["{$LAB.SEED.FILE}"]'
@@ -139,7 +143,7 @@ zabbix_export:
               parameters:
                 - '-1'
               error_handler: CUSTOM_VALUE
-              error_handler_params: '{"result":"missing","message":"there is no result file","finished":""}'
+              error_handler_params: '{"result":"missing","message":"the result file is not there or cannot be read","finished":""}'
           tags:
             - tag: component
               value: raw
@@ -178,10 +182,14 @@ zabbix_export:
               parameters:
                 - |
                   var last = JSON.parse(value);
-                  if (last.result !== 'ok') {
-                      throw 'not a good run';
+                  if (last.result === 'missing') {
+                      throw last.message;
                   }
-                  return Math.floor(Date.parse(last.finished) / 1000);
+                  return JSON.stringify(last.result === 'ok' ? {good: Math.floor(Date.parse(last.finished) / 1000)} : {});
+            # A copy that is running or has failed leaves the last good one standing.
+            - type: JSONPATH
+              parameters:
+                - $.good
               error_handler: DISCARD_VALUE
           master_item:
             key: 'vfs.file.contents["{$LAB.SCRIPTS.FILE}"]'

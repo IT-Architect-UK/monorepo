@@ -1,0 +1,16 @@
+---
+# =============================================================================
+# roles/lab_binary_repo — labels.yml: SELinux labels of the data disk
+# =============================================================================
+# A new file system has no labels, and what is made in it inherits that. Programs
+# that SELinux limits, such as the monitoring agent, may not read such files.
+# Labels the top folder and the result files of the two syncs. The folders below
+# it get theirs from Podman, or are read by nobody else.
+# =============================================================================
+
+- name: Give the repository's top folder and result files their SELinux label
+  ansible.builtin.command:
+    # -i: the result files are not there before the first sync.
+    argv: [restorecon, -i, -v, "{{ lab_binary_repo_root }}", "{{ lab_binary_repo_seed_status }}", "{{ lab_binary_repo_script_status }}"]
+  register: lab_binary_repo_labels
+  changed_when: lab_binary_repo_labels.stdout | length > 0
