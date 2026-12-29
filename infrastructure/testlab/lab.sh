@@ -336,19 +336,64 @@ follow_run() {
   show_summary
 }
 
-# A failed task is one long line that begins with everything the task was given.
-# Show only what it says went wrong, on lines of its own.
-reason_only() {
+# What went wrong in the log on standard input: the first failed step in full,
+# later ones on a line each. Leaves out failures that did not stop anything:
+# those a step ignores, and those the playbook recovered from. Each result is a
+# long line that begins with everything the step was given, so only the reason
+# is shown.
+failures() {
   python3 -c '
-import json, sys
-for line in sys.stdin:
-    head, found, result = line.rstrip("\n").partition(" => ")
+import json, re, sys
+
+steps, recap, broken, block, spread = [], {}, [], None, False
+for number, line in enumerate(sys.stdin, 1):
+    line = line.rstrip("\n")
+    if re.match(r"(TASK|RUNNING HANDLER|PLAY) \[|PLAY RECAP", line):
+        block = {"line": number, "name": line.rstrip("* "), "failed": [], "ignored": False}
+        steps.append(block)
+    elif re.match(r"\[?ERROR\b", line):
+        broken.append((number, line))
+    result = re.match(r"(?:fatal|failed): \[([^\] ]+)[^\]]*\](.*?) => (.*)", line)
+    counts = re.match(r"(\S+)\s+: ok=.*unreachable=(\d+)\s+failed=(\d+)", line)
+    if counts:
+        recap[counts[1]] = counts[2] != "0" or counts[3] != "0"
+    elif result and block:
+        block["failed"].append([result[1], result[2], result[3]])
+        spread = result[3] == "{"   # over the next lines, up to a lone bracket
+    elif line == "...ignoring" and block:
+        block["ignored"] = True
+    elif spread:
+        block["failed"][-1][2] += line
+        spread = line != "}"
+
+def reason(text):
     try:
-        told = json.loads(result) if found else {}
+        told = json.loads(text)
     except ValueError:
-        told = {}
-    reasons = [str(told[key]).strip() for key in ("msg", "stderr") if told.get(key)] if isinstance(told, dict) else []
-    print(head, *dict.fromkeys(reasons), sep="\n") if reasons else print(line, end="")
+        return text
+    return "\n".join(dict.fromkeys(str(told[key]).strip() for key in ("msg", "stderr") if told.get(key))) or text
+
+found = []
+for step in steps:
+    left = [(host, reason(text)) for host, state, text in step["failed"]
+            if recap.get(host, True) and (not step["ignored"] or "UNREACHABLE" in state)]
+    if left:
+        found.append((step, left))
+if found:
+    (step, left), later = found[0], found[1:]
+    print("Line {line}: {name}".format(**step))
+    said = {}
+    for host, why in left:
+        said.setdefault(why, []).append(host)
+    for why, hosts in list(said.items())[:3]:
+        print(", ".join(dict.fromkeys(hosts)) + ": " + why[:700])
+    if later:
+        print("\nFailed after that:")
+    for step, left in later[:5]:
+        print("Line {line}: {name}: ".format(**step) + ", ".join(dict.fromkeys(host for host, _ in left)))
+else:
+    for number, line in broken[:3]:
+        print(f"Line {number}: {line[:700]}")
 '
 }
 
@@ -371,9 +416,8 @@ show_summary() {
     echo "STOPPED before it finished."
   elif [[ "$rc" -ne 0 ]]; then
     echo "FAILED (exit code $rc). First failure:"
-    # The task name line and the error, without the full dump.
-    grep -n -m 1 -B 3 -A 6 -E '^(fatal|failed):|FAILED!|ERROR!' \
-      < <(sed "1,${start}s/.*//" "$run_log") | reason_only | cut -c1-1500 || true
+    # Blank lines in place of earlier phases keep the line numbers right.
+    failures < <(sed "1,${start}s/.*//" "$run_log") || true
   fi
   echo
   echo "Full log: $run_log"
@@ -527,6 +571,11 @@ export ANSIBLE_CALLBACK_PLUGINS="$ANSIBLE_DIR/playbooks/testlab/callback_plugins
 # Ansible's own SSH options, plus a check that the other side still answers: a
 # connection that dies is reported within a minute instead of waiting forever.
 export ANSIBLE_SSH_ARGS="-C -o ControlMaster=auto -o ControlPersist=60s -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+
+# A phase is chosen by its tag, which Ansible passes on to every step in it. That
+# would also run the steps a collection marks "never", such as its self-tests.
+# Only ipv6 has that mark itself, so that it runs when named and not with "all".
+if [[ "$PHASE" != ipv6 ]]; then export ANSIBLE_SKIP_TAGS=never; fi
 
 echo "Code: $(git -C "$REPO_DIR" log -1 --format='%h %s')" > "$log"
 # In a session of its own, so it goes on when this window closes.

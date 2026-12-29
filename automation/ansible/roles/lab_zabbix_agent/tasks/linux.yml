@@ -20,6 +20,35 @@
   retries: "{{ lab_download_retries }}"
   delay: "{{ lab_download_retry_seconds }}"
 
+# Before the agent starts.
+- name: Make the lab's settings folder
+  ansible.builtin.file:
+    path: /etc/testlab
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy what SELinux has to allow the agent
+  ansible.builtin.copy:
+    src: testlab_zabbix_agent.cil
+    dest: /etc/testlab/testlab_zabbix_agent.cil
+    owner: root
+    group: root
+    mode: "0644"
+  register: lab_zabbix_agent_policy
+
+- name: See what the lab has allowed already
+  ansible.builtin.command: semodule --list
+  register: lab_zabbix_agent_policies
+  changed_when: false
+
+- name: Allow it
+  ansible.builtin.command:
+    argv: [semodule, --install, /etc/testlab/testlab_zabbix_agent.cil]
+  when: lab_zabbix_agent_policy is changed or 'testlab_zabbix_agent' not in lab_zabbix_agent_policies.stdout_lines
+  changed_when: true
+
 - name: Install and set up the agent
   ansible.builtin.include_role:
     name: zabbix.zabbix.agent
@@ -34,6 +63,8 @@
     agent_param_tlsconnect: psk
     agent_param_tlsaccept: [psk]
     agent_param_tlspskidentity: "agent-{{ inventory_hostname }}"
+    # Beside its settings. SELinux keeps it from the collection's own place.
+    agent_param_tlspskfile: /etc/zabbix/zabbix_agent2.psk
     agent_tls_psk_value: "{{ lab_zabbix_agent_keys[inventory_hostname] }}"
 
 - name: Make sure it runs, now and after a restart
@@ -41,3 +72,10 @@
     name: zabbix-agent2
     state: started
     enabled: true
+
+# A start counts as good even if the agent gives up a moment later, and then
+# starts over and over. Better to hear why now than after the tests' long wait.
+- name: See that it keeps running
+  ansible.builtin.shell:
+    cmd: sleep 5; systemctl is-active --quiet zabbix-agent2 || { tail -n 3 /var/log/zabbix/zabbix_agent2.log >&2; exit 1; }
+  changed_when: false

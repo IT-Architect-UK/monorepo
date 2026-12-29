@@ -2,17 +2,33 @@
 # =============================================================================
 # roles/lab_zabbix_agent — linux_remove.yml: take the agent off a RHEL server
 # =============================================================================
-# Undoes linux.yml: the package, its settings, key and log, and the package
-# repository. Does nothing on a server without them.
+# Undoes linux.yml: the package, its settings, key and log, the package
+# repository, and what SELinux was told to allow. Does nothing on a server
+# without them.
 # =============================================================================
 
 - name: Remove the agent and the tools that came with it
   ansible.builtin.dnf:
-    name: [zabbix-agent2, zabbix-get, zabbix-sender]
+    name: [zabbix-agent2, zabbix-get, zabbix-sender, zabbix-selinux-policy]
     state: absent
+
+- name: See if SELinux still allows what it needed
+  ansible.builtin.command: semodule --list
+  register: lab_zabbix_agent_policies
+  changed_when: false
+
+- name: Take that back
+  ansible.builtin.command: semodule --remove testlab_zabbix_agent
+  when: "'testlab_zabbix_agent' in lab_zabbix_agent_policies.stdout_lines"
+  changed_when: true
 
 - name: Remove its files and the package repository
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
-  loop: [/etc/zabbix, /var/log/zabbix, /etc/yum.repos.d/zabbix-managed.repo]
+  loop:
+    - /etc/zabbix
+    - /var/lib/zabbix
+    - /var/log/zabbix
+    - /etc/yum.repos.d/zabbix-managed.repo
+    - /etc/testlab/testlab_zabbix_agent.cil

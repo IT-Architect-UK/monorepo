@@ -105,7 +105,9 @@
         detail: >-
           {{ 'all ' ~ lab_zabbix_test_items.json.result | default([]) | length ~ ' of the lab''s own have an answer'
              if lab_zabbix_test_silent | length == 0
-             else lab_zabbix_test_silent | length ~ ' without an answer: ' ~ lab_zabbix_test_silent[:5] | join('; ') }}
+             else lab_zabbix_test_silent | length ~ ' without an answer'
+                  ~ (': ' ~ lab_zabbix_test_silent_here | join('; ') if lab_zabbix_test_silent_here | length > 0
+                     else ', all on the servers that do not report') }}
       - check: alarms
         ok: "{{ lab_zabbix_test_seen == [1, 0] }}"
         detail: >-
@@ -117,3 +119,10 @@
       {{ lab_resource_servers | map(attribute='hostname')
          | difference(lab_zabbix_test_hosts.json.result | default([]) | selectattr('active_available', 'equalto', '1')
                       | map(attribute='host')) }}
+    # Without those of servers that do not report at all.
+    lab_zabbix_test_silent_here: >-
+      {%- set found = [] -%}
+      {%- for check in lab_zabbix_test_silent if check.split(' ')[0] not in lab_zabbix_test_missing -%}
+      {%-   set _ = found.append(check) -%}
+      {%- endfor -%}
+      {{ found }}

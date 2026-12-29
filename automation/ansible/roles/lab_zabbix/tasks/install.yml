@@ -98,6 +98,17 @@
     target_opts: --single-transaction --set ON_ERROR_STOP=1
   when: not lab_zabbix_tables.query_result[0].there
 
+# PostgreSQL does so by itself, but only after a while. Until then Zabbix can
+# take minutes over one question, longer than the next steps wait.
+- name: Let the database learn what is in them
+  community.postgresql.postgresql_query:
+    login_host: localhost
+    login_user: "{{ lab_zabbix_db_user }}"
+    login_password: "{{ lab_zabbix_passwords.database }}"
+    login_db: "{{ lab_zabbix_db_name }}"
+    query: ANALYZE
+  when: not lab_zabbix_tables.query_result[0].there
+
 # ── Zabbix ────────────────────────────────────────────────────────────────────
 - name: Set up the Zabbix server
   ansible.builtin.include_role:

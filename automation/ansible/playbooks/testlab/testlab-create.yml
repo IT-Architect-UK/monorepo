@@ -7,7 +7,10 @@
 #
 #   cd automation/ansible
 #   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml
-#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml --tags sources
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-create.yml --tags sources --skip-tags never
+#
+# Without --skip-tags never, a phase also runs the steps that the collections it
+# uses mark "never", such as their self-tests. lab.sh sees to it.
 #
 # Every phase is idempotent: re-running after a failure picks up where it
 # stopped. testlab-destroy.yml is the matching teardown.

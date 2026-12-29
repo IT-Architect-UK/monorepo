@@ -1,0 +1,30 @@
+; =============================================================================
+; testlab_zabbix_agent.cil — what SELinux also lets Zabbix agent 2 do
+; =============================================================================
+; Installed by roles/lab_zabbix_agent. SELinux stays on and the agent stays in
+; its own domain, zabbix_agent_t. These are only the rights that the lab's
+; checks need and Red Hat's policy does not give that domain.
+; =============================================================================
+
+; Its own sockets in /run/zabbix.
+(allow zabbix_agent_t zabbix_var_run_t (sock_file (create getattr setattr unlink write)))
+
+; The time and result of the last copies, in /srv/repo (FILE01) and
+; /var/lib/testlab-gitlab (GITLAB01). Files only root can read stay closed.
+(allow zabbix_agent_t var_t (file (getattr open read ioctl lock)))
+(allow zabbix_agent_t var_lib_t (file (getattr open read ioctl lock)))
+
+; The web page of GitLab on port 8080, and the certificates of the domain
+; controllers (LDAPS) and WSUS (8531).
+(allow zabbix_agent_t http_cache_port_t (tcp_socket (name_connect)))
+(allow zabbix_agent_t ldap_port_t (tcp_socket (name_connect)))
+(allow zabbix_agent_t unreserved_port_t (tcp_socket (name_connect)))
+
+; Which services run, and which have failed.
+(allow zabbix_agent_t init_t (system (status)))
+(allow zabbix_agent_t systemd_unit_file_type (service (status)))
+
+; Which packages are installed: it runs rpm to list them, which only reads.
+(allow zabbix_agent_t rpm_exec_t (file (execute execute_no_trans getattr map open read)))
+(allow zabbix_agent_t rpm_var_lib_t (dir (getattr lock open read search)))
+(allow zabbix_agent_t rpm_var_lib_t (file (getattr lock map open read)))

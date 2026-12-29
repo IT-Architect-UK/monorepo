@@ -81,6 +81,8 @@ off (`lab_zabbix_quiet_triggers` in the role's defaults).
 - **A key for each server.** The lab makes up a key of its own for every agent's encrypted
   connection. They are in `~/.config/testlab/zabbix` on AAP01, with the other passwords the
   phase made up. Nothing goes into Bitwarden.
+- **SELinux stays on.** On the Linux servers it limits the agent to what the checks need
+  ([which rights, and why](../../../automation/ansible/roles/lab_zabbix_agent/README.md#selinux)).
 - **One account that can only read.** `svc-zabbix` looks people up in AD and reads job
   results in AAP.
 
