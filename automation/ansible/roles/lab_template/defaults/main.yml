@@ -5,7 +5,7 @@
 # What a template is made of (edition, image, address, VMware Tools version) is
 # in inventory/testlab/group_vars/all/lab.yml, under lab_template_*.
 
-# Seconds Sysprep gets to finish and shut the build server down.
+# Seconds Sysprep gets to finish.
 lab_template_sysprep_timeout: 1800
 
 # What a server made from the template may have that Windows, as Setup leaves

@@ -12,41 +12,46 @@
     name: "{{ lab_template_build_vm_name }}"
   register: lab_template_build_vm
 
-- name: Wait for Sysprep to finish and shut it down
+# Sysprep takes the network and the password away, so its script reports through
+# VMware Tools: vCenter shows the last report as a setting of the VM.
+- name: Wait for Sysprep, then shut the server down
+  vars:
+    lab_template_sysprep_report: >-
+      {{ (lab_template_build_state.instance.advanced_settings | default({}))['guestinfo.lab.sysprep']
+         | default('nothing reported') }}
   block:
-    - name: Wait until it is off
+    - name: Wait until Sysprep has worked or failed
       community.vmware.vmware_guest_info:
         datacenter: "{{ lab_vcenter_datacenter }}"
         moid: "{{ lab_template_build_vm.instance.moid }}"
       register: lab_template_build_state
-      until: lab_template_build_state.instance.hw_power_status | default('') == 'poweredOff'
-      retries: "{{ (lab_template_sysprep_timeout | int / 30) | round(0, 'ceil') | int }}"
+      until: lab_template_sysprep_report is match('DONE|FAILED')
+      # Ten minutes more than Sysprep gets: the restart, and the script speaks first.
+      retries: "{{ ((lab_template_sysprep_timeout | int + 600) / 30) | round(0, 'ceil') | int }}"
       delay: 30
+      failed_when: lab_template_sysprep_report is match('FAILED')
+
+    - name: Shut it down through VMware Tools
+      vmware.vmware.vm_powerstate:
+        moid: "{{ lab_template_build_vm.instance.moid }}"
+        state: shutdown-guest
+        timeout: 600
 
   rescue:
-    # Sysprep left the way in open if it did not work.
-    - name: Read why not
-      ansible.windows.win_command:
-        argv: [cmd.exe, /c, type, 'C:\Windows\Temp\lab-sysprep.log']
-      delegate_to: "{{ lab_template_build_vm_name }}"
-      register: lab_template_sysprep_log
-      changed_when: false
-      failed_when: false
-      ignore_unreachable: true
-
     - name: Save a screenshot of its console
       community.vmware.vmware_guest_screenshot:
         datacenter: "{{ lab_vcenter_datacenter }}"
         moid: "{{ lab_template_build_vm.instance.moid }}"
-        local_path: "{{ lab_log_dir }}"
+        local_path: "{{ lab_log_dir }}/{{ lab_template_build_vm_name }}-console.png"
       register: lab_template_screenshot
       failed_when: false
 
     - name: Stop with the reason
       ansible.builtin.fail:
         msg: >-
-          Sysprep did not finish on {{ lab_template_build_vm_name }} within {{ lab_template_sysprep_timeout }} seconds.
-          Its log: {{ lab_template_sysprep_log.stdout | default('could not be read', true) }}
+          Sysprep or the shutdown after it did not finish on {{ lab_template_build_vm_name }}.
+          Last report from the server: {{ lab_template_sysprep_report }}.
+          {{ ansible_failed_result.msg | default('') }}
           Console screenshot: {{ lab_template_screenshot.screenshot_info.download_local_path | default('not available') }}
 
 - name: Rename it, take the Windows ISO out and turn it into a template

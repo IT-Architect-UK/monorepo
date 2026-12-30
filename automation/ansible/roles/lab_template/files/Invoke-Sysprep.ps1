@@ -1,31 +1,48 @@
 <#
 .SYNOPSIS
-    Turns the build server into something that can be cloned, then shuts it down.
+    Takes the build server's identity out of Windows, so that it can be cloned.
 
 .DESCRIPTION
     1. Removes what the build left behind: cached answer files, the automatic
-       logon, the first-logon log.
-    2. Runs Sysprep, which takes the server's identity out of Windows.
-    3. Only when that worked, removes the lab's way in (the WinRM listener, its
-       certificate and its firewall rule) and shuts down.
+       logon, the first-logon log, the C:\Windows.old that Setup makes even on an
+       empty disk.
+    2. Removes the lab's way in: the WinRM listener, its certificate and its
+       firewall rule.
+    3. Runs Sysprep and checks its result.
 
-    The shutdown is the signal to the control node that all of it worked. If
-    anything fails the server stays on, with WinRM as it was, and the reason is
-    in C:\Windows\Temp\lab-sysprep.log.
+    Sysprep takes the network adapter and the Administrator password away while
+    Windows keeps running, so nothing can sign in to ask how it went. The script
+    therefore reports each step to vCenter, through VMware Tools, as the VM
+    setting named in $setting. The control node reads it there, and shuts the
+    server down when it starts with DONE. FAILED is followed by the reason.
 
-    Runs as Administrator. Sysprep run as SYSTEM can leave Windows Server 2025
+    Runs on the desktop of Administrator, from the scheduled task that
+    tasks/generalize.yml makes. Sysprep removes that account's apps, which
+    Windows refuses (0x80073d19, "a user was logged off") when the account is
+    only signed in over WinRM. Run as SYSTEM, it can leave Windows Server 2025
     with a black screen.
 #>
-param([Parameter(Mandatory)] [string] $BuildLogs)
+param(
+    [Parameter(Mandatory)] [string] $BuildLogs,
+    [Parameter(Mandatory)] [string] $TaskName,
+    # Seconds Sysprep gets.
+    [Parameter(Mandatory)] [int] $Timeout
+)
 $ErrorActionPreference = 'Stop'
-$log = 'C:\Windows\Temp\lab-sysprep.log'
+$setting = 'guestinfo.lab.sysprep'
+$tools = "$env:ProgramFiles\VMware\VMware Tools\vmtoolsd.exe"
+$sysprep = 'C:\Windows\System32\Sysprep'
 
-function Write-Log([string] $Message) {
-    Add-Content -Path $log -Value "$(Get-Date -Format 'HH:mm:ss') $Message"
+function Send-Report([string] $Message) {
+    # One line, without the characters that would break the quoted command.
+    $text = ($Message -replace '"', "'" -replace '\s+', ' ').Trim()
+    $text = $text.Substring(0, [Math]::Min($text.Length, 3000)).TrimEnd('\')
+    & $tools --cmd "info-set $setting $text" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "VMware Tools could not report to vCenter (exit code $LASTEXITCODE)." }
 }
 
 try {
-    Set-Content -Path $log -Value "Sysprep as $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
+    Send-Report "Started as $([Security.Principal.WindowsIdentity]::GetCurrent().Name)"
 
     # -- What the build left behind --------------------------------------------
     # A cached answer file would be used again in place of each clone's own.
@@ -41,17 +58,13 @@ try {
     if (Test-Path -Path "$BuildLogs\firstlogon.log") {
         Move-Item -Path "$BuildLogs\firstlogon.log" -Destination "$BuildLogs\template.log" -Force
     }
-    Write-Log 'Build traces removed.'
-
-    # -- Sysprep ---------------------------------------------------------------
-    # /quit instead of /shutdown, so the result can be checked first.
-    $sysprep = 'C:\Windows\System32\Sysprep'
-    $process = Start-Process -FilePath "$sysprep\sysprep.exe" -ArgumentList '/generalize /oobe /quit /quiet' -Wait -PassThru
-    $state = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State').ImageState
-    Write-Log "Sysprep ended with $($process.ExitCode), image state $state."
-    if ($state -ne 'IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE') {
-        $reasons = Get-Content -Path "$sysprep\Panther\setuperr.log" -Tail 15 -ErrorAction SilentlyContinue
-        throw "Sysprep did not finish. $($reasons -join "`n")"
+    # Setup owns this folder, so it takes a change of owner and rights first.
+    $old = 'C:\Windows.old'
+    if (Test-Path -Path $old) {
+        takeown.exe /F $old /A /R /SKIPSL /D Y | Out-Null
+        icacls.exe $old /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L /Q | Out-Null
+        cmd.exe /c rd /s /q $old
+        if (Test-Path -Path $old) { throw "$old could not be removed." }
     }
 
     # -- The lab's way in ------------------------------------------------------
@@ -60,12 +73,29 @@ try {
     Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Listener\*+HTTPS' -Recurse -Force
     Get-ChildItem -Path 'Cert:\LocalMachine\My' | Where-Object FriendlyName -eq 'Lab WinRM (self-signed)' | Remove-Item
     Get-NetFirewallRule -Name 'Lab-WinRM-HTTPS-In' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-    # Ansible's own notes on this script are in the last of these.
-    $PSCommandPath, $log, "$env:USERPROFILE\.ansible_async" |
-        Where-Object { Test-Path -Path $_ } | Remove-Item -Recurse -Force
-    Stop-Computer -Force
+
+    # -- Sysprep ---------------------------------------------------------------
+    Send-Report 'Sysprep is running'
+    # /quit instead of /shutdown, so the result can be checked first. Not
+    # Start-Process -Wait, which also waits for everything Sysprep starts.
+    $process = Start-Process -FilePath "$sysprep\sysprep.exe" -ArgumentList '/generalize /oobe /quit /quiet' -PassThru
+    $ended = $process.WaitForExit($Timeout * 1000)
+    $state = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State').ImageState
+    if (-not $ended) { throw "Sysprep was still running after $Timeout seconds, image state $state." }
+    if ($state -ne 'IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE') { throw "Sysprep ended with image state $state." }
+
+    # This script and its task last, after the report, in case Windows ends the
+    # script with its task. The test server is checked for both.
+    Send-Report 'DONE'
+    Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 }
 catch {
-    Write-Log "FAILED: $($_.Exception.Message)"
+    $reason = $_.Exception.Message
+    # The end of Sysprep's own logs: errors first, then the last steps.
+    $logs = foreach ($name in 'setuperr.log', 'setupact.log') {
+        "$name`: $((Get-Content -Path "$sysprep\Panther\$name" -Tail 8 -ErrorAction SilentlyContinue) -join ' | ')"
+    }
+    Send-Report "FAILED: $reason $($logs -join ' ')"
     exit 1
 }

@@ -40,6 +40,14 @@ The router also serves the rest of the network, so the automation is fenced in:
 | Manual rollback | If the control node loses the firewall altogether, revert in **System › Configuration › History** on the firewall, or restore the saved `config.xml`. OPNsense 26.x has no API timer that rolls back on its own, so lab rules must never block the control node's path to the firewall. |
 | Clean removal | `testlab-destroy.yml` deletes every `LAB_` object and nothing else. |
 
+## Packet size on the VLAN interfaces
+
+If the router port that carries the VLANs has an MTU below 1500, give the lab's
+server VLAN interface the same MTU, and an MSS 40 lower (for example 1492 and
+1452). Without that, large packets between the VLANs are lost without an error:
+ping and sign-in work, but WinRM stops with a read timeout. This is a setting of
+the VLAN interface itself, so the lab's automation does not change it.
+
 ## Rollout
 
 The lab moves to default block in stages, so nothing breaks at once:

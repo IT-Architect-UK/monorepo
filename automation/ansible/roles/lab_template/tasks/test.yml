@@ -84,6 +84,13 @@
           {{ lab_template_server.ToolsStatus == 'Running'
              and lab_template_server.ToolsVersion is match(lab_vmware_tools_version | regex_escape ~ '([^0-9]|$)') }}
         detail: "{{ lab_template_server.ToolsVersion or 'not installed' }}, {{ lab_template_server.ToolsStatus | lower or 'no service' }}"
+      - check: VMware drivers
+        ok: >-
+          {{ lab_template_server.NetworkCards | select('search', '(?i)vmxnet3') | length > 0
+             and lab_template_server.DisplayCards | select('search', '(?i)vmware') | length > 0 }}
+        detail: >-
+          network {{ lab_template_server.NetworkCards | join(', ') or 'NONE' }},
+          display {{ lab_template_server.DisplayCards | join(', ') or 'NONE' }}
       - check: IPv6
         ok: "{{ (lab_template_server.Ipv6Setting == 255 and lab_template_server.Ipv6Addresses | length == 0) == lab_disable_ipv6 | bool }}"
         detail: >-

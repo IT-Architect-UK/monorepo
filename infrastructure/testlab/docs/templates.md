@@ -63,6 +63,7 @@ control node.
 | Own identity | The server has its own name, address and password, and another security ID than the build server |
 | Drives | D: is the data disk, and the DVD drive is Z: |
 | VMware Tools | It runs, in the wanted version |
+| VMware drivers | The network and display adapters work with VMware's own drivers |
 | IPv6 | It is still off after Sysprep |
 | UK settings | System locale and time zone survived Sysprep |
 | Clean start | The server restarted, nothing of the build is left on it, and the desktop did not crash |
@@ -87,7 +88,7 @@ repeats the tests, not the build.
 | Where it stops | What to look at |
 |----------------|-----------------|
 | Windows Setup | The console screenshot named in the message, in `~/testlab-logs/` |
-| Sysprep | The message has the end of Sysprep's own error log |
+| Sysprep | The message has the server's last report and the end of Sysprep's own logs. They come through VMware Tools, because Sysprep takes the network and the password away |
 | Stock Windows | The summary lists each difference. Either the change should not be there, or it belongs on the list of expected ones |
 
 ## Settings

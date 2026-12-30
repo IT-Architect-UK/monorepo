@@ -70,7 +70,7 @@
       community.vmware.vmware_guest_screenshot:
         datacenter: "{{ lab_vcenter_datacenter }}"
         moid: "{{ lab_windows_iso_install_moid }}"
-        local_path: "{{ lab_log_dir }}"
+        local_path: "{{ lab_log_dir }}/{{ lab_windows_iso_install_name }}-console.png"
       register: lab_windows_iso_install_screenshot
       failed_when: false
 

@@ -13,8 +13,8 @@ The installs themselves are done by `lab_windows_iso_install`. The playbook
 | `plan` | control node | Compares fingerprints and sets `lab_template_action`: `none`, `test` or `build` |
 | `clear` | control node | Deletes what a failed run left behind |
 | `tools` | control node | Puts the wanted VMware Tools ISO on the datastore |
-| `generalize` | build server | Keeps the record of stock Windows and starts `Invoke-Sysprep.ps1` |
-| `seal` | control node | Waits for Sysprep, then turns the server into a candidate template |
+| `generalize` | build server | Keeps the record of stock Windows and restarts it into `Invoke-Sysprep.ps1` |
+| `seal` | control node | Waits for Sysprep's report, shuts the server down and turns it into a candidate template |
 | `test`, `test_domain` | test server | Runs the tests and collects `lab_template_checks` |
 | `forget` | domain controller | Removes the test server's computer account and DNS record |
 | `release` | control node | Deletes the test server; releases the candidate if every test passed |
