@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# roles/lab_template — test_domain.yml: join the domain, and leave it again
+# =============================================================================
+# Sets lab_template_domain_error: what went wrong, or empty. forget.yml removes
+# the computer account and DNS record afterwards.
+# =============================================================================
+
+- name: Assume the best
+  ansible.builtin.set_fact:
+    lab_template_domain_error: ""
+
+- name: Join and leave
+  block:
+    - name: Join it to {{ lab_domain }}
+      ansible.builtin.include_role:
+        name: lab_windows_member
+      vars:
+        lab_windows_member_ou: "{{ lab_ad_computers_ou }}"
+        lab_windows_member_admin_password: "{{ lab_template_admin_password }}"
+
+    - name: Check the domain accepts it as a member
+      ansible.windows.win_powershell:
+        script: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-ComputerSecureChannel)) { throw 'The domain does not accept this computer.' }
+      changed_when: false
+
+    - name: Take it out of the domain
+      microsoft.ad.membership:
+        workgroup_name: WORKGROUP
+        domain_admin_user: "Administrator@{{ lab_domain }}"
+        domain_admin_password: "{{ lab_template_admin_password }}"
+        state: workgroup
+        reboot: true
+
+  rescue:
+    - name: Remember what went wrong
+      ansible.builtin.set_fact:
+        lab_template_domain_error: "{{ ansible_failed_task.name }}: {{ ansible_failed_result.msg | default('no reason given') }}"

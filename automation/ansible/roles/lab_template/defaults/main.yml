@@ -1,0 +1,21 @@
+---
+# =============================================================================
+# roles/lab_template — defaults
+# =============================================================================
+# What a template is made of (edition, image, address, VMware Tools version) is
+# in inventory/testlab/group_vars/all/lab.yml, under lab_template_*.
+
+# Seconds Sysprep gets to finish and shut the build server down.
+lab_template_sysprep_timeout: 1800
+
+# What a server made from the template may have that Windows, as Setup leaves
+# it, does not. The build fails on anything else that differs. "item" is a
+# regular expression for the whole item name, as in "service: VMTools".
+#
+# Differences outside what is compared (locale, disks, IPv6) are listed with
+# these in infrastructure/testlab/docs/templates.md.
+lab_template_expected_differences:
+  - item: 'service: (VMTools|VGAuthService|vm3dservice|vmvss)'
+    why: VMware Tools
+  - item: 'firewall: Lab-WinRM-HTTPS-In'
+    why: WinRM for the control node, set on each server at its first start

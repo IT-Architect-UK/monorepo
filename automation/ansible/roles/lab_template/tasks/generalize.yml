@@ -1,0 +1,47 @@
+---
+# =============================================================================
+# roles/lab_template — generalize.yml: take the identity out of the build server
+# =============================================================================
+# Runs on the build server. Keeps its record of stock Windows on the control
+# node, then starts files/Invoke-Sysprep.ps1, which shuts the server down when
+# it has worked. seal.yml waits for that.
+# =============================================================================
+
+- name: Read the record of Windows as Setup left it
+  ansible.builtin.slurp:
+    src: "{{ lab_windows_data_drive_letter }}:\\BuildLogs\\stock.json"
+  register: lab_template_stock
+
+- name: Keep it on the control node
+  ansible.builtin.copy:
+    content: "{{ lab_template_stock.content | b64decode }}"
+    dest: "{{ lab_template_records_dir }}/{{ lab_template_name }}-stock.json"
+    mode: "0600"
+  delegate_to: localhost
+
+- name: Copy the Sysprep script
+  ansible.windows.win_copy:
+    src: Invoke-Sysprep.ps1
+    dest: C:\Windows\Temp\lab-sysprep.ps1
+
+# As Administrator with a full sign-in, not as SYSTEM. In the background,
+# because it ends by closing the way in that Ansible uses.
+- name: Start Sysprep
+  ansible.windows.win_command:
+    argv:
+      - powershell.exe
+      - -NoProfile
+      - -ExecutionPolicy
+      - Bypass
+      - -File
+      - C:\Windows\Temp\lab-sysprep.ps1
+      - -BuildLogs
+      - "{{ lab_windows_data_drive_letter }}:\\BuildLogs"
+  async: "{{ lab_template_sysprep_timeout }}"
+  poll: 0
+  changed_when: true
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: Administrator
+  vars:
+    ansible_become_password: "{{ ansible_password }}"

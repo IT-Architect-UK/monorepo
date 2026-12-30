@@ -5,3 +5,6 @@
 
 # OU for the computer account, relative to the domain (e.g. "OU=Resource,OU=Domain Servers").
 lab_windows_member_ou: OU=Resource,OU=Domain Servers
+
+# Password of the domain Administrator. The default is the server's own.
+lab_windows_member_admin_password: "{{ ansible_password }}"

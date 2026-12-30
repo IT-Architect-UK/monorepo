@@ -222,7 +222,7 @@ idempotent: running it again changes only what is not yet as it should be.
 | GitLab | `gitlab` | GITLAB01 and RUNNER01: a copy of this repository, the team script repositories, and their sync to FILE01: [docs/gitlab.md](docs/gitlab.md) | Built |
 | Automation platform | `aap` | Ansible Automation Platform on AAP01: web page, sign-in with lab accounts, teams and the first jobs: [docs/aap.md](docs/aap.md) | Built |
 | Monitoring | `monitoring` | ZABBIX01: Zabbix, an agent on every server, sign-in with lab accounts and one dashboard: [docs/monitoring.md](docs/monitoring.md) | Built |
-| Templates | `templates` | Windows Server 2025 golden templates (build layers 1 to 3) | Planned |
+| Golden template | `templates` | A near-stock Windows Server 2025 template (build layers 1 to 3), tested on a clone before it is released: [docs/templates.md](docs/templates.md) | Built |
 | Server builds | `servers` | CSV deployment with build layers 4 to 10 | Planned |
 
 ## IPv6
@@ -255,7 +255,7 @@ changing anything, add `--check`.
 
 To undo one phase and keep the rest, for example to rebuild step 4 without
 touching the DCs: `lab.sh destroy repositories`, `lab.sh destroy gitlab`,
-`lab.sh destroy aap` or `lab.sh destroy monitoring`. A server that was built again
+`lab.sh destroy aap`, `lab.sh destroy monitoring` or `lab.sh destroy templates`. A server that was built again
 needs a new monitoring agent: run `lab.sh monitoring` after its own phase.
 
 Each destroy also removes its servers from your Red Hat account. To clear older

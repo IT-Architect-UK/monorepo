@@ -13,8 +13,10 @@ lab_firewall_prefix: LAB_
 lab_firewall_policy_file: "{{ lab_data_dir }}/firewall-policy.yml"
 
 # Servers, each with an ip_address and the os and role that decide its groups.
-# The server build step adds its own here.
-lab_firewall_servers: "{{ lab_resource_servers }}"
+# The golden template is built and tested at an address of its own.
+lab_firewall_servers: >-
+  {{ lab_resource_servers
+     + [{'ip_address': lab_template_build_ip, 'os': 'Windows Server 2025', 'role': 'template_build'}] }}
 
 # First rule sequence number. Lab rules are numbered upwards from here.
 lab_firewall_sequence_start: 1000

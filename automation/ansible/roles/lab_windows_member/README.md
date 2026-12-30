@@ -16,6 +16,7 @@ alone, so the role is safe to run every time.
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `lab_windows_member_ou` | `OU=Resource,OU=Domain Servers` | OU for the computer account, relative to the domain |
+| `lab_windows_member_admin_password` | `ansible_password` | Password of the domain Administrator, for a server that has another one of its own |
 | `lab_domain` | from `lab.yml` | Domain to join |
 
 The server must already use the lab DCs for DNS, as every lab server built

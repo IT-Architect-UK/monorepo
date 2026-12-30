@@ -1,0 +1,333 @@
+---
+# =============================================================================
+# testlab-templates.yml — the Windows Server 2025 golden template
+# =============================================================================
+# Makes the template that every later Windows server is cloned from. It is as
+# close to stock Windows as it can be; what differs is listed in
+# infrastructure/testlab/docs/templates.md, and tested here:
+#
+#   1. checks everything it depends on, and whether there is anything to do
+#   2. installs Windows from the ISO, and records how Setup left it
+#   3. runs Sysprep and keeps the result as a candidate template
+#   4. makes a test server from the candidate, tests it and deletes it. One of
+#      the tests compares it with the record of step 2
+#   5. releases the candidate if every test passed; otherwise the previous
+#      template stays in use
+#
+# Running it again with the same ISO, VMware Tools and settings does nothing.
+# After a failed test it only repeats the test, not the build.
+# Usually run through infrastructure/testlab/lab.sh templates, or:
+#
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-templates.yml
+#
+# Needs the network and identity phases first.
+# =============================================================================
+
+- name: Check, then build
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+
+  tasks:
+    - name: Make the folders for logs and records
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop: ["{{ lab_log_dir }}", "{{ lab_template_records_dir }}"]
+
+    - name: Stop if the lab was built with other server names
+      ansible.builtin.include_role:
+        name: lab_preflight
+        tasks_from: built_names
+
+    - name: Check the template settings
+      ansible.builtin.assert:
+        that:
+          - lab_template_edition in lab_template_images
+          - lab_template_keep | int >= 1
+          - lab_template_build_vm_name | length <= 15
+          - lab_template_test_vm_name | length <= 15
+          - lab_template_build_vm_name != lab_template_test_vm_name
+        fail_msg: >-
+          lab_template_edition must be one of {{ lab_template_images | join(', ') }}, lab_template_keep
+          at least 1, and lab_template_build_vm_name and lab_template_test_vm_name two different names of
+          at most 15 characters. Nothing has been created.
+        quiet: true
+
+    - name: Pick out the servers this phase needs
+      ansible.builtin.set_fact:
+        lab_template_dcs: "{{ lab_resource_servers | selectattr('role', 'equalto', lab_ad_dc_role) | list }}"
+        lab_template_control_node_ip: "{{ lab_resource_servers | selectattr('role', 'equalto', 'aap') | map(attribute='ip_address') | first }}"
+
+    - name: See if there is anything to do
+      ansible.builtin.include_role:
+        name: lab_template
+        tasks_from: plan
+        # The later steps need what it works out, and its settings.
+        public: true
+
+    - name: Check what the build depends on
+      when: lab_template_action != 'none'
+      block:
+        - name: Check the domain controllers answer
+          ansible.builtin.wait_for:
+            host: "{{ item.ip_address }}"
+            port: "{{ lab_windows_winrm_port }}"
+            timeout: 10
+            msg: "{{ item.hostname }} did not answer on WinRM. Run the identity phase first, or start it. Nothing has been created."
+          loop: "{{ lab_template_dcs }}"
+          loop_control:
+            label: "{{ item.hostname }}"
+
+        - name: Check the Windows ISO is in the ISO library
+          ansible.builtin.include_role:
+            name: lab_check_sources
+          vars:
+            lab_check_sources_isos: ["{{ lab_iso_windows_server_2025 }}"]
+
+        - name: Read the datastore's free space
+          community.vmware.vmware_datastore_info:
+            datacenter: "{{ lab_vcenter_datacenter }}"
+            name: "{{ lab_vcenter_datastore }}"
+          register: lab_template_datastore
+
+        - name: Check there is room
+          ansible.builtin.assert:
+            that: lab_template_free_gb | int >= lab_template_min_free_gb | int
+            fail_msg: >-
+              {{ lab_vcenter_datastore }} has {{ lab_template_free_gb }} GB free; this phase wants
+              {{ lab_template_min_free_gb }} GB (lab_template_min_free_gb). Nothing has been created.
+            quiet: true
+          vars:
+            lab_template_free_gb: "{{ ((lab_template_datastore.datastores | first).freeSpace / 1024**3) | int }}"
+
+        - name: Clear what an earlier run left behind
+          ansible.builtin.include_role:
+            name: lab_template
+            tasks_from: clear
+
+        - name: Check the build address is free
+          ansible.builtin.command:
+            cmd: ping -c 2 -W 1 {{ lab_template_build_ip }}
+          register: lab_template_ping
+          changed_when: false
+          failed_when: lab_template_ping.rc == 0
+
+        # In lab.sh all, the network phase has just done this.
+        - name: Let the build address through the firewall, like any Windows server
+          ansible.builtin.include_role:
+            name: lab_firewall
+          when: not lab_directory_up_to_date | bool
+
+    # ── The build server ──────────────────────────────────────────────────────
+    - name: Install Windows on the build server
+      when: lab_template_action == 'build'
+      vars:
+        lab_template_build_server:
+          hostname: "{{ lab_template_build_vm_name }}"
+          ip_address: "{{ lab_template_build_ip }}"
+          prefix: "{{ lab_servers_prefix }}"
+          gateway: "{{ lab_servers_gateway }}"
+          dns_servers: "{{ lab_template_dcs | map(attribute='ip_address') | list }}"
+          vcenter_folder: "{{ lab_template_build_folder }}"
+          portgroup: "{{ lab_template_build_portgroup }}"
+          image_name: "{{ lab_template_image_name }}"
+          description: Becomes {{ lab_template_name }}
+      block:
+        - name: Get VMware Tools
+          ansible.builtin.include_role:
+            name: lab_template
+            tasks_from: tools
+
+        - name: Make up its password
+          ansible.builtin.include_role:
+            name: lab_windows_iso_install
+            tasks_from: password
+          vars:
+            lab_windows_iso_install_server: "{{ lab_template_build_server }}"
+
+        - name: Install Windows from the ISO (about 20 to 40 minutes)
+          ansible.builtin.include_role:
+            name: lab_windows_iso_install
+          vars:
+            lab_windows_iso_install_server: "{{ lab_template_build_server }}"
+            lab_windows_iso_install_winrm_source: "{{ lab_template_control_node_ip }}"
+            lab_windows_iso_install_admin_password: "{{ lookup('ansible.builtin.file', lab_servers_secret_dir ~ '/' ~ lab_template_build_vm_name | lower) }}"
+            lab_windows_iso_install_near_stock: true
+            lab_windows_iso_install_tools_iso: "{{ lab_template_tools_iso }}"
+            lab_windows_iso_install_tools_version: "{{ lab_vmware_tools_version }}"
+            lab_windows_iso_install_state_script: "{{ playbook_dir }}/../../roles/lab_template/files/Get-WindowsState.ps1"
+
+        - name: Add it to this run's inventory
+          ansible.builtin.add_host:
+            name: "{{ lab_template_build_vm_name }}"
+            groups: [lab_template_build_server]
+            ansible_host: "{{ lab_template_build_ip }}"
+            ansible_connection: winrm
+            ansible_port: "{{ lab_windows_winrm_port }}"
+            ansible_winrm_scheme: https
+            ansible_winrm_transport: ntlm
+            ansible_winrm_server_cert_validation: ignore
+            ansible_user: Administrator
+            ansible_password: "{{ lookup('ansible.builtin.file', lab_servers_secret_dir ~ '/' ~ lab_template_build_vm_name | lower) }}"
+            lab_template_name: "{{ lab_template_name }}"
+          no_log: true
+
+- name: Take the build server's identity out of Windows
+  hosts: lab_template_build_server
+  gather_facts: false
+  tasks:
+    - name: Record stock Windows and start Sysprep
+      ansible.builtin.include_role:
+        name: lab_template
+        tasks_from: generalize
+
+- name: Make a candidate of it, and a test server from that
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/vmware.vmware.vmware: *vcenter
+    group/community.vmware.vmware: *vcenter
+  tasks:
+    - name: Turn the build server into a candidate template
+      ansible.builtin.include_role:
+        name: lab_template
+        tasks_from: seal
+      when: lab_template_action == 'build'
+
+    - name: Make the test server
+      when: lab_template_action != 'none'
+      vars:
+        lab_template_test_server:
+          hostname: "{{ lab_template_test_vm_name }}"
+          ip_address: "{{ lab_template_build_ip }}"
+          prefix: "{{ lab_servers_prefix }}"
+          gateway: "{{ lab_servers_gateway }}"
+          dns_servers: "{{ lab_template_dcs | map(attribute='ip_address') | list }}"
+          vcenter_folder: "{{ lab_template_build_folder }}"
+          portgroup: "{{ lab_template_build_portgroup }}"
+          image_name: "{{ lab_template_image_name }}"
+          description: Tests {{ lab_template_name }}
+      block:
+        - name: Make up its password
+          ansible.builtin.include_role:
+            name: lab_windows_iso_install
+            tasks_from: password
+          vars:
+            lab_windows_iso_install_server: "{{ lab_template_test_server }}"
+
+        - name: Make it from the candidate, with an answer disc of its own (about 10 minutes)
+          ansible.builtin.include_role:
+            name: lab_windows_iso_install
+          vars:
+            lab_windows_iso_install_server: "{{ lab_template_test_server }}"
+            lab_windows_iso_install_winrm_source: "{{ lab_template_control_node_ip }}"
+            lab_windows_iso_install_admin_password: "{{ lookup('ansible.builtin.file', lab_servers_secret_dir ~ '/' ~ lab_template_test_vm_name | lower) }}"
+            lab_windows_iso_install_near_stock: true
+            lab_windows_iso_install_template: "{{ lab_template_name }}"
+
+        - name: Add it to this run's inventory, and a domain controller to forget it afterwards
+          ansible.builtin.add_host:
+            name: "{{ item.name }}"
+            groups: "{{ item.group }}"
+            ansible_host: "{{ item.address }}"
+            ansible_connection: winrm
+            ansible_port: "{{ lab_windows_winrm_port }}"
+            ansible_winrm_scheme: https
+            ansible_winrm_transport: ntlm
+            # The test server has a certificate of its own making, and is gone within minutes.
+            ansible_winrm_server_cert_validation: >-
+              {{ 'validate' if item.group == 'lab_dc_first' and lab_windows_winrm_validate_certs | bool else 'ignore' }}
+            ansible_user: Administrator
+            # Looked up here, not in the loop: a loop is worked out even when the task is skipped.
+            ansible_password: >-
+              {{ lab_template_admin_password if item.group == 'lab_dc_first'
+                 else lookup('ansible.builtin.file', lab_servers_secret_dir ~ '/' ~ item.name | lower) }}
+            lab_template_name: "{{ lab_template_name }}"
+          loop:
+            - name: "{{ lab_template_test_vm_name }}"
+              group: lab_template_test_server
+              address: "{{ lab_template_build_ip }}"
+            - name: "{{ lab_template_dcs[0].hostname }}"
+              group: lab_dc_first
+              address: "{{ lab_template_dcs[0].ip_address }}"
+          no_log: true
+
+- name: Test the server made from it
+  hosts: lab_template_test_server
+  gather_facts: false
+  tasks:
+    - name: Run the tests
+      ansible.builtin.include_role:
+        name: lab_template
+        tasks_from: test
+
+- name: Remove the test server from the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  tasks:
+    - name: Its computer account and DNS record
+      ansible.builtin.include_role:
+        name: lab_template
+        tasks_from: forget
+      when: "'lab_template_test_server' in groups"
+
+- name: Release it, or keep it back
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    group/vmware.vmware.vmware: *vcenter
+    group/community.vmware.vmware: *vcenter
+  tasks:
+    - name: Act on the test results
+      when: lab_template_action != 'none'
+      block:
+        - name: Take over the results
+          ansible.builtin.set_fact:
+            lab_template_checks: "{{ hostvars[lab_template_test_vm_name].lab_template_checks | default([]) }}"
+            lab_template_differences: "{{ hostvars[lab_template_test_vm_name].lab_template_differences | default([]) }}"
+
+        # The test server is then left on, to look at; the next run deletes it.
+        - name: Stop if the tests did not get to the end
+          ansible.builtin.assert:
+            that: lab_template_checks | length > 0
+            fail_msg: >-
+              The tests of {{ lab_template_name }} stopped half-way (the error is above), so it is not
+              released. Run the phase again after the fix: it repeats the tests, not the build.
+            quiet: true
+
+        - name: Release the template or keep it back
+          ansible.builtin.include_role:
+            name: lab_template
+            tasks_from: release
+
+    - name: Write the summary
+      ansible.builtin.template:
+        src: templates-summary.txt.j2
+        dest: "{{ lab_log_dir }}/templates-summary.txt"
+        mode: "0600"
+
+    - name: Show the summary
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', lab_log_dir ~ '/templates-summary.txt').splitlines() }}"
+
+    - name: Fail if a test failed
+      ansible.builtin.assert:
+        that: lab_template_checks | default([]) | map(attribute='ok') | map('bool') is all
+        fail_msg: >-
+          {{ lab_template_name }} is not released: see the FAIL lines in the summary above.
+        quiet: true

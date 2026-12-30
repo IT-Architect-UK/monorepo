@@ -1,0 +1,63 @@
+---
+# =============================================================================
+# roles/lab_template — release.yml: release the candidate, or keep it back
+# =============================================================================
+# Runs on the control node with lab_template_checks, the test results. The test
+# server goes either way. If every test passed, the candidate moves to the
+# Templates folder and the oldest templates beyond lab_template_keep go. If
+# not, it stays a candidate, and the previous template stays the newest.
+# =============================================================================
+
+- name: Find the test server
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_template_build_folder }}"
+    name: "{{ lab_template_test_vm_name }}"
+  register: lab_template_test_vm
+
+- name: Delete it
+  vmware.vmware.vm:
+    moid: "{{ lab_template_test_vm.instance.moid }}"
+    allow_power_cycling: true
+    state: absent
+
+- name: Delete its password
+  ansible.builtin.file:
+    path: "{{ lab_servers_secret_dir }}/{{ lab_template_test_vm_name | lower }}"
+    state: absent
+
+- name: Release the template
+  when: lab_template_checks | map(attribute='ok') | map('bool') is all
+  vars:
+    # Sorted oldest first; the one just released is one of those to keep.
+    lab_template_outdated: "{{ lab_template_released[: lab_template_surplus | int] }}"
+    lab_template_surplus: "{{ [lab_template_released | length + 1 - lab_template_keep | int, 0] | max }}"
+  block:
+    - name: Find the candidate
+      community.vmware.vmware_guest_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_template_build_folder }}"
+        name: "{{ lab_template_name }}"
+      register: lab_template_candidate
+
+    - name: Move it to the Templates folder
+      community.vmware.vmware_guest_move:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        moid: "{{ lab_template_candidate.instance.moid }}"
+        dest_folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_template_folder }}"
+
+    - name: Delete the oldest templates
+      vmware.vmware.vm:
+        moid: "{{ item.moid }}"
+        state: absent
+      loop: "{{ lab_template_outdated }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Delete their records
+      ansible.builtin.file:
+        path: "{{ lab_template_records_dir }}/{{ item.0.guest_name }}-{{ item.1 }}"
+        state: absent
+      loop: "{{ lab_template_outdated | product(['stock.json', 'differences.txt']) | list }}"
+      loop_control:
+        label: "{{ item.0.guest_name }}-{{ item.1 }}"

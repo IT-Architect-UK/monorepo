@@ -1,0 +1,28 @@
+{# Short summary of a templates run: what lab.sh prints at the end. #}
+{% set tested = lab_template_action != 'none' %}
+{% set failed = lab_template_checks | default([]) | map(attribute='ok') | map('bool') | reject | list | length %}
+{% set unexpected = lab_template_differences | default([]) | selectattr('why', 'equalto', '') | map(attribute='line') | list %}
+Templates phase: {{ lab_template_name }}   {{ now(fmt='%Y-%m-%d %H:%M') }}
+{{ lab_template_image_name }}, VMware Tools {{ lab_vmware_tools_version }}
+{{ {'none': 'Already up to date: made of the same ISO, VMware Tools and settings. Nothing was done.',
+    'test': 'Built by an earlier run; only tested again.',
+    'build': 'Built from the ISO, then tested on a server made from it.'}[lab_template_action] }}
+{% for result in lab_template_checks | default([]) %}
+  {{ 'PASS' if result.ok | bool else 'FAIL' }}  {{ '%-16s' | format(result.check) }} {{ result.detail | trim }}
+{% endfor %}
+{% if unexpected %}
+
+Not in stock Windows, and not on the list of expected differences:
+{%   for line in unexpected[:40] %}
+  {{ line }}
+{%   endfor %}
+{%   if unexpected | length > 40 %}
+  ... and {{ unexpected | length - 40 }} more
+{%   endif %}
+{% endif %}
+
+{% if tested %}
+Every difference from stock Windows: {{ lab_template_records_dir }}/{{ lab_template_name }}-differences.txt
+{% endif %}
+Result: {{ 'nothing to do' if not tested else 'all tests passed, ' ~ lab_template_name ~ ' released' if failed == 0
+           else failed ~ ' test(s) failed, ' ~ lab_template_name ~ ' NOT released' }}

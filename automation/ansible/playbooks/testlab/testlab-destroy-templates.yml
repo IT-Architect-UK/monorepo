@@ -1,0 +1,158 @@
+---
+# =============================================================================
+# testlab-destroy-templates.yml — undo the templates phase only
+# =============================================================================
+# Removes everything the templates phase made, so it can be run again from
+# clean, and leaves the rest of the lab alone:
+#
+#   vCenter       the templates, and a build or test server left by a run that
+#                 failed (only if inside the lab's Templates and Build folders
+#                 AND tagged), their answer discs and the VMware Tools ISO
+#   directory     the test server's computer account and DNS record, if a run
+#                 left them behind
+#   control node  the passwords of those two servers, and the records of what
+#                 each template was compared with
+#
+# Servers made from a template are full copies, and do not need it any more.
+# Safe to run more than once, and on a phase that only got part of the way.
+#
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy templates
+# or
+#   ansible-playbook -i inventory/testlab playbooks/testlab/testlab-destroy-templates.yml \
+#     -e confirm_destroy=testlab.private
+# =============================================================================
+
+- name: Remove the templates
+  hosts: localhost
+  gather_facts: false
+
+  module_defaults:
+    group/vmware.vmware.vmware: &vcenter
+      hostname: "{{ lab_vcenter_server }}"
+      username: "{{ lab_vcenter_username }}"
+      password: "{{ lab_vcenter_password }}"
+      validate_certs: "{{ lab_vcenter_validate_certs }}"
+    group/community.vmware.vmware: *vcenter
+
+  roles:
+    - role: lab_preflight
+      vars:
+        lab_preflight_required_secret_ids:
+          - lab_bws_template_admin_password_id
+
+  tasks:
+    - name: Require the lab domain as confirmation
+      ansible.builtin.assert:
+        that: (confirm_destroy | default('')) == lab_domain
+        fail_msg: >-
+          This removes every golden template of {{ lab_domain }}.
+          Re-run with -e confirm_destroy={{ lab_domain }}.
+        quiet: true
+
+    - name: Make the log folder
+      ansible.builtin.file:
+        path: "{{ lab_log_dir }}"
+        state: directory
+        mode: "0700"
+
+    # ── vCenter ─────────────────────────────────────────────────────────────
+    - name: List what is in the lab's Templates and Build folders
+      community.vmware.vmware_vm_info:
+        folder: "/{{ lab_vcenter_datacenter }}/vm/{{ item }}"
+        vm_type: all
+        show_tag: true
+      loop: ["{{ lab_template_folder }}", "{{ lab_template_build_folder }}"]
+      register: lab_teardown_inventory
+      failed_when: >-
+        lab_teardown_inventory.virtual_machines is not defined
+        and 'Failed to find folder' not in (lab_teardown_inventory.msg | default(''))
+
+    # Templates of every edition, not only the one in use now.
+    - name: Keep only this phase's own that carry the lab tag
+      ansible.builtin.set_fact:
+        lab_teardown_vms: "{{ lab_teardown_vms | default([]) + ([item] if lab_teardown_owned else []) }}"
+      vars:
+        lab_teardown_owned: >-
+          {{ (item.guest_name in [lab_template_build_vm_name, lab_template_test_vm_name]
+              or item.guest_name is match(lab_template_prefix ~ '-'))
+             and item.tags | default([])
+                 | selectattr('category_name', 'equalto', lab_vcenter_tag_category)
+                 | selectattr('name', 'equalto', lab_vcenter_tag) | list | length > 0 }}
+      loop: "{{ lab_teardown_inventory.results | map(attribute='virtual_machines', default=[]) | flatten(levels=1) }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Show what will be deleted
+      ansible.builtin.debug:
+        msg: "Deleting: {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}"
+
+    - name: Delete them (powering off first)
+      vmware.vmware.vm:
+        moid: "{{ item.moid }}"
+        allow_power_cycling: true
+        state: absent
+      loop: "{{ lab_teardown_vms | default([]) }}"
+      loop_control:
+        label: "{{ item.guest_name }}"
+
+    - name: Delete their answer discs and the VMware Tools ISO
+      community.vmware.vsphere_file:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        path: "{{ lab_build_media_folder }}/{{ item }}"
+        state: absent
+        timeout: 60
+      loop:
+        - "{{ lab_template_build_vm_name | lower }}-answer.iso"
+        - "{{ lab_template_test_vm_name | lower }}-answer.iso"
+        - "{{ lab_vmware_tools_iso_name }}"
+
+    # ── Control node ────────────────────────────────────────────────────────
+    - name: Delete the passwords and records
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ lab_servers_secret_dir }}/{{ lab_template_build_vm_name | lower }}"
+        - "{{ lab_servers_secret_dir }}/{{ lab_template_test_vm_name | lower }}"
+        - "{{ lab_template_records_dir }}"
+
+    - name: Add a domain controller to this run's inventory
+      ansible.builtin.add_host:
+        name: "{{ lab_teardown_dc.hostname }}"
+        groups: [lab_dc_first]
+        ansible_host: "{{ lab_teardown_dc.ip_address }}"
+        ansible_connection: winrm
+        ansible_port: "{{ lab_windows_winrm_port }}"
+        ansible_winrm_scheme: https
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: "{{ 'validate' if lab_windows_winrm_validate_certs | bool else 'ignore' }}"
+        ansible_user: Administrator
+        ansible_password: "{{ lab_template_admin_password }}"
+      vars:
+        lab_teardown_dc: "{{ lab_resource_servers | selectattr('role', 'equalto', lab_ad_dc_role) | first }}"
+      no_log: true
+
+# Best effort: normally there is nothing left there.
+- name: Remove the test server from the directory
+  hosts: lab_dc_first
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Its computer account and DNS record
+      ansible.builtin.include_role:
+        name: lab_template
+        tasks_from: forget
+
+- name: Summary
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Write {{ lab_log_dir }}/destroy-templates-summary.txt
+      ansible.builtin.copy:
+        dest: "{{ lab_log_dir }}/destroy-templates-summary.txt"
+        mode: "0600"
+        content: |
+          Templates phase removed   {{ now(fmt='%Y-%m-%d %H:%M') }}
+          Deleted:       {{ lab_teardown_vms | default([]) | map(attribute='guest_name') | join(', ') or 'none (already gone)' }}
+          Build again with: lab.sh templates

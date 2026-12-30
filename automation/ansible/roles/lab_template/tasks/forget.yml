@@ -1,0 +1,21 @@
+---
+# =============================================================================
+# roles/lab_template — forget.yml: remove the test server from the directory
+# =============================================================================
+# Runs on a domain controller. Leaving a domain only disables the computer
+# account, and the server registered its name in DNS while it was a member.
+# =============================================================================
+
+- name: Remove the test server's computer account and DNS record
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ lab_template_test_vm_name }}"
+      Zone: "{{ lab_domain }}"
+    script: |
+      param([string] $Name, [string] $Zone)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $account = Get-ADComputer -Filter "Name -eq '$Name'"
+      if ($account) { $account | Remove-ADObject -Recursive -Confirm:$false; $Ansible.Changed = $true }
+      $records = Get-DnsServerResourceRecord -ZoneName $Zone -Name $Name -RRType A -ErrorAction SilentlyContinue
+      if ($records) { $records | Remove-DnsServerResourceRecord -ZoneName $Zone -Force; $Ansible.Changed = $true }

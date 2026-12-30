@@ -18,6 +18,7 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `testlab-destroy-gitlab.yml` | Undoes only the gitlab phase (GITLAB01, RUNNER01 and their records), after saving the team repositories. `lab.sh destroy gitlab` asks for the confirmation it needs |
 | `testlab-destroy-aap.yml` | Undoes only the aap phase: Ansible Automation Platform, its account and its disk, but not the control node. `lab.sh destroy aap` asks for the confirmation it needs |
 | `testlab-destroy-monitoring.yml` | Undoes only the monitoring phase: ZABBIX01, its records and the agent on every server. `lab.sh destroy monitoring` asks for the confirmation it needs |
+| `testlab-destroy-templates.yml` | Undoes only the templates phase: the golden templates and anything a failed build left behind. `lab.sh destroy templates` asks for the confirmation it needs |
 | `testlab-remove-aap.yml` | Takes AAP off the control node; both destroys that touch it run it |
 | `testlab-destroy-registrations.yml` | Removes registrations of servers that no longer exist from the Red Hat account, keeping those in use. `lab.sh destroy registrations`; add `--check` to only list them |
 | `testlab-save-scripts.yml` | Saves the team repositories to the control node; both destroys that touch GitLab run it first |
@@ -30,6 +31,7 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `testlab-gitlab.yml` | GITLAB01 (GitLab CE with AD sign-in, team repositories), RUNNER01 (copies this repository from GitHub) and FILE01's team script sync, then end-to-end tests and a short summary |
 | `testlab-aap.yml` | Ansible Automation Platform on AAP01: download, installation, sign-in with AD accounts, teams, permissions and job templates, then end-to-end tests and a short summary |
 | `testlab-monitoring.yml` | ZABBIX01 (Zabbix with AD sign-in and a dashboard) and an agent on every server, then end-to-end tests and a short summary |
+| `testlab-templates.yml` | The Windows Server 2025 golden template: installed from the ISO, Sysprep, then tested on a server made from it before it is released |
 | `testlab-ipv6.yml` | Turns IPv6 off, or back on, on the servers that already exist (`lab_disable_ipv6`), restarting the Windows ones one at a time. Not part of a build: `lab.sh ipv6` |
 
 The playbooks in `jobs/` are not run from here: they are the job templates in Ansible

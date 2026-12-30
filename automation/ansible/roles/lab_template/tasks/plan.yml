@@ -1,0 +1,108 @@
+---
+# =============================================================================
+# roles/lab_template — plan.yml: is there anything to do?
+# =============================================================================
+# Every template carries a short fingerprint of what it was made of in its
+# notes. Sets lab_template_action:
+#
+#   none    the newest template was made of exactly this: nothing to do
+#   test    a candidate made of exactly this is waiting: only test it again
+#   build   make a new one
+#
+# A template that has not passed its tests is a candidate, in the lab's Build
+# folder. release.yml moves it to the Templates folder when it has.
+# =============================================================================
+
+- name: Work out what the template is made of
+  ansible.builtin.set_fact:
+    lab_template_series: "{{ lab_template_prefix }}-{{ lab_template_edition }}"
+    lab_template_fingerprint: >-
+      {{ ([lab_iso_windows_server_2025, lab_template_image_name, lab_windows_product_key,
+           lab_vmware_tools_version, lab_disable_ipv6 | bool | string,
+           lab_windows_guest_id, lab_windows_firmware, lab_windows_secure_boot | bool | string,
+           lab_windows_scsi_type, lab_windows_nic_type,
+           lab_windows_cpu | string, lab_windows_memory_mb | string,
+           lab_windows_os_disk_gb | string, lab_windows_data_disk_gb | string,
+           lab_windows_data_drive_letter, lab_windows_data_volume_label, lab_windows_dvd_drive_letter,
+           lab_windows_input_locale, lab_windows_system_locale, lab_windows_ui_language,
+           lab_windows_user_locale, lab_windows_timezone]
+          + lab_template_sources) | join('|') | hash('sha256') | truncate(12, True, '') }}
+  vars:
+    # The code that shapes the template, so that a change to it counts too.
+    lab_template_sources: >-
+      {{ [lookup('ansible.builtin.file', role_path ~ '/../lab_windows_iso_install/templates/autounattend.xml.j2'),
+          lookup('ansible.builtin.file', role_path ~ '/../lab_windows_iso_install/templates/firstlogon.ps1.j2'),
+          lookup('ansible.builtin.file', role_path ~ '/files/Get-WindowsState.ps1'),
+          lookup('ansible.builtin.file', role_path ~ '/files/Invoke-Sysprep.ps1')] }}
+
+- name: List what is in the lab's Templates and Build folders
+  community.vmware.vmware_vm_info:
+    folder: "/{{ lab_vcenter_datacenter }}/vm/{{ item }}"
+    vm_type: all
+    show_tag: true
+  loop: ["{{ lab_template_folder }}", "{{ lab_template_build_folder }}"]
+  register: lab_template_inventory
+
+# Never anything without the lab's tag.
+- name: Pick out what this phase made
+  ansible.builtin.set_fact:
+    lab_template_released: "{{ lab_template_owned[0] | selectattr('guest_name', 'match', lab_template_series ~ '-[0-9]') | sort(attribute='guest_name') }}"
+    lab_template_candidates: "{{ lab_template_owned[1] | selectattr('guest_name', 'match', lab_template_series ~ '-[0-9]') | sort(attribute='guest_name') }}"
+    lab_template_leftovers: "{{ lab_template_owned[1] | selectattr('guest_name', 'in', [lab_template_build_vm_name, lab_template_test_vm_name]) | list }}"
+  vars:
+    lab_template_owned: >-
+      {%- set owned = [] -%}
+      {%- for folder in lab_template_inventory.results -%}
+        {%- set mine = [] -%}
+        {%- for vm in folder.virtual_machines
+              if vm.tags | default([]) | selectattr('category_name', 'equalto', lab_vcenter_tag_category)
+                 | selectattr('name', 'equalto', lab_vcenter_tag) | list -%}
+          {%- set _ = mine.append(vm) -%}
+        {%- endfor -%}
+        {%- set _ = owned.append(mine) -%}
+      {%- endfor -%}
+      {{ owned }}
+
+- name: Read the notes of the newest template and the newest candidate
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    moid: "{{ item.moid }}"
+  loop: "{{ lab_template_released[-1:] + lab_template_candidates[-1:] }}"
+  loop_control:
+    label: "{{ item.guest_name }}"
+  register: lab_template_notes
+
+- name: Look for the record of stock Windows that belongs to the candidate
+  ansible.builtin.stat:
+    path: "{{ lab_template_records_dir }}/{{ (lab_template_candidates | last).guest_name }}-stock.json"
+  register: lab_template_candidate_record
+  when: lab_template_candidates | length > 0
+
+- name: Decide what to do
+  ansible.builtin.set_fact:
+    lab_template_action: >-
+      {{ 'none' if lab_template_released | length > 0
+                   and (lab_template_released | last).guest_name in lab_template_current
+         else 'test' if lab_template_candidates | length > 0
+                        and (lab_template_candidates | last).guest_name in lab_template_current
+                        and lab_template_candidate_record.stat.exists
+         else 'build' }}
+  vars:
+    lab_template_current: >-
+      {{ lab_template_notes.results | map(attribute='instance')
+         | selectattr('annotation', 'search', 'Fingerprint ' ~ lab_template_fingerprint)
+         | map(attribute='hw_name') | list }}
+
+- name: Name the template
+  ansible.builtin.set_fact:
+    lab_template_name: >-
+      {{ (lab_template_released | last).guest_name if lab_template_action == 'none'
+         else (lab_template_candidates | last).guest_name if lab_template_action == 'test'
+         else lab_template_series ~ '-' ~ now(fmt='%Y%m%d-%H%M') }}
+
+- name: Say what will happen
+  ansible.builtin.debug:
+    msg: >-
+      {{ {'none': lab_template_name ~ ' is up to date: nothing to do.',
+          'test': lab_template_name ~ ' was built by an earlier run but has not passed its tests: testing it again.',
+          'build': 'Building ' ~ lab_template_name ~ '.'}[lab_template_action] }}

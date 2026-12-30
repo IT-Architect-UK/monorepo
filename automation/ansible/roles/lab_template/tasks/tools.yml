@@ -1,0 +1,124 @@
+---
+# =============================================================================
+# roles/lab_template — tools.yml: VMware Tools of the wanted version
+# =============================================================================
+# Windows Server 2025 needs VMware Tools 12.5 or later, and the copy on an ESXi
+# host is often older. So the control node downloads one version from Broadcom,
+# once, to the build media folder. The build server checks its signature.
+#
+# With lab_iso_vmware_tools_windows set, that ISO in the ISO library is used
+# instead, and nothing is downloaded.
+#
+# Sets lab_template_tools_iso, the datastore path of the ISO.
+# =============================================================================
+
+- name: Use the ISO in the ISO library
+  when: lab_iso_vmware_tools_windows | length > 0
+  block:
+    - name: Check it is there
+      ansible.builtin.include_role:
+        name: lab_check_sources
+      vars:
+        lab_check_sources_isos: ["{{ lab_iso_vmware_tools_windows }}"]
+
+    - name: Note where it is
+      ansible.builtin.set_fact:
+        lab_template_tools_iso: "[{{ lab_iso_datastore }}] {{ lab_iso_folder }}/{{ lab_iso_vmware_tools_windows }}"
+
+- name: Use the one from Broadcom
+  when: lab_iso_vmware_tools_windows | length == 0
+  block:
+    - name: Note where it goes
+      ansible.builtin.set_fact:
+        lab_template_tools_iso: "[{{ lab_vcenter_datastore }}] {{ lab_build_media_folder }}/{{ lab_vmware_tools_iso_name }}"
+
+    - name: Look for it on the datastore
+      community.vmware.vsphere_file:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        datastore: "{{ lab_vcenter_datastore }}"
+        path: "{{ lab_build_media_folder }}/{{ lab_vmware_tools_iso_name }}"
+        state: file
+        timeout: 60
+      register: lab_template_tools_found
+      failed_when: false
+
+    - name: Download it
+      when: lab_template_tools_found.size | default(0, true) | int == 0
+      block:
+        - name: Read Broadcom's list of files for VMware Tools {{ lab_vmware_tools_version }}
+          ansible.builtin.uri:
+            url: "{{ lab_vmware_tools_url }}"
+            return_content: true
+            timeout: 60
+          register: lab_template_tools_list
+          until: lab_template_tools_list is succeeded
+          retries: "{{ lab_download_retries }}"
+          delay: "{{ lab_download_retry_seconds }}"
+
+        # The name ends in a build number that is only known from the list.
+        - name: Find the ISO in it
+          ansible.builtin.set_fact:
+            lab_template_tools_files: >-
+              {{ lab_template_tools_list.content
+                 | regex_findall('VMware-tools-windows-' ~ (lab_vmware_tools_version | regex_escape) ~ '-[0-9]+\.iso(?![.\w])')
+                 | unique }}
+
+        - name: Stop if it is not there
+          ansible.builtin.assert:
+            that: lab_template_tools_files | length == 1
+            fail_msg: >-
+              {{ lab_vmware_tools_url }} lists {{ lab_template_tools_files | length }} ISOs for
+              VMware Tools {{ lab_vmware_tools_version }}, not one. Nothing has been built. Another
+              version can be set with lab_vmware_tools_version, or an ISO of your own with
+              lab_iso_vmware_tools_windows.
+            quiet: true
+
+        - name: Make a working folder
+          ansible.builtin.tempfile:
+            state: directory
+            suffix: -tools
+          register: lab_template_tools_workdir
+
+        - name: Download and upload
+          block:
+            - name: Download {{ lab_template_tools_files | first }}
+              ansible.builtin.get_url:
+                url: "{{ lab_vmware_tools_url }}{{ lab_template_tools_files | first }}"
+                dest: "{{ lab_template_tools_workdir.path }}/{{ lab_vmware_tools_iso_name }}"
+                mode: "0600"
+                timeout: 60
+              register: lab_template_tools_download
+              until: lab_template_tools_download is succeeded
+              retries: "{{ lab_download_retries }}"
+              delay: "{{ lab_download_retry_seconds }}"
+
+            - name: Upload it to the datastore
+              community.vmware.vsphere_copy:
+                datacenter: "{{ lab_vcenter_datacenter }}"
+                datastore: "{{ lab_vcenter_datastore }}"
+                src: "{{ lab_template_tools_workdir.path }}/{{ lab_vmware_tools_iso_name }}"
+                path: "{{ lab_build_media_folder }}/{{ lab_vmware_tools_iso_name }}"
+                timeout: 900
+
+          rescue:
+            # Half a file would be taken for the whole one next time.
+            - name: Delete what was uploaded
+              community.vmware.vsphere_file:
+                datacenter: "{{ lab_vcenter_datacenter }}"
+                datastore: "{{ lab_vcenter_datastore }}"
+                path: "{{ lab_build_media_folder }}/{{ lab_vmware_tools_iso_name }}"
+                state: absent
+                timeout: 60
+              failed_when: false
+
+            - name: Stop
+              ansible.builtin.fail:
+                msg: >-
+                  VMware Tools {{ lab_vmware_tools_version }} could not be put on the datastore:
+                  {{ ansible_failed_result.msg | default('no reason given') }}. Nothing has been built.
+
+          always:
+            - name: Delete the local copy
+              ansible.builtin.file:
+                path: "{{ lab_template_tools_workdir.path }}"
+                state: absent

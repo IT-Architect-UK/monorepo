@@ -40,7 +40,7 @@ reads it: neither create nor destroy ever copies or deletes an ISO.
 | `lab_iso_folder` | `ISO` | Folder on that datastore |
 | `lab_iso_windows_server_2025` | `windows-server-2025-eval.iso` | File name of the Windows media |
 | `lab_iso_rhel_9` | `rhel-9.9-x86_64-dvd.iso` | File name of the RHEL 9 DVD |
-| `lab_iso_vmware_tools_windows` | `vmware-tools-windows.iso` | File name of VMware Tools (not needed until the templates phase) |
+| `lab_iso_vmware_tools_windows` | empty | File name of VMware Tools for the golden template, if you want to supply it yourself. Empty: the templates phase downloads it |
 
 ### Getting the files
 
@@ -48,7 +48,7 @@ reads it: neither create nor destroy ever copies or deletes an ISO.
 |------|--------------------|
 | Windows Server 2025 | Volume licence media, from the Microsoft 365 admin center. The [evaluation](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025) has not been tested, and needs `lab_ad_dc_image_name` and `lab_windows_product_key` set in `local.yml` |
 | RHEL 9 DVD | The binary DVD (not the boot ISO) from the [Red Hat customer portal](https://access.redhat.com/downloads) |
-| VMware Tools for Windows (later) | The VMware Tools ISO from the Broadcom support portal, or the `windows.iso` bundled on your ESXi host (`find / -name windows.iso` in the ESXi shell finds it) |
+| VMware Tools for Windows (optional) | The VMware Tools ISO of version `lab_vmware_tools_version` from the Broadcom support portal. Only if the control node cannot download it itself |
 
 Either rename each file to the default name, or set its real name in
 `local.yml`.

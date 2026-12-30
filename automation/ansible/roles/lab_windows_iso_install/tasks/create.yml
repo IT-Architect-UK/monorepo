@@ -12,6 +12,9 @@
 #        SATA 0:1  answer-file ISO       (removed by finish.yml)
 #        SATA 0:2  VMware Tools ISO      (removed by finish.yml)
 #   4. Tag it, power it on and press Enter through the UEFI boot prompt
+#
+# With lab_windows_iso_install_template set, step 3 clones that template and
+# adds only the answer-file DVD. Windows reads it the first time it starts.
 # =============================================================================
 
 - name: Load the shared settings for this server
@@ -33,7 +36,7 @@
     msg: "{{ lab_windows_iso_install_name }} already exists: not rebuilding it."
   when: lab_windows_iso_install_existing.instance is defined
 
-- name: Build {{ lab_windows_iso_install_name }} from the ISO
+- name: Build {{ lab_windows_iso_install_name }}
   when: lab_windows_iso_install_existing.instance is not defined
   block:
     # ── Where to put it ─────────────────────────────────────────────────────
@@ -114,9 +117,10 @@
 
         - name: Pack both files into an ISO
           community.general.iso_create:
-            src_files:
-              - "{{ lab_windows_iso_install_workdir.path }}/autounattend.xml"
-              - "{{ lab_windows_iso_install_workdir.path }}/firstlogon.ps1"
+            src_files: >-
+              {{ [lab_windows_iso_install_workdir.path ~ '/autounattend.xml',
+                  lab_windows_iso_install_workdir.path ~ '/firstlogon.ps1']
+                 + ([lab_windows_iso_install_state_script] if lab_windows_iso_install_state_script else []) }}
             dest_iso: "{{ lab_windows_iso_install_workdir.path }}/{{ lab_windows_iso_install_answer_iso }}"
             # Level 4 and Joliet keep the long, lower-case file names Setup looks for.
             interchange_level: 4
@@ -176,18 +180,56 @@
             controller_number: 0
             unit_number: 2
             type: iso
-            iso_path: "{{ lab_windows_vmware_tools_iso }}"
+            iso_path: "{{ lab_windows_iso_install_tools_iso }}"
         networks:
           - name: "{{ lab_windows_iso_install_server.portgroup }}"
             device_type: "{{ lab_windows_nic_type }}"
             start_connected: true
             connected: true
       register: lab_windows_iso_install_vm
+      when: lab_windows_iso_install_template | length == 0
+
+    # Without its network: the module would answer that with a vCenter
+    # customisation, which does not work on Windows Server 2025.
+    - name: Clone the VM from {{ lab_windows_iso_install_template or 'a template' }} (powered off)
+      community.vmware.vmware_guest:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        esxi_hostname: "{{ lab_windows_iso_install_esxi_host }}"
+        folder: "{{ lab_windows_iso_install_folder_path }}"
+        name: "{{ lab_windows_iso_install_name }}"
+        template: "{{ lab_windows_iso_install_template }}"
+        annotation: "{{ lab_windows_iso_install_server.description | default('') }} (made from {{ lab_windows_iso_install_template }} by the {{ lab_name }} automation)"
+        datastore: "{{ lab_vcenter_datastore }}"
+        state: present
+        hardware:
+          num_cpus: "{{ lab_windows_iso_install_server.cpu | default(lab_windows_cpu) | int }}"
+          memory_mb: "{{ lab_windows_iso_install_server.memory_mb | default(lab_windows_memory_mb) | int }}"
+        cdrom:
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 1
+            type: iso
+            iso_path: "{{ lab_windows_iso_install_answer_iso_path }}"
+      register: lab_windows_iso_install_clone
+      when: lab_windows_iso_install_template | length > 0
+
+    - name: Connect the clone to its port group
+      community.vmware.vmware_guest:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        folder: "{{ lab_windows_iso_install_folder_path }}"
+        name: "{{ lab_windows_iso_install_name }}"
+        state: present
+        networks:
+          - name: "{{ lab_windows_iso_install_server.portgroup }}"
+            device_type: "{{ lab_windows_nic_type }}"
+            start_connected: true
+      when: lab_windows_iso_install_template | length > 0
 
     # From here on the VM is addressed by its managed object ID, never by name.
     - name: Remember the new VM's ID
       ansible.builtin.set_fact:
-        lab_windows_iso_install_moid: "{{ lab_windows_iso_install_vm.instance.moid }}"
+        lab_windows_iso_install_moid: >-
+          {{ (lab_windows_iso_install_clone if lab_windows_iso_install_template else lab_windows_iso_install_vm).instance.moid }}
 
     - name: Boot from the hard disk first, then the DVD
       # The disk is empty on the first boot, so firmware falls through to the
@@ -217,3 +259,4 @@
         moid: "{{ lab_windows_iso_install_moid }}"
         keys_send: "{{ ['ENTER'] * (lab_windows_iso_install_boot_keypresses | int) }}"
         sleep_time: 1
+      when: lab_windows_iso_install_template | length == 0

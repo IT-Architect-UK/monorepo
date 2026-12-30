@@ -22,6 +22,29 @@ lab_windows_iso_install_server: {}
 # opens WinRM to the whole subnet, which the role refuses unless set.
 lab_windows_iso_install_winrm_source: ""
 
+# Built-in Administrator password. The default is the shared build password;
+# a server with its own takes it from tasks_from: password.
+lab_windows_iso_install_admin_password: "{{ lab_template_admin_password }}"
+
+# Change as little as possible (the golden template, and servers made from it):
+# Remote Desktop, Server Manager, the network category and the registered owner
+# stay as Windows has them.
+lab_windows_iso_install_near_stock: false
+
+# Clone this template instead of installing from the ISO. The answer disc then
+# only sets what each server has of its own: name, address, password and WinRM.
+lab_windows_iso_install_template: ""
+
+# VMware Tools ISO, and the version it must install. With a version set, the
+# build stops if Tools is missing, not signed by its maker or another version.
+lab_windows_iso_install_tools_iso: "{{ lab_windows_vmware_tools_iso }}"
+lab_windows_iso_install_tools_version: ""
+
+# Script on the control node that describes the Windows it runs on. It runs
+# before anything is configured, and its output is kept on the server as
+# BuildLogs\stock.json on the data disk. Empty for none.
+lab_windows_iso_install_state_script: ""
+
 # Seconds to wait for the unattended install and first logon to finish.
 lab_windows_iso_install_timeout: "{{ lab_template_build_boot_wait_seconds }}"
 

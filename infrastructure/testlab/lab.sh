@@ -63,9 +63,9 @@ STATE_DIR="$HOME/.cache/testlab"
 RUN_FILE="$STATE_DIR/current-run"
 RESUME_FILE="$STATE_DIR/resume-at"   # the phase an unfinished "all" has still to pass
 UNSET_ID="00000000-0000-0000-0000-000000000000"
-PHASES="foundation sources network identity repositories gitlab aap monitoring"   # in build order
+PHASES="foundation sources network identity repositories gitlab aap monitoring templates"   # in build order
 CHANGES="ipv6"   # changes servers that exist; never part of "all"
-DESTROYABLE="repositories gitlab aap monitoring registrations"   # registrations: unused ones at Red Hat, not a phase
+DESTROYABLE="repositories gitlab aap monitoring templates registrations"   # registrations: unused ones at Red Hat, not a phase
 PHASE_MARK="######## Phase"   # starts each phase in the log of "all"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
@@ -228,6 +228,10 @@ phase_settings() {
         "password of gitlab-admin, GitLab's local administrator"
       need_secret_id lab_bws_gitlab_ldap_password_id svc-gitlab \
         "password of svc-gitlab, which GitLab looks people up in the lab domain with"
+      ;;
+    templates)
+      need_setting lab_servers_portgroup \
+        "vSphere port group for VLAN $(sed -n -E 's/^lab_servers_vlan_id:[[:space:]]*//p' "$LAB_YML") (the servers made from the template)"
       ;;
     aap)
       need_secret_id lab_bws_redhat_token_id redhat-offline-token \

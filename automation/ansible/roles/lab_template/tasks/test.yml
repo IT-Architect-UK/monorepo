@@ -1,0 +1,113 @@
+---
+# =============================================================================
+# roles/lab_template — test.yml: is a server made from the template right?
+# =============================================================================
+# Runs on the test server, which is made from the candidate the way every later
+# server is. Collects the results in lab_template_checks; release.yml acts on
+# them. It got this far only because its own password works: that is the first
+# result.
+#
+# The domain test comes last, because joining brings in the group policies.
+# =============================================================================
+
+- name: Restart it once, as every server is sooner or later
+  ansible.windows.win_reboot:
+    reboot_timeout: 1200
+
+- name: Read how it is set up
+  ansible.windows.win_powershell:
+    script: "{{ lookup('ansible.builtin.file', 'Get-ServerFacts.ps1') }}"
+  register: lab_template_server_output
+  changed_when: false
+
+- name: Describe its Windows, as was done before the build changed anything
+  ansible.windows.win_powershell:
+    script: "{{ lookup('ansible.builtin.file', 'Get-WindowsState.ps1') }}"
+  register: lab_template_state_output
+  changed_when: false
+
+- name: Compare it with Windows as Setup leaves it
+  ansible.builtin.set_fact:
+    lab_template_server: "{{ lab_template_server_output.output[0] | from_json }}"
+    lab_template_state: "{{ lab_template_now }}"
+    lab_template_stock_state: "{{ lab_template_stock_then }}"
+    lab_template_differences: "{{ lab_template_stock_then | lab_windows_state_diff(lab_template_now, lab_template_expected_differences) }}"
+  vars:
+    lab_template_now: "{{ lab_template_state_output.output[0] | from_json }}"
+    lab_template_stock_then: >-
+      {{ lookup('ansible.builtin.file', lab_template_records_dir ~ '/' ~ lab_template_name ~ '-stock.json') | from_json }}
+
+- name: Keep every difference on the control node
+  ansible.builtin.copy:
+    dest: "{{ lab_template_records_dir }}/{{ lab_template_name }}-differences.txt"
+    mode: "0600"
+    content: |
+      {{ lab_template_name }} compared with Windows as Setup leaves it, {{ now(fmt='%Y-%m-%d %H:%M') }}
+
+      Not expected:
+      {% for difference in lab_template_differences | selectattr('why', 'equalto', '') %}
+        {{ difference.line }}
+      {% else %}
+        nothing
+      {% endfor %}
+
+      Expected:
+      {% for difference in lab_template_differences | rejectattr('why', 'equalto', '') %}
+        {{ difference.line }}   ({{ difference.why }})
+      {% else %}
+        nothing
+      {% endfor %}
+  delegate_to: localhost
+
+- name: Try the domain
+  ansible.builtin.include_tasks: test_domain.yml
+
+- name: Collect the results
+  ansible.builtin.set_fact:
+    lab_template_checks:
+      - check: Own identity
+        ok: >-
+          {{ lab_template_server.Name | lower == inventory_hostname | lower
+             and lab_template_server.Addresses == [ansible_host]
+             and lab_template_state.MachineSid != lab_template_stock_state.MachineSid }}
+        detail: >-
+          name {{ lab_template_server.Name }}, address {{ lab_template_server.Addresses | join(', ') }}, its own password,
+          {{ 'a security ID of its own' if lab_template_state.MachineSid != lab_template_stock_state.MachineSid
+             else 'but the SAME security ID as the build server' }}
+      - check: Drives
+        ok: >-
+          {{ lab_template_data_drive in lab_template_server.Drives
+             and lab_template_server.DvdLetters == [lab_windows_dvd_drive_letter ~ ':'] }}
+        detail: "{{ lab_template_server.Drives | join(', ') }}; DVD {{ lab_template_server.DvdLetters | join(', ') }}"
+      - check: VMware Tools
+        ok: >-
+          {{ lab_template_server.ToolsStatus == 'Running'
+             and lab_template_server.ToolsVersion is match(lab_vmware_tools_version | regex_escape ~ '([^0-9]|$)') }}
+        detail: "{{ lab_template_server.ToolsVersion or 'not installed' }}, {{ lab_template_server.ToolsStatus | lower or 'no service' }}"
+      - check: IPv6
+        ok: "{{ (lab_template_server.Ipv6Setting == 255 and lab_template_server.Ipv6Addresses | length == 0) == lab_disable_ipv6 | bool }}"
+        detail: >-
+          {{ 'off after Sysprep' if lab_template_server.Ipv6Setting == 255 else 'on' }}{{
+          ', addresses ' ~ lab_template_server.Ipv6Addresses | join(', ') if lab_template_server.Ipv6Addresses else '' }}
+      - check: UK settings
+        ok: "{{ lab_template_server.TimeZone == lab_windows_timezone and lab_template_server.Culture == lab_windows_system_locale }}"
+        detail: "{{ lab_template_server.Culture }}, {{ lab_template_server.TimeZone }}"
+      - check: Clean start
+        ok: "{{ lab_template_server.Leftovers | length == 0 and lab_template_server.DesktopCrashes == 0 }}"
+        detail: >-
+          restarted, {{ 'nothing left of the build' if not lab_template_server.Leftovers
+          else 'LEFT BEHIND: ' ~ lab_template_server.Leftovers | join(', ') }},
+          {{ 'desktop does not crash' if lab_template_server.DesktopCrashes == 0
+          else 'the DESKTOP CRASHED ' ~ lab_template_server.DesktopCrashes ~ ' times' }}
+      - check: Stock Windows
+        ok: "{{ lab_template_unexpected | length == 0 }}"
+        detail: >-
+          {{ lab_template_state.Items | length }} settings compared,
+          {{ lab_template_differences | length - lab_template_unexpected | length }} expected differences,
+          {{ lab_template_unexpected | length }} not expected
+      - check: Domain
+        ok: "{{ lab_template_domain_error | length == 0 }}"
+        detail: "{{ lab_template_domain_error or 'joined ' ~ lab_domain ~ ' and left it again' }}"
+  vars:
+    lab_template_data_drive: "{{ lab_windows_data_drive_letter }}:{{ lab_windows_data_volume_label }}"
+    lab_template_unexpected: "{{ lab_template_differences | selectattr('why', 'equalto', '') | list }}"

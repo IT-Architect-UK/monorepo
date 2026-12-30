@@ -1,0 +1,48 @@
+---
+# =============================================================================
+# roles/lab_template — clear.yml: remove what an earlier run left behind
+# =============================================================================
+# A run that fails leaves its build or test server on, so that it can be looked
+# at. The next run starts by deleting it, and any candidate it will not use.
+# =============================================================================
+
+# The install would take a server of that name for its own, and not build one.
+- name: Stop if a server of the same name is not the lab's
+  ansible.builtin.assert:
+    that: lab_template_strangers | length == 0
+    fail_msg: >-
+      {{ lab_template_strangers | join(', ') }} in the folder {{ lab_template_build_folder }} does not have
+      the lab's tag, so it is left alone. Move or rename it. Nothing has been created.
+    quiet: true
+  vars:
+    lab_template_strangers: >-
+      {{ lab_template_inventory.results[1].virtual_machines | map(attribute='guest_name')
+         | select('in', [lab_template_build_vm_name, lab_template_test_vm_name])
+         | reject('in', lab_template_leftovers | map(attribute='guest_name') | list) | list }}
+
+- name: Delete servers and candidates of an earlier run (powering off first)
+  vmware.vmware.vm:
+    moid: "{{ item.moid }}"
+    allow_power_cycling: true
+    state: absent
+  loop: >-
+    {{ lab_template_leftovers
+       + lab_template_candidates | rejectattr('guest_name', 'equalto', lab_template_name) | list }}
+  loop_control:
+    label: "{{ item.guest_name }}"
+
+- name: Delete their passwords
+  ansible.builtin.file:
+    path: "{{ lab_servers_secret_dir }}/{{ item | lower }}"
+    state: absent
+  loop: ["{{ lab_template_build_vm_name }}", "{{ lab_template_test_vm_name }}"]
+
+- name: Delete the records of those candidates
+  ansible.builtin.file:
+    path: "{{ lab_template_records_dir }}/{{ item.0.guest_name }}-{{ item.1 }}"
+    state: absent
+  loop: >-
+    {{ lab_template_candidates | rejectattr('guest_name', 'equalto', lab_template_name)
+       | product(['stock.json', 'differences.txt']) | list }}
+  loop_control:
+    label: "{{ item.0.guest_name }}-{{ item.1 }}"

@@ -310,8 +310,10 @@ lab_iso_folder: ISO
 # Windows Server 2025 evaluation media.
 lab_iso_windows_server_2025: windows-server-2025-eval.iso
 
-# VMware Tools for Windows. For the templates phase; nothing needs it yet.
-lab_iso_vmware_tools_windows: vmware-tools-windows.iso
+# VMware Tools for Windows, for the golden templates. Empty: the templates phase
+# downloads lab_vmware_tools_version from Broadcom. Set a file name to use an
+# ISO of your own, of that same version.
+lab_iso_vmware_tools_windows: ""
 
 # Red Hat Enterprise Linux 9 DVD (binary DVD, not the boot ISO), for FILE01.
 lab_iso_rhel_9: rhel-9.9-x86_64-dvd.iso
@@ -499,7 +501,7 @@ lab_windows_timezone: GMT Standard Time
 # ── Windows servers installed straight from the ISO ───────────────────────────
 # The domain controllers are built before the golden templates exist, so they
 # are installed from the ISO with a generated answer file (role
-# lab_windows_iso_install). Templates will reuse the same role later.
+# lab_windows_iso_install). The templates are made with the same role.
 
 # Product key typed into Windows Setup. The default is Microsoft's public KMS
 # client setup key for Windows Server 2025 Standard, which installs volume
@@ -525,6 +527,16 @@ lab_windows_nic_type: vmxnet3
 # keeps in its product locker, so nothing has to be uploaded. If the host
 # image has no tools, the build carries on without them and says so.
 lab_windows_vmware_tools_iso: "[] /vmimages/tools-isoimages/windows.iso"
+
+# VMware Tools for the golden templates. Windows Server 2025 needs 12.5 or later,
+# which the copy on an ESXi 8.0 U2 host is not.
+lab_vmware_tools_version: 13.1.6
+
+# Where it is downloaded from: a web page that lists the ISO of that version.
+lab_vmware_tools_url: "https://packages-prod.broadcom.com/tools/releases/{{ lab_vmware_tools_version }}/windows/"
+
+# Its name in the build media folder.
+lab_vmware_tools_iso_name: "vmware-tools-windows-{{ lab_vmware_tools_version }}.iso"
 
 # ESXi host for VMs built by the lab. Leave empty to use the only host in the
 # datacenter; set it in local.yml when the datacenter has more than one.
@@ -593,6 +605,19 @@ lab_ad_named_admin_groups: [Domain Admins, RBAG-AD-Admins, RBAG-SVR-Admin, GG-Re
 lab_ad_named_admin_ou: OU=Privileged Users,OU=Domain Users
 
 # ── Windows golden templates (build layers 1 to 3) ────────────────────────────
+# See infrastructure/testlab/docs/templates.md.
+
+# Which Windows to make a template of: desktop (Desktop Experience) or core
+# (Server Core).
+lab_template_edition: desktop
+
+# Install image of each edition on the volume licensing media.
+lab_template_images:
+  desktop: Windows Server 2025 Standard (Desktop Experience)
+  core: Windows Server 2025 Standard
+
+# The one in use.
+lab_template_image_name: "{{ lab_template_images[lab_template_edition] }}"
 
 # Template name prefix: templates are named <prefix>-<edition>-<yyyymmdd-hhmm>.
 lab_template_prefix: tpl-win2025
@@ -600,29 +625,41 @@ lab_template_prefix: tpl-win2025
 # How many templates of each edition to keep; older ones are deleted.
 lab_template_keep: 2
 
-# Install image for the Server Core template.
-lab_template_core_image_name: Windows Server 2025 Standard Evaluation
+# vCenter folder for templates that passed every test.
+lab_template_folder: "{{ lab_vcenter_folder }}/Templates"
 
-# Install image for the Desktop Experience template.
-lab_template_desktop_image_name: Windows Server 2025 Standard Evaluation (Desktop Experience)
+# vCenter folder for the build, the test server and templates not yet tested.
+lab_template_build_folder: "{{ lab_vcenter_folder }}/Build"
 
-# Port group for template builds.
+# Port group for the build and test servers.
 lab_template_build_portgroup: "{{ lab_servers_portgroup }}"
 
-# Fixed address for template builds (the lab has no DHCP).
+# Fixed address for them, one after the other (the lab has no DHCP). It is in
+# the firewall's group of Windows servers, like the servers made later.
 lab_template_build_ip: "{{ lab_servers_range_end }}"
 
-# Name prefix of build VMs.
-lab_template_build_vm_prefix: build-win2025
+# Names of the build and test servers, at most 15 characters.
+lab_template_build_vm_name: build-win2025
+lab_template_test_vm_name: test-win2025
 
 # Seconds to wait for the unattended install and first boot.
 lab_template_build_boot_wait_seconds: 3600
 
-# Built-in Administrator password inside templates during a build, and on
-# servers installed straight from the ISO. On the first domain controller it
-# becomes the testlab.private domain Administrator password. Every server
-# deployed from a template gets a new one from its customisation spec.
+# Free space the datastore must have before a template is built, in GB.
+lab_template_min_free_gb: 100
+
+# What each template was compared with, and how it differed (on the control node).
+lab_template_records_dir: "{{ lab_log_dir }}/templates"
+
+# Built-in Administrator password on servers installed straight from the ISO.
+# On the first domain controller it becomes the testlab.private domain
+# Administrator password. Templates, and servers made from them, do not have it:
+# each gets a random one of its own.
 lab_template_admin_password: "{{ vault_lab_template_admin_password }}"
+
+# Where those are kept, on the control node: one file per server, readable only
+# by its own user, deleted with the server.
+lab_servers_secret_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/.config/testlab/servers"
 
 # ── RHEL servers installed straight from the ISO ──────────────────────────────
 # FILE01, GITLAB01, RUNNER01 and ZABBIX01 are installed from the RHEL DVD with a

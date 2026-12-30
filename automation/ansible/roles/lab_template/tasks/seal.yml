@@ -1,0 +1,73 @@
+---
+# =============================================================================
+# roles/lab_template — seal.yml: make the shut down build server a candidate
+# =============================================================================
+# Runs on the control node after generalize.yml.
+# =============================================================================
+
+- name: Find the build server
+  community.vmware.vmware_guest_info:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    folder: "/{{ lab_vcenter_datacenter }}/vm/{{ lab_template_build_folder }}"
+    name: "{{ lab_template_build_vm_name }}"
+  register: lab_template_build_vm
+
+- name: Wait for Sysprep to finish and shut it down
+  block:
+    - name: Wait until it is off
+      community.vmware.vmware_guest_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        moid: "{{ lab_template_build_vm.instance.moid }}"
+      register: lab_template_build_state
+      until: lab_template_build_state.instance.hw_power_status | default('') == 'poweredOff'
+      retries: "{{ (lab_template_sysprep_timeout | int / 30) | round(0, 'ceil') | int }}"
+      delay: 30
+
+  rescue:
+    # Sysprep left the way in open if it did not work.
+    - name: Read why not
+      ansible.windows.win_command:
+        argv: [cmd.exe, /c, type, 'C:\Windows\Temp\lab-sysprep.log']
+      delegate_to: "{{ lab_template_build_vm_name }}"
+      register: lab_template_sysprep_log
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: Save a screenshot of its console
+      community.vmware.vmware_guest_screenshot:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        moid: "{{ lab_template_build_vm.instance.moid }}"
+        local_path: "{{ lab_log_dir }}"
+      register: lab_template_screenshot
+      failed_when: false
+
+    - name: Stop with the reason
+      ansible.builtin.fail:
+        msg: >-
+          Sysprep did not finish on {{ lab_template_build_vm_name }} within {{ lab_template_sysprep_timeout }} seconds.
+          Its log: {{ lab_template_sysprep_log.stdout | default('could not be read', true) }}
+          Console screenshot: {{ lab_template_screenshot.screenshot_info.download_local_path | default('not available') }}
+
+- name: Rename it, take the Windows ISO out and turn it into a template
+  community.vmware.vmware_guest:
+    datacenter: "{{ lab_vcenter_datacenter }}"
+    uuid: "{{ lab_template_build_vm.instance.instance_uuid }}"
+    use_instance_uuid: true
+    name: "{{ lab_template_name }}"
+    state: present
+    is_template: true
+    annotation: >-
+      {{ lab_template_image_name }}, VMware Tools {{ lab_vmware_tools_version }}.
+      Built {{ now(fmt='%Y-%m-%d %H:%M') }} by the {{ lab_name }} automation.
+      Fingerprint {{ lab_template_fingerprint }}
+    cdrom:
+      - controller_type: sata
+        controller_number: 0
+        unit_number: 0
+        type: none
+
+- name: Delete the build server's password
+  ansible.builtin.file:
+    path: "{{ lab_servers_secret_dir }}/{{ lab_template_build_vm_name | lower }}"
+    state: absent

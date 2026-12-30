@@ -10,6 +10,7 @@
 #     disk. The control node itself stays.
 #   - The Zabbix agent on the control node, and the passwords and keys the
 #     monitoring phase made up.
+#   - The passwords of the servers made from a golden template.
 #   - The Red Hat registrations of the lab's Linux servers, and any left behind
 #     under their names (roles/lab_redhat_cleanup).
 #   - VMs and templates that are inside the TestLab VM folder AND carry the
@@ -214,11 +215,14 @@
       community.vmware.vsphere_file:
         datacenter: "{{ lab_vcenter_datacenter }}"
         datastore: "{{ lab_vcenter_datastore }}"
-        path: "{{ lab_build_media_folder }}/{{ lab_template_build_vm_prefix }}-{{ item }}.iso"
+        path: "{{ lab_build_media_folder }}/{{ item }}"
         state: absent
         timeout: 60
-      # One answer-file ISO per template edition.
-      loop: [core, desktop]
+      # Of the golden templates.
+      loop:
+        - "{{ lab_template_build_vm_name | lower }}-answer.iso"
+        - "{{ lab_template_test_vm_name | lower }}-answer.iso"
+        - "{{ lab_vmware_tools_iso_name }}"
 
     - name: Delete install discs left by servers built from an ISO
       community.vmware.vsphere_file:
@@ -254,6 +258,12 @@
       ansible.builtin.file:
         path: "{{ lab_zabbix_secret_dir }}"
         state: absent
+
+    - name: Delete the passwords of the servers made from a template, and the templates' records
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: ["{{ lab_servers_secret_dir }}", "{{ lab_template_records_dir }}"]
 
     # Rebuilt Linux servers get new SSH host keys, which ssh would refuse.
     - name: Look for the control node's known_hosts file
