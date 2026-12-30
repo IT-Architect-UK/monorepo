@@ -57,7 +57,7 @@ try {
     # ── 0. Windows as Setup left it ─────────────────────────────────────────
     Write-Step 'Record Windows as Setup left it'
     $answerDvd = Get-CimInstance -ClassName Win32_Volume -Filter 'DriveType = 5' | Where-Object Label -eq $AnswerLabel
-    $stock = & "$($answerDvd.DriveLetter)\{{ lab_windows_iso_install_state_script | basename }}"
+    $stock = & "$($answerDvd.DriveLetter)\windowsstate.ps1"
     # Not Set-Content: Windows PowerShell would add a byte order mark.
     [System.IO.File]::WriteAllText('C:\Windows\Temp\lab-stock.json', $stock)
     Write-Host "$($stock.Length) characters."

@@ -115,14 +115,25 @@
             dest: "{{ lab_windows_iso_install_workdir.path }}/firstlogon.ps1"
             mode: "0600"
 
-        - name: Pack both files into an ISO
+        # Renamed for the disc: see the names below.
+        - name: Add the script that describes Windows
+          ansible.builtin.copy:
+            src: "{{ lab_windows_iso_install_state_script }}"
+            dest: "{{ lab_windows_iso_install_workdir.path }}/windowsstate.ps1"
+            mode: "0600"
+          when: lab_windows_iso_install_state_script | length > 0
+
+        # Letters, digits and one dot only in these names. At level 4 Windows
+        # reads the disc's plain list of names, not the Joliet one, and there
+        # every other character, such as a hyphen, has become an underscore.
+        - name: Pack the files into an ISO
           community.general.iso_create:
             src_files: >-
               {{ [lab_windows_iso_install_workdir.path ~ '/autounattend.xml',
                   lab_windows_iso_install_workdir.path ~ '/firstlogon.ps1']
-                 + ([lab_windows_iso_install_state_script] if lab_windows_iso_install_state_script else []) }}
+                 + ([lab_windows_iso_install_workdir.path ~ '/windowsstate.ps1'] if lab_windows_iso_install_state_script else []) }}
             dest_iso: "{{ lab_windows_iso_install_workdir.path }}/{{ lab_windows_iso_install_answer_iso }}"
-            # Level 4 and Joliet keep the long, lower-case file names Setup looks for.
+            # Level 4 allows names longer than 8 characters.
             interchange_level: 4
             joliet: 3
             vol_ident: "{{ lab_windows_iso_install_answer_label }}"
