@@ -21,7 +21,9 @@ template itself, and to make a server from that template (role `lab_template`).
 `finish.yml`:
 
 1. Waits for the server to shut itself down, which `firstlogon.ps1` does only
-   when every step worked. On a timeout it saves a console screenshot.
+   when every step worked. On a timeout it saves a console screenshot. A clone
+   has VMware Tools from the start, so it also reports its steps to vCenter, and
+   a failure there ends the wait at once.
 2. Removes the answer-file and Tools DVDs, deletes the answer-file ISO from
    the datastore, powers the server on and waits for WinRM.
 
@@ -60,7 +62,7 @@ To build several servers in parallel, run `tasks_from: create` for each, then
 | `lab_windows_iso_install_tools_iso` | VMware Tools ISO (default `lab_windows_vmware_tools_iso`) |
 | `lab_windows_iso_install_tools_version` | Stop unless this version of Tools is installed, from a signed installer (default: any, or none) |
 | `lab_windows_iso_install_state_script` | Script that describes Windows, run before anything is configured (default none) |
-| `lab_windows_iso_install_timeout` | Seconds to wait for Setup and first logon (default `lab_template_build_boot_wait_seconds`) |
+| `lab_windows_iso_install_timeout` | Seconds to wait for Setup and first logon (default `lab_template_build_boot_wait_seconds`, or `lab_clone_boot_wait_seconds` for a clone) |
 | `lab_windows_iso_install_boot_keypresses` | Enter presses after power on (default 30, one a second) |
 
 Everything else (product key, firmware, controller, NIC, Tools ISO, locale,

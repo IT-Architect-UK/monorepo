@@ -4,9 +4,11 @@
 # =============================================================================
 # Runs on the control node after create.yml (for every server first, so builds
 # run in parallel). firstlogon.ps1 shuts the server down when it has finished,
-# which is the signal that Setup worked. This file then:
+# which is the signal that Setup worked. On a clone, which has VMware Tools from
+# the start, it also reports each step to vCenter. This file then:
 #
-#   1. waits for that shutdown (or takes a console screenshot if it never comes)
+#   1. waits for that shutdown (or takes a console screenshot if it never comes,
+#      or a clone reports a failure)
 #   2. removes the answer-file and VMware Tools DVDs, keeping the install DVD
 #   3. deletes the answer-file ISO from the datastore (it holds a password)
 #   4. powers the server on and waits for WinRM over HTTPS
@@ -40,15 +42,22 @@
 - name: Finish the first boot of {{ lab_windows_iso_install_name }}
   # The answer DVD is still attached only until this block has run once.
   when: lab_windows_iso_install_answer_iso in (lab_windows_iso_install_devices.instance | to_json)
+  vars:
+    lab_windows_iso_install_report: >-
+      {{ (lab_windows_iso_install_state.instance.advanced_settings | default({}))['guestinfo.lab.firstlogon']
+         | default('nothing reported') }}
   block:
     - name: Wait for Windows Setup and the first-logon script to finish
       community.vmware.vmware_guest_info:
         datacenter: "{{ lab_vcenter_datacenter }}"
         moid: "{{ lab_windows_iso_install_moid }}"
       register: lab_windows_iso_install_state
-      until: lab_windows_iso_install_state.instance.hw_power_status | default('') == 'poweredOff'
+      until: >-
+        lab_windows_iso_install_state.instance.hw_power_status | default('') == 'poweredOff'
+        or lab_windows_iso_install_report is match('FAILED')
       retries: "{{ (lab_windows_iso_install_timeout | int / 30) | round(0, 'ceil') | int }}"
       delay: 30
+      failed_when: lab_windows_iso_install_state.instance.hw_power_status | default('') != 'poweredOff'
 
     - name: Remove the answer-file and VMware Tools DVDs
       community.vmware.vmware_guest:
@@ -77,8 +86,10 @@
     - name: Stop with what to look at
       ansible.builtin.fail:
         msg: >-
-          {{ lab_windows_iso_install_name }} did not finish its unattended
-          install within {{ lab_windows_iso_install_timeout }} seconds.
+          {{ lab_windows_iso_install_name }}
+          {{ 'stopped during its first start.' if lab_windows_iso_install_report is match('FAILED')
+             else 'did not finish its unattended install within ' ~ lab_windows_iso_install_timeout ~ ' seconds.' }}
+          {{ 'Last report from the server: ' ~ lab_windows_iso_install_report ~ '.' if lab_windows_iso_install_template else '' }}
           Console screenshot:
           {{ lab_windows_iso_install_screenshot.screenshot_info.download_local_path | default('not available') }}.
           Inside the VM, C:\Windows\Panther\setupact.log and

@@ -26,6 +26,11 @@
     A transcript is kept in C:\Windows\Temp\lab-firstlogon.log. If any step
     fails, the script stops WITHOUT shutting down and leaves the error on
     screen, so the control node times out and saves a console screenshot.
+{% if lab_windows_iso_install_template %}
+    VMware Tools is there from the start, so each step, and a failure, is also
+    reported to vCenter as the VM setting guestinfo.lab.firstlogon. The control
+    node reads it there, and stops at once when it starts with FAILED.
+{% endif %}
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -47,9 +52,22 @@ $ToolsVersion  = '{{ lab_windows_iso_install_tools_version }}'
 {% endif %}
 $CertDnsNames  = @('{{ lab_windows_iso_install_name | upper }}', '{{ lab_windows_iso_install_name | lower }}.{{ lab_domain }}', $IpAddress)
 
+{% if lab_windows_iso_install_template %}
+function Send-Report([string] $Message) {
+    # One line, without the characters that would break the command.
+    $text = ($Message -replace '"', "'" -replace '\s+', ' ').Trim().TrimEnd('\')
+    # A report that does not arrive is no reason to stop.
+    try { & "$env:ProgramFiles\VMware\VMware Tools\vmtoolsd.exe" --cmd "info-set guestinfo.lab.firstlogon $text" | Out-Null }
+    catch { Write-Warning "Not reported to vCenter: $($_.Exception.Message)" }
+}
+
+{% endif %}
 function Write-Step([string] $Message) {
     Write-Host ''
     Write-Host "== $Message" -ForegroundColor Cyan
+{% if lab_windows_iso_install_template %}
+    Send-Report $Message
+{% endif %}
 }
 
 try {
@@ -239,15 +257,23 @@ try {
 {% endif %}
     Remove-Item -Path $PSCommandPath -Force
     Stop-Transcript | Out-Null
-    Copy-Item -Path 'C:\Windows\Temp\lab-firstlogon.log' -Destination "${DataLetter}:\BuildLogs\firstlogon.log"
+    # Only a spare copy, so no reason to stop. Not Copy-Item: this session may still
+    # take ${DataLetter}: for the DVD drive it was when the script started.
+    $log = 'C:\Windows\Temp\lab-firstlogon.log'
+    try { [System.IO.File]::Copy($log, "${DataLetter}:\BuildLogs\firstlogon.log", $true) }
+    catch { Add-Content -Path $log -Value "Not copied to ${DataLetter}: $($_.Exception.Message)" }
     Stop-Computer -Force
 }
 catch {
+{% if lab_windows_iso_install_template %}
+    Send-Report "FAILED: $($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"
+{% endif %}
     Write-Host ''
     Write-Host "FIRST-LOGON FAILED: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "At: $($_.InvocationInfo.PositionMessage)" -ForegroundColor Red
     Write-Host 'Full log: C:\Windows\Temp\lab-firstlogon.log' -ForegroundColor Red
-    Stop-Transcript | Out-Null
+    # It may have stopped already, which is an error that would close the window.
+    try { Stop-Transcript | Out-Null } catch { Write-Host 'The log was closed before this error.' }
     # Keep the window, and the error, on screen for the console screenshot.
     Read-Host 'Press Enter to close'
     exit 1

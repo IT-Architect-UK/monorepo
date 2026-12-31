@@ -46,7 +46,8 @@ lab_windows_iso_install_tools_version: ""
 lab_windows_iso_install_state_script: ""
 
 # Seconds to wait for the unattended install and first logon to finish.
-lab_windows_iso_install_timeout: "{{ lab_template_build_boot_wait_seconds }}"
+lab_windows_iso_install_timeout: >-
+  {{ lab_clone_boot_wait_seconds if lab_windows_iso_install_template else lab_template_build_boot_wait_seconds }}
 
 # Windows Setup on UEFI waits for "Press any key to boot from CD or DVD".
 # The role presses Enter this many times, a second apart, after power on.

@@ -88,6 +88,7 @@ repeats the tests, not the build.
 | Where it stops | What to look at |
 |----------------|-----------------|
 | Windows Setup | The console screenshot named in the message, in `~/testlab-logs/` |
+| First start of the test server | The message has the server's last report, which comes through VMware Tools |
 | Sysprep | The message has the server's last report and the end of Sysprep's own logs. They come through VMware Tools, because Sysprep takes the network and the password away |
 | Stock Windows | The summary lists each difference. Either the change should not be there, or it belongs on the list of expected ones |
 

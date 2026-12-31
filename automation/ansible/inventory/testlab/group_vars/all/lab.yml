@@ -644,6 +644,8 @@ lab_template_test_vm_name: test-win2025
 
 # Seconds to wait for the unattended install and first boot.
 lab_template_build_boot_wait_seconds: 3600
+# The same for a server made from the template, where nothing is installed.
+lab_clone_boot_wait_seconds: 1800
 
 # Free space the datastore must have before a template is built, in GB.
 lab_template_min_free_gb: 100
