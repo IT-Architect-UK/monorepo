@@ -38,8 +38,11 @@ it on the control node, in `lab_servers_secret_dir`. The file goes with the serv
 With `lab_windows_iso_install_template` set, `create.yml` clones that template
 and attaches only the answer disc. Sysprep has made Windows look for an answer
 file on its next start, so the disc gives the new server its name, password,
-address and WinRM. vCenter's own customisation is not used: it runs Sysprep as
-SYSTEM, which on Windows Server 2025 can end in a black screen
+address and WinRM. The file is called `unattend.xml` there, because Windows
+passes over the name for an installation, `autounattend.xml`, after Sysprep.
+
+vCenter's own customisation is not used: it runs Sysprep as SYSTEM, which on
+Windows Server 2025 can end in a black screen
 ([Broadcom KB 400708](https://knowledge.broadcom.com/external/article/400708)).
 
 To build several servers in parallel, run `tasks_from: create` for each, then

@@ -5,7 +5,7 @@
 # Runs on the control node. Does nothing if the VM already exists, so a re-run
 # after a failure further on never rebuilds a server.
 #
-#   1. Render autounattend.xml and firstlogon.ps1, pack them into an ISO
+#   1. Render the answer file and firstlogon.ps1, pack them into an ISO
 #   2. Upload the ISO to the build media folder on the datastore
 #   3. Create the VM (layer 1 hardware) with three DVD drives:
 #        SATA 0:0  Windows install ISO   (becomes Z:)
@@ -103,10 +103,12 @@
 
     - name: Build and upload the answer-file ISO
       block:
-        - name: Render autounattend.xml (holds the Administrator password)
+        # Windows Setup looks for autounattend.xml. A clone's Windows, which
+        # Sysprep has prepared, passes over that name and reads unattend.xml.
+        - name: Render the answer file (holds the Administrator password)
           ansible.builtin.template:
             src: autounattend.xml.j2
-            dest: "{{ lab_windows_iso_install_workdir.path }}/autounattend.xml"
+            dest: "{{ lab_windows_iso_install_workdir.path }}/{{ lab_windows_iso_install_answer_file }}"
             mode: "0600"
           no_log: true
 
@@ -130,7 +132,7 @@
         - name: Pack the files into an ISO
           community.general.iso_create:
             src_files: >-
-              {{ [lab_windows_iso_install_workdir.path ~ '/autounattend.xml',
+              {{ [lab_windows_iso_install_workdir.path ~ '/' ~ lab_windows_iso_install_answer_file,
                   lab_windows_iso_install_workdir.path ~ '/firstlogon.ps1']
                  + ([lab_windows_iso_install_workdir.path ~ '/windowsstate.ps1'] if lab_windows_iso_install_state_script else []) }}
             dest_iso: "{{ lab_windows_iso_install_workdir.path }}/{{ lab_windows_iso_install_answer_iso }}"
