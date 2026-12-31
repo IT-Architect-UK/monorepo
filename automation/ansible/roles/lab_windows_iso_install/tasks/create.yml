@@ -14,7 +14,8 @@
 #   4. Tag it, power it on and press Enter through the UEFI boot prompt
 #
 # With lab_windows_iso_install_template set, step 3 clones that template and
-# adds only the answer-file DVD. Windows reads it the first time it starts.
+# adds only its network and the answer-file DVD, which Windows reads the first
+# time it starts.
 # =============================================================================
 
 - name: Load the shared settings for this server
@@ -215,16 +216,11 @@
         hardware:
           num_cpus: "{{ lab_windows_iso_install_server.cpu | default(lab_windows_cpu) | int }}"
           memory_mb: "{{ lab_windows_iso_install_server.memory_mb | default(lab_windows_memory_mb) | int }}"
-        cdrom:
-          - controller_type: sata
-            controller_number: 0
-            unit_number: 1
-            type: iso
-            iso_path: "{{ lab_windows_iso_install_answer_iso_path }}"
       register: lab_windows_iso_install_clone
       when: lab_windows_iso_install_template | length > 0
 
-    - name: Connect the clone to its port group
+    # Not while cloning: the module skips DVD drives there, without a word.
+    - name: Give the clone its network and its answer disc
       community.vmware.vmware_guest:
         datacenter: "{{ lab_vcenter_datacenter }}"
         folder: "{{ lab_windows_iso_install_folder_path }}"
@@ -234,6 +230,12 @@
           - name: "{{ lab_windows_iso_install_server.portgroup }}"
             device_type: "{{ lab_windows_nic_type }}"
             start_connected: true
+        cdrom:
+          - controller_type: sata
+            controller_number: 0
+            unit_number: 1
+            type: iso
+            iso_path: "{{ lab_windows_iso_install_answer_iso_path }}"
       when: lab_windows_iso_install_template | length > 0
 
     # From here on the VM is addressed by its managed object ID, never by name.
@@ -257,6 +259,21 @@
           - name: "{{ lab_vcenter_tag }}"
             category_name: "{{ lab_vcenter_tag_category }}"
         state: present
+
+    # Without it Windows stops at its first question, and nobody answers.
+    - name: Read which discs are in its drives
+      community.vmware.vmware_guest_info:
+        datacenter: "{{ lab_vcenter_datacenter }}"
+        moid: "{{ lab_windows_iso_install_moid }}"
+        schema: vsphere
+        properties: [config.hardware.device]
+      register: lab_windows_iso_install_drives
+
+    - name: Stop if the answer disc is not one of them
+      ansible.builtin.assert:
+        that: lab_windows_iso_install_answer_iso in (lab_windows_iso_install_drives.instance | to_json)
+        fail_msg: "{{ lab_windows_iso_install_name }} was created without its answer disc, so it has not been started."
+        quiet: true
 
     - name: Power on the VM
       vmware.vmware.vm_powerstate:
