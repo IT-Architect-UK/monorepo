@@ -395,6 +395,9 @@ if found:
         print("\nFailed after that:")
     for step, left in later[:5]:
         print("Line {line}: {name}: ".format(**step) + ", ".join(dict.fromkeys(host for host, _ in left)))
+    if later:
+        # The last one is often the step that explains the first: say it all.
+        print("\nThe last one says:\n" + later[-1][1][0][1][:3000])
 else:
     for number, line in broken[:3]:
         print(f"Line {number}: {line[:700]}")

@@ -29,6 +29,7 @@ param(
     [Parameter(Mandatory)] [int] $Timeout
 )
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $setting = 'guestinfo.lab.sysprep'
 $tools = "$env:ProgramFiles\VMware\VMware Tools\vmtoolsd.exe"
 $sysprep = 'C:\Windows\System32\Sysprep'
@@ -37,8 +38,14 @@ function Send-Report([string] $Message) {
     # One line, without the characters that would break the quoted command.
     $text = ($Message -replace '"', "'" -replace '\s+', ' ').Trim()
     $text = $text.Substring(0, [Math]::Min($text.Length, 3000)).TrimEnd('\')
-    & $tools --cmd "info-set $setting $text" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "VMware Tools could not report to vCenter (exit code $LASTEXITCODE)." }
+    # Not "& $tools": PowerShell would ask its own window for the output, and
+    # Sysprep may have removed the app that window belongs to (Windows Terminal).
+    $start = [Diagnostics.ProcessStartInfo]::new($tools, "--cmd `"info-set $setting $text`"")
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) { throw "VMware Tools could not report to vCenter (exit code $($process.ExitCode))." }
 }
 
 try {
@@ -83,12 +90,7 @@ try {
     $state = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Setup\State').ImageState
     if (-not $ended) { throw "Sysprep was still running after $Timeout seconds, image state $state." }
     if ($state -ne 'IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE') { throw "Sysprep ended with image state $state." }
-
-    # This script and its task last, after the report, in case Windows ends the
-    # script with its task. The test server is checked for both.
     Send-Report 'DONE'
-    Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 }
 catch {
     $reason = $_.Exception.Message
@@ -99,3 +101,8 @@ catch {
     Send-Report "FAILED: $reason $($logs -join ' ')"
     exit 1
 }
+
+# This script and its task. After the report, so that nothing here can change it.
+# The test server is checked for both.
+Remove-Item -Path $PSCommandPath -Force -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue

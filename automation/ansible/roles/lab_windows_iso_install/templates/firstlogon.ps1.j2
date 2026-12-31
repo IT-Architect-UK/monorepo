@@ -150,6 +150,12 @@ try {
         $data | Get-Partition | Set-Partition -NewDriveLetter $DataLetter
     }
     Write-Host "$DataLabel is ${DataLetter}:"
+    # Sysprep makes the boot entry search for the Windows partition, which can
+    # end in Automatic Repair at a later start. Name it again, as Setup did.
+    foreach ($item in 'device', 'osdevice') {
+        bcdedit.exe /set '{current}' $item 'partition=C:' | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warning "The boot entry's $item was left as Sysprep set it (exit code $LASTEXITCODE)." }
+    }
 {% else %}
     $raw = Get-Disk | Where-Object PartitionStyle -eq 'RAW'
     foreach ($disk in $raw) {

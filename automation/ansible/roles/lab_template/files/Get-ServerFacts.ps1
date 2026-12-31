@@ -15,7 +15,7 @@ $winlogon = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentV
 $leftovers = @('C:\Windows\Temp\lab-firstlogon.ps1', 'C:\Windows\Temp\lab-stock.json', 'C:\Windows\Temp\lab-sysprep.ps1', 'C:\Windows.old' |
         Where-Object { Test-Path -Path $_ })
 if ($winlogon.PSObject.Properties.Name -contains 'DefaultPassword') { $leftovers += 'the automatic logon password' }
-if (Get-ScheduledTask -TaskName 'Lab Sysprep' -ErrorAction SilentlyContinue) { $leftovers += 'the Sysprep task' }
+if (Get-ScheduledTask -TaskName 'LabSysprep' -ErrorAction SilentlyContinue) { $leftovers += 'the Sysprep task' }
 # The control node's certificate and rule of the build, besides this server's own.
 $certificates = @(Get-ChildItem -Path 'Cert:\LocalMachine\My' | Where-Object FriendlyName -eq 'Lab WinRM (self-signed)')
 if ($certificates.Count -gt 1) { $leftovers += 'the WinRM certificate of the build' }

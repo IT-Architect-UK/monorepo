@@ -52,7 +52,10 @@ def test_shows_what_stopped_the_run_and_what_failed_later():
         "LINUX1, LINUX2: no version\n"
         "\n"
         "Failed after that:\n"
-        "Line 15: TASK [Fail the run if any test failed]: localhost\n")
+        "Line 15: TASK [Fail the run if any test failed]: localhost\n"
+        "\n"
+        "The last one says:\n"
+        "2 test(s) failed.\n")
 
 
 def test_reads_a_result_over_several_lines():

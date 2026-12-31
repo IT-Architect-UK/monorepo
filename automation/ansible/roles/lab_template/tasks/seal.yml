@@ -51,7 +51,7 @@
         msg: >-
           Sysprep or the shutdown after it did not finish on {{ lab_template_build_vm_name }}.
           Last report from the server: {{ lab_template_sysprep_report }}.
-          {{ ansible_failed_result.msg | default('') }}
+          {{ '' if lab_template_sysprep_report is match('FAILED') else ansible_failed_result.msg | default('') }}
           Console screenshot: {{ lab_template_screenshot.screenshot_info.download_local_path | default('not available') }}
 
 - name: Rename it, take the Windows ISO out and turn it into a template

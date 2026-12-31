@@ -38,15 +38,17 @@
     script: |
       param([string] $BuildLogs, [int] $Timeout, [securestring] $Password)
       $ErrorActionPreference = 'Stop'
-      $name = 'Lab Sysprep'
+      $name = 'LabSysprep'
 
-      $arguments = '-NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\lab-sysprep.ps1 ' +
-          "-BuildLogs $BuildLogs -TaskName `"$name`" -Timeout $Timeout"
+      # In a console window of its own. The default one is Windows Terminal, an app
+      # that Sysprep removes while the script still needs its window.
+      $arguments = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Windows\Temp\lab-sysprep.ps1 ' +
+          "-BuildLogs $BuildLogs -TaskName $name -Timeout $Timeout"
       $trigger = New-ScheduledTaskTrigger -AtLogOn -User Administrator
       # Time for the desktop to settle.
       $trigger.Delay = 'PT1M'
       Register-ScheduledTask -TaskName $name -Force -Trigger $trigger `
-          -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument $arguments) `
+          -Action (New-ScheduledTaskAction -Execute C:\Windows\System32\conhost.exe -Argument $arguments) `
           -Principal (New-ScheduledTaskPrincipal -UserId Administrator -LogonType Interactive -RunLevel Highest) | Out-Null
 
       $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
