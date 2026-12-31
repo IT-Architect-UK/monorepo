@@ -39,10 +39,11 @@ def test_what_the_template_adds_is_expected():
     now = state({
         "service: VMTools": "Auto | LocalSystem | vmtoolsd.exe",
         "service: VGAuthService": "Auto | LocalSystem | VGAuthService.exe",
+        "service: VM3DService": "Auto | LocalSystem | vm3dservice.exe",
         "firewall: Lab-WinRM-HTTPS-In": "v2.33|Action=Allow|",
     })
     found = diff(state(), now, EXPECTED)
-    assert len(found) == 3
+    assert len(found) == 4
     assert all(d["why"] for d in found)
 
 
@@ -60,6 +61,28 @@ def test_anything_else_is_not(changes, without, line):
 def test_an_expected_name_must_match_as_a_whole():
     (one,) = diff(state(), state({"service: VMToolsUpdater": "Auto"}), EXPECTED)
     assert one["why"] == ""
+
+
+BITS = "service: BITS"
+SVCHOST = " | LocalSystem | C:\\WINDOWS\\System32\\svchost.exe -k netsvcs -p"
+
+
+@pytest.mark.parametrize("before, after, expected", [
+    ("Manual" + SVCHOST, "Auto (delayed)" + SVCHOST, True),
+    ("Auto (delayed)" + SVCHOST, "Manual" + SVCHOST, True),
+    ("Manual" + SVCHOST, "Disabled" + SVCHOST, False),
+    ("Manual" + SVCHOST, "Auto" + SVCHOST, False),
+    ("Manual" + SVCHOST, "Manual | LocalSystem | C:\\Temp\\other.exe", False),
+])
+def test_only_the_switch_that_windows_makes_itself_is_expected(before, after, expected):
+    (one,) = diff(state({BITS: before}), state({BITS: after}), EXPECTED)
+    assert bool(one["why"]) == expected
+
+
+def test_an_item_with_values_may_not_come_or_go():
+    (added,) = diff(state(), state({BITS: "Manual" + SVCHOST}), EXPECTED)
+    (removed,) = diff(state({BITS: "Manual" + SVCHOST}), state(), EXPECTED)
+    assert added["why"] == removed["why"] == ""
 
 
 def test_a_list_that_was_not_read_is_an_error():

@@ -21,7 +21,7 @@ The installs themselves are done by `lab_windows_iso_install`. The playbook
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `lab_template_expected_differences` | VMware Tools' services, the lab's WinRM rule | What a server made from the template may have that stock Windows does not |
+| `lab_template_expected_differences` | VMware Tools' services, the lab's WinRM rule, the start type of BITS | What a server made from the template may have that stock Windows does not |
 | `lab_template_sysprep_timeout` | `1800` | Seconds Sysprep gets |
 
 Everything else (`lab_template_*`, `lab_vmware_tools_*`) is in `lab.yml`.

@@ -34,7 +34,15 @@ def lab_windows_state_diff(stock, now, expected):
         if missing:
             raise ValueError("The %s list has no %s items: it was not read properly" % (name, ", ".join(sorted(missing))))
 
-    rules = [(re.compile(rule["item"]), rule["why"]) for rule in expected]
+    def why(item):
+        """The reason of the first rule that fits, or "" if none does."""
+        for rule in expected:
+            values = (before.get(item, ""), after.get(item, ""))
+            if re.fullmatch(rule["item"], item) and all(
+                    re.fullmatch(rule["values"], value) for value in values if "values" in rule):
+                return rule["why"]
+        return ""
+
     found = []
     for item in sorted(set(before) | set(after)):
         if before.get(item) == after.get(item):
@@ -45,7 +53,7 @@ def lab_windows_state_diff(stock, now, expected):
             line = "removed  %s (was %s)" % (item, _short(before[item]))
         else:
             line = "changed  %s = %s (was %s)" % (item, _short(after[item]), _short(before[item]))
-        found.append({"line": line, "why": next((why for rule, why in rules if rule.fullmatch(item)), "")})
+        found.append({"line": line, "why": why(item)})
     return found
 
 
