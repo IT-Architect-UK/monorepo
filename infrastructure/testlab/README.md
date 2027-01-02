@@ -244,6 +244,12 @@ Microsoft [advises against](https://learn.microsoft.com/troubleshoot/windows-ser
 turning IPv6 off on Windows, because some components may need it. This lab does it
 anyway, checks what it relies on, and can go back.
 
+## Remote access
+
+An optional WireGuard VPN on the OPNsense firewall reaches the lab from anywhere:
+`testlab.ps1 vpn` on a Windows laptop sets it up. See
+[docs/remote-access.md](docs/remote-access.md).
+
 ## Destroy
 
 ```bash

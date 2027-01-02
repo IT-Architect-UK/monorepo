@@ -313,7 +313,7 @@
     lab_zabbix_dc_names: >-
       {{ hostvars['localhost'].lab_zabbix_dcs | map(attribute='hostname') | map('lower')
          | map('regex_replace', '$', '.' ~ lab_domain) | list }}
-    lab_zabbix_admin_sources: "{{ [hostvars['localhost'].lab_zabbix_control_node_ip ~ '/32'] + lab_admin_cidrs }}"
+    lab_zabbix_admin_sources: "{{ [hostvars['localhost'].lab_zabbix_control_node_ip ~ '/32'] + lab_admin_sources }}"
   tasks:
     - name: Updates, packages and time
       ansible.builtin.include_role:

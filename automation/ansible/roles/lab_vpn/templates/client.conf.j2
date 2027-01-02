@@ -1,0 +1,13 @@
+{# A WireGuard tunnel for one device. The launcher puts its private key in. -#}
+# The test lab's VPN, for {{ lab_vpn_device }}
+[Interface]
+PrivateKey = @PRIVATE_KEY@
+Address = {{ lab_vpn_connection.address }}/32
+DNS = {{ lab_vpn_connection.dns }}, {{ lab_domain }}
+MTU = {{ lab_vpn_connection.mtu }}
+
+[Peer]
+PublicKey = {{ lab_vpn_connection.server_key }}
+Endpoint = {{ lab_vpn_connection.endpoint }}
+AllowedIPs = {{ lab_vpn_connection.allowed | join(', ') }}
+PersistentKeepalive = 25

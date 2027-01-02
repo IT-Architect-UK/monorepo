@@ -20,7 +20,7 @@
 #   role_<role>            every lab server with that role, e.g.
 #                          role_domain_controller (from the CSVs' role column)
 #   lab                    every address the lab may use on both VLANs
-#   admin                  your admin networks (lab_admin_networks)
+#   admin                  your admin networks (lab_admin_cidrs), and the VPN
 #   upstream_dns           DNS servers outside the lab (lab_upstream_dns)
 #   vcenter                vCenter (lab_vcenter_server)
 #   seed                   the seed store NAS (lab_seed_host)

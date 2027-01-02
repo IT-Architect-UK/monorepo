@@ -17,7 +17,7 @@
              'prefix': lab_firewall_prefix,
              'ranges': [[lab_resource_range_start, lab_resource_range_end],
                         [lab_servers_range_start, lab_servers_range_end]],
-             'admin_networks': lab_admin_cidrs,
+             'admin_networks': lab_admin_sources,
              'upstream_dns': lab_upstream_dns,
              'vcenter': [lab_vcenter_server] | reject('search', 'example') | list,
              'seed_host': [lab_seed_host] | reject('search', 'example') | list,

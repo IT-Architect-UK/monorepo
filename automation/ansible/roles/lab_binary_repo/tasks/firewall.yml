@@ -11,8 +11,8 @@
 
 - name: Work out who may reach what
   ansible.builtin.set_fact:
-    lab_binary_repo_download_sources: "{{ [lab_resource_network, lab_servers_network] + lab_admin_cidrs }}"
-    lab_binary_repo_admin_sources: "{{ [lab_binary_repo_control_node_ip ~ '/32'] + lab_admin_cidrs }}"
+    lab_binary_repo_download_sources: "{{ [lab_resource_network, lab_servers_network] + lab_admin_sources }}"
+    lab_binary_repo_admin_sources: "{{ [lab_binary_repo_control_node_ip ~ '/32'] + lab_admin_sources }}"
 
 - name: Make sure firewalld is running
   ansible.builtin.systemd_service:

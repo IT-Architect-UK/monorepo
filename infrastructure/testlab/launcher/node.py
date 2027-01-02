@@ -83,6 +83,11 @@ class Node:
         """Empty if it is not known: a computer without settings never guesses one."""
         return self.vm_address or (self.settings.node()["ip_address"] if self.settings.saved else "")
 
+    @property
+    def local_address(self) -> str:
+        """This computer's own address on the connection to it."""
+        return self.client.get_transport().sock.getsockname()[0]
+
     # ── Connecting ──────────────────────────────────────────────────────────
 
     def answers(self) -> bool:

@@ -24,6 +24,9 @@ what this program needs. All the work is here, so both behave the same.
               phase again
     check     only the settings and the checks. Changes nothing in vCenter.
     watch     show the lab run that is going on, or the last one's summary
+    vpn       let this computer into the lab from outside: run at home, it sets up a VPN
+              on the firewall and on this computer (Windows only)
+    vpn check from outside, with the VPN on: is everything in reach?
     destroy   run "lab.sh destroy all", copy what only the control node has to
               this computer and to the datastore, then delete it as well
 """
@@ -44,6 +47,7 @@ from pyVmomi import vim, vmodl
 import console
 import disc
 import firewall
+import vpn
 from bitwarden import Bitwarden, fill_secret_ids, names_seen, sign_in
 from choices import Choices, accounts
 from node import LAB_SH, LOCAL_YML, RESUME_FILE, RUN_FILE, TOKEN_FILE, Node, NotAllowed, repositories_saved, saved_date, settings_in
@@ -538,12 +542,12 @@ class Launcher:
         else:
             console.warn("There is no saved copy of an earlier lab, on this computer or on any datastore.")
 
-    def follow(self, what: str, confirm: str = "") -> None:
+    def follow(self, what: str, confirm: str = "", options: str = "") -> None:
         """Run lab.sh on AAP01 and show it. The run goes on there if this computer goes away."""
         console.step(f"lab.sh {what} on {self.node.name}")
         console.note("It goes on if you close this window. To see it again, use the watch command.")
         self.showing_run = True
-        code, _ = self.node.run(f"{f'LAB_CONFIRM={confirm} ' if confirm else ''}{LAB_SH} {what}", show=True)
+        code, _ = self.node.run(f"{f'LAB_CONFIRM={confirm} ' if confirm else ''}{LAB_SH} {what} {options}".rstrip(), show=True)
         self.showing_run = code == -1
         if code == -1:
             raise console.Disconnected
@@ -563,6 +567,35 @@ class Launcher:
             raise console.Disconnected
         if code != 0:
             raise console.Stop("The run did not finish successfully. Its summary is above.")
+
+    # ── vpn ─────────────────────────────────────────────────────────────────
+
+    def vpn(self) -> None:
+        """Make this computer a device of the VPN. Run again, it gets a new key."""
+        vpn.only_on_windows()
+        if not self.settings.saved:
+            self.gather("watch")
+        self.node.connect_or_explain()
+        if vpn.is_inside(self.settings, self.node.local_address):
+            raise console.Stop("This computer is using the VPN now, and setting it up again would cut it off. "
+                               "Switch the VPN off and run this on your home network.")
+        name, keys = vpn.device_name(), vpn.Keys()
+        self.follow("vpn", options=vpn.options(name, keys.public))
+        console.step("This computer")
+        filled = vpn.fill(self.node.need(f"cat {vpn.CLIENT_FILE.format(name)}", "read this computer's VPN settings"), keys)
+        vpn.install(filled, self.home)
+        console.ok(f"the WireGuard app has the tunnel {vpn.TUNNEL}")
+        console.note("Leave it off at home. To try it: connect this computer to your phone's hotspot, switch it on")
+        console.note("in the WireGuard app (by the clock), and run this command again with the word check after vpn.")
+
+    def vpn_check(self) -> None:
+        """Is the lab in reach through the VPN? Changes nothing, and signs in to nothing."""
+        if not self.settings.saved:
+            raise console.Stop("This computer has no lab settings. Run the vpn command at home first.")
+        console.step("The lab, through the VPN")
+        if problems := vpn.problems(self.settings, self.node):
+            raise console.Stop("The VPN does not work yet:\n" + "\n".join(f"  - {p}" for p in problems))
+        console.step("The VPN works")
 
     # ── destroy ─────────────────────────────────────────────────────────────
 
@@ -654,12 +687,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         prog=os.environ.get("TESTLAB_COMMAND", "testlab"), description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["build", "check", "watch", "destroy"])
-    parser.add_argument("phase", nargs="?", choices=[*PHASES, "all"], help="with build: run only this phase, or all")
+    parser.add_argument("command", choices=["build", "check", "watch", "vpn", "destroy"])
+    parser.add_argument("phase", nargs="?", choices=[*PHASES, "all", "check"],
+                        help="with build: run only this phase, or all. With vpn: check")
     given = parser.parse_args()
     command = given.command
-    if given.phase and command != "build":
-        parser.error("only build takes a phase")
+    if given.phase and (command not in ("build", "vpn") or (command == "vpn") != (given.phase == "check")):
+        parser.error("only build takes a phase, and only vpn takes check")
     console.prepare()
     launcher = Launcher(Path(os.environ.get("TESTLAB_HOME") or Path.home() / ".testlab"))
     try:
@@ -667,6 +701,8 @@ def main() -> int:
             launcher.gather(command)
             launcher.check()
             console.step("Everything the lab needs is there")
+        elif command == "vpn":
+            launcher.vpn_check() if given.phase else launcher.vpn()
         elif given.phase == "all":
             launcher.build(ask_nothing=True)
         elif given.phase:

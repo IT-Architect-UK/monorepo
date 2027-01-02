@@ -16,6 +16,9 @@
 #   ~/monorepo/infrastructure/testlab/lab.sh ipv6           # turn IPv6 off, or back
 #                              # on, on the servers that exist (lab_disable_ipv6)
 #
+#   ~/monorepo/infrastructure/testlab/lab.sh vpn            # the VPN into the lab.
+#                              # testlab.ps1 vpn, on the laptop, runs this for you
+#
 #   ~/monorepo/infrastructure/testlab/lab.sh destroy all   # remove the whole lab
 #   ~/monorepo/infrastructure/testlab/lab.sh all           # build every phase, in order
 #   ~/monorepo/infrastructure/testlab/lab.sh all --full    # and never leave any out
@@ -64,8 +67,8 @@ RUN_FILE="$STATE_DIR/current-run"
 RESUME_FILE="$STATE_DIR/resume-at"   # the phase an unfinished "all" has still to pass
 UNSET_ID="00000000-0000-0000-0000-000000000000"
 PHASES="foundation sources network identity repositories gitlab aap monitoring templates"   # in build order
-CHANGES="ipv6"   # changes servers that exist; never part of "all"
-DESTROYABLE="repositories gitlab aap monitoring templates registrations"   # registrations: unused ones at Red Hat, not a phase
+CHANGES="ipv6 vpn"   # changes to a lab that exists; never part of "all"
+DESTROYABLE="repositories gitlab aap monitoring templates registrations vpn"   # registrations: unused ones at Red Hat, not a phase
 PHASE_MARK="######## Phase"   # starts each phase in the log of "all"
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
@@ -77,7 +80,7 @@ usage() {
   echo "       $(basename "$0") all [--full] | destroy all"
   echo "       $(basename "$0") watch | stop | names"
   echo "Phases: $PHASES"
-  echo "Changes to servers that exist: $CHANGES"
+  echo "Changes to a lab that exists: $CHANGES"
   echo "Can be destroyed on their own: $DESTROYABLE"
   exit 2
 }
@@ -546,11 +549,13 @@ else
   what="what the $PHASE phase built"
   destroy_playbook="playbooks/testlab/testlab-destroy-$PHASE.yml"
   if [[ "$PHASE" == all ]]; then
-    what="the WHOLE lab: every server except this one, and its firewall rules (the team scripts are saved first)"
+    what="the WHOLE lab: every server except this one, and its firewall rules (the team scripts are saved first; a VPN stays)"
     destroy_playbook=playbooks/testlab/testlab-destroy.yml
   elif [[ "$PHASE" == registrations ]]; then
     what="unused registrations from your Red Hat account (add --check to only list them)"
     need_secret_id lab_bws_redhat_token_id redhat-offline-token "Red Hat API token"
+  elif [[ "$PHASE" == vpn ]]; then
+    what="the VPN into the lab, for every device"
   fi
   say "3/5  Confirm: destroy $PHASE"
   domain="$(local_value lab_domain)"
@@ -581,8 +586,9 @@ export ANSIBLE_SSH_ARGS="-C -o ControlMaster=auto -o ControlPersist=60s -o Serve
 
 # A phase is chosen by its tag, which Ansible passes on to every step in it. That
 # would also run the steps a collection marks "never", such as its self-tests.
-# Only ipv6 has that mark itself, so that it runs when named and not with "all".
-if [[ "$PHASE" != ipv6 ]]; then export ANSIBLE_SKIP_TAGS=never; fi
+# Only those in CHANGES have that mark themselves, so that they run when named and
+# not with "all".
+if [[ " $CHANGES " != *" $PHASE "* ]]; then export ANSIBLE_SKIP_TAGS=never; fi
 
 echo "Code: $(git -C "$REPO_DIR" log -1 --format='%h %s')" > "$log"
 # In a session of its own, so it goes on when this window closes.

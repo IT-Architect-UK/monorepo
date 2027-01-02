@@ -1,0 +1,18 @@
+---
+# Defaults for lab_vpn. The VPN's own settings (lab_vpn_*) and the connection to
+# the firewall (lab_opnsense_*) live in inventory/testlab/group_vars/all/lab.yml
+# with the other lab settings.
+
+# present: set the VPN up. absent: take everything of it off the firewall.
+lab_vpn_state: present
+
+# A device to add, or to give a new key, and that key's public half. Both come
+# from the device itself (testlab.ps1 vpn). Empty leaves the devices alone.
+lab_vpn_device: ""
+lab_vpn_public_key: ""
+
+# A device to shut out, such as a lost laptop.
+lab_vpn_remove: ""
+
+# Seconds to wait for each API call.
+lab_vpn_api_timeout: 30

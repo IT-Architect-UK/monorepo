@@ -212,11 +212,11 @@
         lab_data_dir: "{{ lab_data_dir }}"
         lab_gitlab_dc_names: "{{ lab_gitlab_dcs | map(attribute='hostname') | map('lower') | map('regex_replace', '$', '.' ~ lab_domain) | list }}"
         # SSH, on every server: the control node and the admin networks.
-        lab_gitlab_admin_sources: "{{ [lab_gitlab_control_node_ip ~ '/32'] + lab_admin_cidrs }}"
+        lab_gitlab_admin_sources: "{{ [lab_gitlab_control_node_ip ~ '/32'] + lab_admin_sources }}"
         # HTTPS on GitLab: those, and the two servers that copy from it.
         lab_gitlab_https_sources: >-
           {{ [lab_gitlab_control_node_ip ~ '/32', lab_gitlab_runner.ip_address ~ '/32', lab_gitlab_file.ip_address ~ '/32']
-             + lab_admin_cidrs }}
+             + lab_admin_sources }}
       loop:
         - ["{{ lab_gitlab_server }}", [lab_gitlab_host, lab_gitlab_new_servers]]
         - ["{{ lab_gitlab_runner }}", [lab_gitlab_runner_host, lab_gitlab_new_servers]]

@@ -1,0 +1,14 @@
+{# What lab.sh prints at the end of vpn and destroy vpn. It is made to be shared, so the public address is not in it. -#}
+VPN into the lab   {{ now(fmt='%Y-%m-%d %H:%M') }}{{ '   (preview: nothing was changed)' if ansible_check_mode else '' }}
+
+Firewall: {{ 'would change:' if ansible_check_mode and lab_vpn_result.changes else 'changed:' if lab_vpn_result.changes else 'already right, nothing changed' }}
+{% for change in lab_vpn_result.changes %}
+  - {{ change }}
+{% endfor %}
+{% if lab_vpn_result.connection is defined %}
+Devices: {{ lab_vpn_result.connection.devices | join(', ') or 'none yet' }}
+{% endif %}
+Linux servers:
+{% for name in groups['lab_vpn_servers'] %}
+  {{ '%-16s' | format(name) }} {{ 'done' if hostvars[name].lab_vpn_done | default(false) else 'did not answer. The phase that builds it does the same' }}
+{% endfor %}

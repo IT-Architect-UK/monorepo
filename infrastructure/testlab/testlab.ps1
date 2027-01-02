@@ -7,6 +7,8 @@
     build aap  run only that phase of a lab that is already there
     check      only check that everything the lab needs is there
     watch      show the run that is going on the control node
+    vpn        at home: set up the VPN that reaches the lab from outside
+    vpn check  from outside: does it work?
     destroy    remove everything, the control node included
 
     The Linux and macOS twin is testlab.sh. Both only fetch uv, a small tool
@@ -14,8 +16,9 @@
     launcher\testlab.py, which does the work. Everything they fetch or save is
     in the .testlab folder of your user profile.
 
-    Works in Windows PowerShell 5.1 and in PowerShell 7. Nothing is installed,
-    and no administrator rights are needed.
+    Works in Windows PowerShell 5.1 and in PowerShell 7. Only vpn installs
+    something, the WireGuard app, and only vpn needs administrator rights:
+    Windows asks for them.
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\testlab.ps1 build
@@ -25,10 +28,11 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('build', 'check', 'watch', 'destroy')]
+    [ValidateSet('build', 'check', 'watch', 'vpn', 'destroy')]
     [string] $Command,
 
     # With build: run only this phase, such as aap. launcher\testlab.py knows them all.
+    # With vpn: check.
     [Parameter(Position = 1)]
     [string] $Phase
 )

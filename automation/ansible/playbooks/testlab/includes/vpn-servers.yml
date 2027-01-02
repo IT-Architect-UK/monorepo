@@ -1,0 +1,25 @@
+---
+# Puts the lab's Linux servers in the group lab_vpn_servers. The control node is
+# not one of them: its firewall does not go by network.
+
+- name: Make the log folder
+  ansible.builtin.file:
+    path: "{{ lab_log_dir }}"
+    state: directory
+    mode: "0700"
+  check_mode: false
+
+- name: Add each server
+  ansible.builtin.add_host:
+    name: "{{ item.hostname }}"
+    groups: [lab_vpn_servers]
+    ansible_host: "{{ item.ip_address }}"
+    ansible_user: "{{ lab_rhel_admin_user }}"
+    ansible_ssh_private_key_file: "{{ lab_rhel_ssh_key }}"
+    ansible_ssh_common_args: -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10
+    ansible_become: true
+    ansible_python_interpreter: /usr/bin/python3
+    lab_data_dir: "{{ lab_data_dir }}"
+  loop: "{{ lab_resource_servers | rejectattr('os', 'search', 'Windows') | rejectattr('role', 'equalto', 'aap') | list }}"
+  loop_control:
+    label: "{{ item.hostname }}"

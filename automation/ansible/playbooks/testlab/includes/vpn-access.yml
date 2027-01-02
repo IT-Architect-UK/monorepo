@@ -1,0 +1,21 @@
+---
+# Gives the VPN, or takes from it (lab_vpn_access: disabled), the same firewall
+# rules as the first admin network has on this server, whatever they are.
+
+- name: Read the server's firewall rules
+  ansible.builtin.command: firewall-cmd --permanent --list-rich-rules
+  register: lab_vpn_rules
+  changed_when: false
+  check_mode: false
+
+- name: The VPN's rules ({{ lab_vpn_access }})
+  ansible.posix.firewalld:
+    rich_rule: "{{ item | replace(lab_admin_cidrs[0], lab_vpn_network) }}"
+    permanent: true
+    immediate: true
+    state: "{{ lab_vpn_access }}"
+  loop: "{{ lab_vpn_rules.stdout_lines | default([]) | select('search', 'source address=\"' ~ (lab_admin_cidrs[0] | regex_escape) ~ '\"') | list }}"
+
+- name: Note that it is done
+  ansible.builtin.set_fact:
+    lab_vpn_done: "{{ lab_vpn_rules.stdout_lines is defined }}"

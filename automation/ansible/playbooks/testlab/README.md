@@ -33,6 +33,7 @@ ansible-playbook -i inventory/testlab playbooks/testlab/<playbook>.yml
 | `testlab-monitoring.yml` | ZABBIX01 (Zabbix with AD sign-in and a dashboard) and an agent on every server, then end-to-end tests and a short summary |
 | `testlab-templates.yml` | The Windows Server 2025 golden template: installed from the ISO, Sysprep, then tested on a server made from it before it is released |
 | `testlab-ipv6.yml` | Turns IPv6 off, or back on, on the servers that already exist (`lab_disable_ipv6`), restarting the Windows ones one at a time. Not part of a build: `lab.sh ipv6` |
+| `testlab-vpn.yml` | The optional WireGuard VPN on the firewall, and its access to the Linux servers: `testlab.ps1 vpn`, or `lab.sh vpn`. `testlab-destroy-vpn.yml` removes it, and destroying the lab does not |
 
 The playbooks in `jobs/` are not run from here: they are the job templates in Ansible
 Automation Platform ([aap.md](../../../../infrastructure/testlab/docs/aap.md)).

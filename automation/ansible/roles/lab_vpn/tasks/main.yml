@@ -1,0 +1,50 @@
+---
+# =============================================================================
+# roles/lab_vpn — the WireGuard VPN on OPNsense, through its API
+# =============================================================================
+# One step does all of it, so that it can undo its own changes if any fails: see
+# library/lab_vpn.py and module_utils/lab_vpn_core.py. With --check it reads the
+# firewall, saves its configuration, and lists what it would change.
+#
+# A device that is added gets its settings written on this control node, without
+# the private key: only the device has that, and puts it in.
+# =============================================================================
+
+- name: VPN on the firewall
+  lab_vpn:
+    url: "{{ lab_opnsense_url }}"
+    key: "{{ lab_opnsense_api_key }}"
+    secret: "{{ lab_opnsense_api_secret }}"
+    validate_certs: "{{ lab_opnsense_validate_certs }}"
+    timeout: "{{ lab_vpn_api_timeout }}"
+    backup_dir: "{{ lab_opnsense_backup_dir }}"
+    state: "{{ lab_vpn_state }}"
+    network: "{{ lab_vpn_network }}"
+    port: "{{ lab_vpn_port }}"
+    mtu: "{{ lab_vpn_mtu }}"
+    reach: "{{ lab_vpn_reach }}"
+    public_address: "{{ lab_vpn_public_address }}"
+    device: "{{ lab_vpn_device }}"
+    public_key: "{{ lab_vpn_public_key }}"
+    remove_device: "{{ lab_vpn_remove }}"
+  register: lab_vpn_result
+
+- name: Write the device's settings
+  when:
+    - lab_vpn_device | length > 0
+    - lab_vpn_result.connection is defined
+    - not ansible_check_mode
+  block:
+    - name: Make the folder
+      ansible.builtin.file:
+        path: "{{ lab_vpn_client_file | dirname }}"
+        state: directory
+        mode: "0700"
+
+    - name: Write them
+      ansible.builtin.template:
+        src: client.conf.j2
+        dest: "{{ lab_vpn_client_file }}"
+        mode: "0600"
+      vars:
+        lab_vpn_connection: "{{ lab_vpn_result.connection }}"

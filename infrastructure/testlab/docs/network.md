@@ -70,6 +70,9 @@ On the OPNsense web GUI:
    - `Firewall: Rules [new]`
    - `Diagnostics: Configuration History` (for the backup)
 
+   For the VPN ([remote-access.md](remote-access.md)), and only then, also
+   `VPN: WireGuard: Configuration`.
+
    Save. If a name differs on your version, the network phase's first check
    names the one that is missing.
 3. Still on the user, under **API keys**, press **+**. The browser downloads
@@ -118,7 +121,7 @@ only objects whose fingerprint differs are rewritten.
 | `lab_opnsense_url` | Firewall API base URL |
 | `lab_opnsense_validate_certs` | Check the firewall's certificate |
 | `lab_opnsense_backup_dir` | Where `config.xml` backups are saved |
-| `lab_admin_cidrs` | Networks you manage the lab from |
+| `lab_admin_cidrs` | Networks you manage the lab from. The VPN joins them once there is one |
 | `lab_upstream_dns` | DNS outside the lab, used by the DC forwarders |
 | `lab_bws_opnsense_api_key_id`, `lab_bws_opnsense_api_secret_id` | Bitwarden IDs of the API key and secret |
 

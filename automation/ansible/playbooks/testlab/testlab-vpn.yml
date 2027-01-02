@@ -1,0 +1,54 @@
+---
+# =============================================================================
+# testlab-vpn.yml — a VPN into the lab, or one device fewer in it
+# =============================================================================
+#   1. firewall       the WireGuard VPN, through the OPNsense API (role lab_vpn).
+#                     If a change fails, it is undone and the run stops
+#   2. Linux servers  the VPN may use what the admin networks already may. A server
+#                     that is switched off is skipped: the phase that builds it
+#                     does the same
+#   3. summary
+#
+# Run by testlab.ps1 vpn on the laptop, which makes the keys. On the control node,
+# to shut out a device:
+#
+#   ~/monorepo/infrastructure/testlab/lab.sh vpn -e lab_vpn_remove=LAPTOP
+#
+# Add --check to only list what would change.
+# =============================================================================
+
+- name: VPN on the firewall
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - role: lab_preflight
+    - role: lab_vpn
+  tasks:
+    - name: Note whether there is a VPN
+      ansible.builtin.include_tasks: includes/vpn-setting.yml
+      vars:
+        lab_vpn_noted: true
+
+    - name: Add the Linux servers
+      ansible.builtin.include_tasks: includes/vpn-servers.yml
+
+- name: Let the VPN into the Linux servers
+  hosts: lab_vpn_servers
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Same access as the admin networks
+      ansible.builtin.include_tasks: includes/vpn-access.yml
+      vars:
+        lab_vpn_access: enabled
+
+- name: Write the run summary
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Write the summary
+      ansible.builtin.template:
+        src: vpn-summary.txt.j2
+        dest: "{{ lab_log_dir }}/vpn-summary.txt"
+        mode: "0600"
+      check_mode: false

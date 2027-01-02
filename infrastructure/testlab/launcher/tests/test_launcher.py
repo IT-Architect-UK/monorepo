@@ -5,6 +5,8 @@ import io
 import ipaddress
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -26,6 +28,7 @@ import disc  # noqa: E402
 import firewall  # noqa: E402
 import node  # noqa: E402
 import testlab  # noqa: E402
+import vpn  # noqa: E402
 from choices import Choices, Offer, accounts  # noqa: E402
 from settings import GROUP_VARS, UNSET_ID, Settings, read_questions, to_yaml  # noqa: E402
 from vcenter import MARK, VCenter  # noqa: E402
@@ -603,13 +606,17 @@ def test_one_phase_needs_a_control_node_that_is_ready(tmp_path, monkeypatch, set
 
 
 @pytest.mark.parametrize("typed, ran", [(["build"], "asks"), (["build", "all"], "all"), (["build", "aap"], "aap"),
-                                        (["build", "nonsense"], None), (["check", "aap"], None)])
+                                        (["build", "nonsense"], None), (["check", "aap"], None),
+                                        (["vpn"], "vpn"), (["vpn", "check"], "vpn check"), (["vpn", "aap"], None),
+                                        (["build", "check"], None)])
 def test_what_is_typed_decides_what_runs(tmp_path, monkeypatch, typed, ran):
     done = []
     monkeypatch.setenv("TESTLAB_HOME", str(tmp_path))
     monkeypatch.setattr(sys, "argv", ["testlab", *typed])
     monkeypatch.setattr(testlab.Launcher, "build", lambda _, ask_nothing=False: done.append("all" if ask_nothing else "asks"))
     monkeypatch.setattr(testlab.Launcher, "build_phase", lambda _, phase: done.append(phase))
+    monkeypatch.setattr(testlab.Launcher, "vpn", lambda _: done.append("vpn"))
+    monkeypatch.setattr(testlab.Launcher, "vpn_check", lambda _: done.append("vpn check"))
     if ran:
         assert testlab.main() == 0
         assert done == [ran]
@@ -685,3 +692,93 @@ def test_a_lost_connection_does_not_look_like_a_failed_run(tmp_path, monkeypatch
     assert testlab.main() != 0
     shown = capsys.readouterr().err
     assert "STILL RUNNING" in shown and "AAP01" in shown and "the exact command" in shown and "STOPPED" not in shown
+
+
+# ── VPN ─────────────────────────────────────────────────────────────────────
+
+class OneAnswer:
+    """An AAP01 that lab.sh vpn has run on."""
+
+    name, address = "ITALXNAAP01", "192.168.8.192"
+    local_address = "192.168.3.7"
+
+    def connect_or_explain(self):
+        pass
+
+    def need(self, command, what):
+        self.asked = command
+        return f"[Interface]\nPrivateKey = {vpn.KEY_HERE}"
+
+    def close(self):
+        pass
+
+
+def with_vpn(tmp_path, monkeypatch, settings):
+    launcher = testlab.Launcher(tmp_path)
+    launcher.node, ran = OneAnswer(), {}
+    monkeypatch.setattr(vpn, "only_on_windows", lambda: None)
+    monkeypatch.setattr(vpn.socket, "gethostname", lambda: "My_LAPTOP 7.home")
+    monkeypatch.setattr(launcher, "follow", lambda what, options="": ran.update(what=what, options=options))
+    monkeypatch.setattr(vpn, "install", lambda tunnel, home: ran.update(tunnel=tunnel))
+    return launcher, ran
+
+
+def test_the_private_key_stays_on_this_computer(tmp_path, monkeypatch, settings):
+    launcher, ran = with_vpn(tmp_path, monkeypatch, settings)
+    launcher.vpn()
+    private = re.search(r"PrivateKey = (\S{43}=)\n", ran["tunnel"])[1]
+    sent = json.loads(shlex.split(ran["options"])[1])
+    assert ran["what"] == "vpn" and sent["lab_vpn_device"] == "My_LAPTOP-7"
+    assert launcher.node.asked == "cat .config/testlab/vpn/My_LAPTOP-7.conf"
+    assert private not in ran["options"] and sent["lab_vpn_public_key"] != private
+
+
+def test_the_vpn_is_not_set_up_again_through_itself(tmp_path, monkeypatch, settings):
+    launcher, ran = with_vpn(tmp_path, monkeypatch, settings)
+    launcher.node.local_address = "10.99.8.2"
+    with pytest.raises(console.Stop, match="would cut it off"):
+        launcher.vpn()
+    assert not ran
+
+
+@pytest.mark.parametrize("own, finds, said", [
+    ("10.99.8.2", "192.168.8.192", []),
+    ("192.168.3.7", "192.168.8.192", ["ITALXNAAP01 answers, but not through", "vCenter answers, but not through"]),
+    ("10.99.8.2", "192.168.8.1", ["italxnaap01.testlab.private is not found"]),
+    (None, "192.168.8.192", ["ITALXNAAP01 does not answer", "vCenter does not answer"]),
+])
+def test_the_check_tells_the_vpn_from_being_at_home(monkeypatch, settings, own, finds, said):
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def getsockname(self):
+            return own, 50000
+
+    def connect(*_, **__):
+        if own is None:
+            raise TimeoutError("timed out")
+        return Connection()
+    monkeypatch.setattr(vpn.socket, "create_connection", connect)
+    monkeypatch.setattr(vpn.socket, "gethostbyname", lambda name: finds)
+    found = vpn.problems(settings, OneAnswer())
+    assert len(found) == len(said) and all(text.startswith(start) for text, start in zip(found, said))
+
+
+@pytest.mark.parametrize("result, fault", [("DONE", None), ("winget could not install it.", "winget could not"),
+                                           (None, "it was not approved")])
+def test_the_tunnel_file_is_gone_whatever_the_installer_says(tmp_path, monkeypatch, result, fault):
+    def elevated(*_, **__):
+        assert (tmp_path / "home-lab.conf").read_text() == "the tunnel"
+        if result:
+            (tmp_path / "vpn-install.log").write_text(result + "\n", encoding="utf-8-sig")
+    monkeypatch.setattr(vpn.subprocess, "run", elevated)
+    if fault:
+        with pytest.raises(console.Stop, match=fault):
+            vpn.install("the tunnel", tmp_path)
+    else:
+        vpn.install("the tunnel", tmp_path)
+    assert not (tmp_path / "home-lab.conf").exists()

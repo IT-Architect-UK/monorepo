@@ -27,8 +27,9 @@
 #   templates    Windows Server 2025 golden template               (available)
 #   ...
 #
-# One more tag changes servers that already exist, and runs only when named:
+# Two more tags change a lab that already exists, and run only when named:
 #   ipv6         IPv6 off, or back on, as lab_disable_ipv6 says
+#   vpn          a WireGuard VPN on the firewall, to reach the lab from outside
 # =============================================================================
 
 - name: Foundation
@@ -70,3 +71,7 @@
 - name: IPv6 on the servers that exist
   ansible.builtin.import_playbook: testlab-ipv6.yml
   tags: [ipv6, never]
+
+- name: VPN into the lab
+  ansible.builtin.import_playbook: testlab-vpn.yml
+  tags: [vpn, never]

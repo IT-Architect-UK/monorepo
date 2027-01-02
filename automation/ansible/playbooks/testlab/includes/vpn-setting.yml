@@ -1,0 +1,9 @@
+---
+# Notes in local.yml whether there is a VPN (lab_vpn_noted). While there is, every
+# phase lets it in wherever it lets the admin networks in.
+
+- name: Note it in local.yml
+  ansible.builtin.lineinfile:
+    path: "{{ inventory_dir }}/group_vars/all/local.yml"
+    regexp: "^lab_vpn_enabled:"
+    line: "lab_vpn_enabled: {{ lab_vpn_noted | bool | lower }}"

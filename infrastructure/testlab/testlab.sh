@@ -6,6 +6,7 @@
 #   ./testlab.sh build aap  run only that phase of a lab that is already there
 #   ./testlab.sh check      only check that everything the lab needs is there
 #   ./testlab.sh watch      show the run that is going on the control node
+#   ./testlab.sh vpn check  through a VPN that is on: is the lab in reach?
 #   ./testlab.sh destroy    remove everything, the control node included
 #
 # The Windows twin is testlab.ps1. Both only fetch uv, a small tool that brings

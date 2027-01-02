@@ -1,0 +1,58 @@
+---
+# =============================================================================
+# testlab-destroy-vpn.yml — take the VPN into the lab away again
+# =============================================================================
+#   firewall       the rules first, which closes it at once, then the devices, the
+#                  tunnel and the alias. WireGuard is turned off if nothing else
+#                  uses it
+#   Linux servers  the VPN's access
+#
+# Destroying the lab does not do this: the VPN is a way into the whole network.
+# Safe to run more than once.
+#
+#   ~/monorepo/infrastructure/testlab/lab.sh destroy vpn
+# =============================================================================
+
+- name: Remove the VPN from the firewall
+  hosts: localhost
+  gather_facts: false
+  pre_tasks:
+    - name: Require the lab domain as confirmation
+      ansible.builtin.assert:
+        that: (confirm_destroy | default('')) == lab_domain
+        fail_msg: This removes the VPN into the lab. Re-run with -e confirm_destroy={{ lab_domain }}.
+        quiet: true
+  roles:
+    - role: lab_preflight
+    - role: lab_vpn
+      vars:
+        lab_vpn_state: absent
+  tasks:
+    - name: Note whether there is a VPN
+      ansible.builtin.include_tasks: includes/vpn-setting.yml
+      vars:
+        lab_vpn_noted: false
+
+    - name: Add the Linux servers
+      ansible.builtin.include_tasks: includes/vpn-servers.yml
+
+- name: Take the VPN's access to the Linux servers away
+  hosts: lab_vpn_servers
+  gather_facts: false
+  ignore_unreachable: true
+  tasks:
+    - name: Remove its firewall rules
+      ansible.builtin.include_tasks: includes/vpn-access.yml
+      vars:
+        lab_vpn_access: disabled
+
+- name: Write the run summary
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Write the summary
+      ansible.builtin.template:
+        src: vpn-summary.txt.j2
+        dest: "{{ lab_log_dir }}/destroy-vpn-summary.txt"
+        mode: "0600"
+      check_mode: false

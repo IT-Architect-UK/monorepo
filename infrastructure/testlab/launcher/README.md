@@ -23,6 +23,8 @@ powershell -ExecutionPolicy Bypass -File .\infrastructure\testlab\testlab.ps1 bu
 | `build all` | Goes over every phase of a lab that is already there, without asking: a full check |
 | `check` | Only the settings and the checks. Changes nothing in vCenter |
 | `watch` | Shows the run going on AAP01, or the last one's summary |
+| `vpn` | At home, on Windows: sets up the VPN that reaches the lab from outside ([remote-access.md](../docs/remote-access.md)) |
+| `vpn check` | From outside, with the VPN on: is the lab in reach? |
 | `destroy` | Removes the whole lab, saves what only AAP01 has, then deletes AAP01 too |
 
 `build` is safe to run again: nothing that is already there is built twice.
@@ -69,7 +71,7 @@ cannot be right is refused. The first is the company prefix that starts every se
 `ITA`), and the names it gives are shown straight away:
 [server-names.md](../docs/server-names.md). This page uses the short name AAP01.
 
-On every run except `watch`, it asks for the Bitwarden access token. That is the only
+On every run except `watch` and `vpn`, it asks for the Bitwarden access token. That is the only
 secret it asks for: the vCenter password comes from Bitwarden, and so do the secrets'
 IDs and the vCenter account, found by name. `BWS_ACCESS_TOKEN` in the environment is
 used if it is set.

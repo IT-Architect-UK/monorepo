@@ -212,6 +212,36 @@ lab_opnsense_backup_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}/testlab-ba
 # of lab servers. Placeholder (TEST-NET): set your own in local.yml.
 lab_admin_cidrs: [198.51.100.0/24]
 
+# Every network that may manage lab servers: those, and the VPN once there is one.
+lab_admin_sources: "{{ lab_admin_cidrs + ([lab_vpn_network] if lab_vpn_enabled | bool else []) }}"
+
+# ── Remote access (WireGuard on OPNsense) ─────────────────────────────────────
+# Optional, and never part of a build. "testlab.ps1 vpn" sets it up, and
+# "lab.sh destroy vpn" removes it. See infrastructure/testlab/docs/remote-access.md.
+
+# Is there a VPN? lab.sh sets this in local.yml.
+lab_vpn_enabled: false
+
+# The VPN's own network, which nothing else may use. The firewall has its first
+# address, and each device one of the others.
+lab_vpn_network: 10.99.8.0/24
+
+# UDP port the firewall listens on, on the internet side.
+lab_vpn_port: 51820
+
+# Largest packet in the tunnel. 1280 fits any broadband, guest Wi-Fi or phone.
+lab_vpn_mtu: 1280
+
+# Networks a device on the VPN may reach.
+lab_vpn_reach: "{{ (lab_admin_cidrs + [lab_resource_network, lab_servers_network]) | unique }}"
+
+# Public address devices connect to. Empty: one of the firewall's own fixed
+# addresses, without a port forward if there is one. Set it in local.yml only.
+lab_vpn_public_address: ""
+
+# Where the control node writes the settings of the device just added.
+lab_vpn_client_file: "{{ lookup('ansible.builtin.env', 'HOME') }}/.config/testlab/vpn/{{ lab_vpn_device | default('') }}.conf"
+
 # ── Downloads from the internet ───────────────────────────────────────────────
 # Red Hat, GitLab and container registry downloads are tried again when they
 # fail, so a short outage does not stop a run. With these values the lab keeps
